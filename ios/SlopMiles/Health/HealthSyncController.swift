@@ -109,8 +109,17 @@ final class HealthSyncController {
     @ObservationIgnored private var isStopped = false
     /// The server accepted an upload since `enable` began.
     @ObservationIgnored private var hasUploaded = false
-    /// Routes of the runs opened since launch, so reopening a day shows its map right away.
-    @ObservationIgnored private var routes: [UUID: RunRoute] = [:]
+    private final class RouteBox {
+        let route: RunRoute
+        init(_ route: RunRoute) { self.route = route }
+    }
+
+    /// Bounded in-memory route cache for recently opened runs so browsing history never grows unboundedly.
+    @ObservationIgnored private let routes: NSCache<NSUUID, RouteBox> = {
+        let cache = NSCache<NSUUID, RouteBox>()
+        cache.countLimit = 16
+        return cache
+    }()
     /// Asking for access to routes, once per launch and shared by every run on screen.
     @ObservationIgnored private var routeAccess: Task<Void, any Error>?
 
@@ -481,7 +490,7 @@ final class HealthSyncController {
     /// doesn't need `isEnabled`: an iPad shows maps while the iPhone uploads.
     func route(for run: SyncedRun) async -> RunRoute? {
         guard isAvailable, run.source == "apple_health", let id = UUID(uuidString: run.id) else { return nil }
-        if let cached = routes[id] { return cached }
+        if let cached = routes.object(forKey: id as NSUUID) { return cached.route }
         // Turning on uploads already asked for routes.
         if !isEnabled {
             guard !run.isTreadmillRun() else { return nil }
@@ -489,7 +498,7 @@ final class HealthSyncController {
         }
         let route = await reader.route(forWorkout: id)
         // A missing route isn't remembered: Health can save it a little after the workout.
-        if let route { routes[id] = route }
+        if let route { routes.setObject(RouteBox(route), forKey: id as NSUUID) }
         return route
     }
 

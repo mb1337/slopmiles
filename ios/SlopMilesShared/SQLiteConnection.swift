@@ -24,6 +24,11 @@ nonisolated struct SQLRow: Sendable {
     private let values: [SQLValue]
     private let columnIndex: [String: Int]
 
+    init(values: [SQLValue], columnIndex: [String: Int]) {
+        self.values = values
+        self.columnIndex = columnIndex
+    }
+
     init(values: [SQLValue], columns: [String]) {
         self.values = values
         var map: [String: Int] = [:]
@@ -153,6 +158,11 @@ nonisolated final class SQLiteConnection {
         }
     }
 
+    /// O(1) schema header readability check (detects corrupt or non-SQLite files without walking every page on cold launch).
+    func verifyReadable(schema: String = "main") throws {
+        _ = try queryOne("SELECT count(*) FROM \(schema).sqlite_master")
+    }
+
     func attach(url: URL, as schema: String, readOnly: Bool = false) throws {
         let escaped = url.path.replacingOccurrences(of: "'", with: "''")
         try execute("ATTACH DATABASE '\(escaped)' AS \(schema)")
@@ -185,71 +195,68 @@ nonisolated final class SQLiteConnection {
     /// Runs a parameterized write statement and returns the number of affected rows.
     @discardableResult
     func run(_ sql: String, _ params: [SQLValue] = []) throws -> Int {
-        let stmt = try preparedStatement(for: sql)
-        defer {
-            sqlite3_reset(stmt)
-            sqlite3_clear_bindings(stmt)
-        }
-        try bind(params, to: stmt, sql: sql)
-        while true {
-            let step = sqlite3_step(stmt)
-            switch step {
-            case SQLITE_DONE:
-                return Int(sqlite3_changes(handle))
-            case SQLITE_ROW:
-                continue
-            default:
-                throw SQLiteError(code: step, message: String(cString: sqlite3_errmsg(handle)), sql: sql)
+        try withStatement(sql) { stmt in
+            try bind(params, to: stmt, sql: sql)
+            while true {
+                let step = sqlite3_step(stmt)
+                switch step {
+                case SQLITE_DONE:
+                    return Int(sqlite3_changes(handle))
+                case SQLITE_ROW:
+                    continue
+                default:
+                    throw SQLiteError(code: step, message: String(cString: sqlite3_errmsg(handle)), sql: sql)
+                }
             }
         }
     }
 
     /// Runs a parameterized SELECT query and returns all rows.
     func query(_ sql: String, _ params: [SQLValue] = []) throws -> [SQLRow] {
-        let stmt = try preparedStatement(for: sql)
-        defer {
-            sqlite3_reset(stmt)
-            sqlite3_clear_bindings(stmt)
-        }
-        try bind(params, to: stmt, sql: sql)
-        let colCount = sqlite3_column_count(stmt)
-        let columns: [String] = (0..<colCount).map { idx in
-            sqlite3_column_name(stmt, idx).map { String(cString: $0) } ?? "col_\(idx)"
-        }
-        var rows: [SQLRow] = []
-        while true {
-            let step = sqlite3_step(stmt)
-            switch step {
-            case SQLITE_ROW:
-                var values: [SQLValue] = []
-                values.reserveCapacity(Int(colCount))
-                for idx in 0..<colCount {
-                    switch sqlite3_column_type(stmt, idx) {
-                    case SQLITE_NULL:
-                        values.append(.null)
-                    case SQLITE_INTEGER:
-                        values.append(.int(sqlite3_column_int64(stmt, idx)))
-                    case SQLITE_FLOAT:
-                        values.append(.double(sqlite3_column_double(stmt, idx)))
-                    case SQLITE_TEXT:
-                        let text = sqlite3_column_text(stmt, idx).map { String(cString: $0) } ?? ""
-                        values.append(.text(text))
-                    case SQLITE_BLOB:
-                        let length = Int(sqlite3_column_bytes(stmt, idx))
-                        if length > 0, let ptr = sqlite3_column_blob(stmt, idx) {
-                            values.append(.blob(Data(bytes: ptr, count: length)))
-                        } else {
-                            values.append(.blob(Data()))
+        try withStatement(sql) { stmt in
+            try bind(params, to: stmt, sql: sql)
+            let colCount = sqlite3_column_count(stmt)
+            var columnIndex: [String: Int] = [:]
+            columnIndex.reserveCapacity(Int(colCount))
+            for idx in 0..<colCount {
+                let name = sqlite3_column_name(stmt, idx).map { String(cString: $0) } ?? "col_\(idx)"
+                columnIndex[name] = Int(idx)
+            }
+            var rows: [SQLRow] = []
+            while true {
+                let step = sqlite3_step(stmt)
+                switch step {
+                case SQLITE_ROW:
+                    var values: [SQLValue] = []
+                    values.reserveCapacity(Int(colCount))
+                    for idx in 0..<colCount {
+                        switch sqlite3_column_type(stmt, idx) {
+                        case SQLITE_NULL:
+                            values.append(.null)
+                        case SQLITE_INTEGER:
+                            values.append(.int(sqlite3_column_int64(stmt, idx)))
+                        case SQLITE_FLOAT:
+                            values.append(.double(sqlite3_column_double(stmt, idx)))
+                        case SQLITE_TEXT:
+                            let text = sqlite3_column_text(stmt, idx).map { String(cString: $0) } ?? ""
+                            values.append(.text(text))
+                        case SQLITE_BLOB:
+                            let length = Int(sqlite3_column_bytes(stmt, idx))
+                            if length > 0, let ptr = sqlite3_column_blob(stmt, idx) {
+                                values.append(.blob(Data(bytes: ptr, count: length)))
+                            } else {
+                                values.append(.blob(Data()))
+                            }
+                        default:
+                            values.append(.null)
                         }
-                    default:
-                        values.append(.null)
                     }
+                    rows.append(SQLRow(values: values, columnIndex: columnIndex))
+                case SQLITE_DONE:
+                    return rows
+                default:
+                    throw SQLiteError(code: step, message: String(cString: sqlite3_errmsg(handle)), sql: sql)
                 }
-                rows.append(SQLRow(values: values, columns: columns))
-            case SQLITE_DONE:
-                return rows
-            default:
-                throw SQLiteError(code: step, message: String(cString: sqlite3_errmsg(handle)), sql: sql)
             }
         }
     }
@@ -293,11 +300,16 @@ nonisolated final class SQLiteConnection {
         }
     }
 
-    private func preparedStatement(for sql: String) throws -> OpaquePointer {
-        // Don't cache dynamic IN (...) statements to keep cache bounded.
+    private func withStatement<T>(_ sql: String, _ body: (OpaquePointer) throws -> T) throws -> T {
+        // Don't cache dynamic IN (...) statements; finalize them right after execution so they
+        // never pollute or flush the persistent statement cache.
         let cacheable = !sql.contains(" IN (")
         if cacheable, let cached = statementCache[sql] {
-            return cached
+            defer {
+                sqlite3_reset(cached)
+                sqlite3_clear_bindings(cached)
+            }
+            return try body(cached)
         }
         var stmt: OpaquePointer?
         let flags: UInt32 = cacheable ? UInt32(SQLITE_PREPARE_PERSISTENT) : 0
@@ -307,15 +319,15 @@ nonisolated final class SQLiteConnection {
         }
         if cacheable {
             statementCache[sql] = stmt
-        } else {
-            // Note: callers must not leak non-cached statements; cache up to 128 dynamic ones cleanly.
-            if statementCache.count > 256 {
-                for old in statementCache.values { sqlite3_finalize(old) }
-                statementCache.removeAll()
+            defer {
+                sqlite3_reset(stmt)
+                sqlite3_clear_bindings(stmt)
             }
-            statementCache[sql] = stmt
+            return try body(stmt)
+        } else {
+            defer { sqlite3_finalize(stmt) }
+            return try body(stmt)
         }
-        return stmt
     }
 
     private func bind(_ params: [SQLValue], to stmt: OpaquePointer, sql: String) throws {

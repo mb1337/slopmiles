@@ -21,7 +21,7 @@ struct TreadmillView: View {
                 Text("Plan \(RunFormat.speed(planned, units: engine.units))").font(.footnote).foregroundStyle(.orange)
             }
             HStack(alignment: .firstTextBaseline) {
-                ClockNumber(size: 44) { engine.shown(at: $0).mainClock }
+                ClockNumber(size: 44) { engine.mainClock(at: $0) }
                 Spacer(minLength: 4)
                 HeartRate(value: engine.heartRate, size: 36)
             }
@@ -100,7 +100,7 @@ struct BeltChangeView: View {
         let engine = run.engine
         RunColumn {
             Ticking { seconds, tenths in
-                Text("Change belt in \(Text(time: RunFormat.left(engine.shown(at: seconds).secondsLeft ?? 0, tenths: tenths), tenths: tenths)) s")
+                Text("Change belt in \(Text(time: RunFormat.left(engine.secondsLeft(at: seconds) ?? 0, tenths: tenths), tenths: tenths)) s")
             }
                 .font(.system(.headline, design: .rounded)).monospacedDigit().foregroundStyle(.yellow)
             BeltSettings(step: next, speed: engine.beltSpeed(for: next), units: engine.units)

@@ -7,88 +7,158 @@ struct FitnessCharts: View {
     let fitness: FitnessResponse
 
     @Environment(AppSession.self) private var session
-    @Environment(\.slop) private var theme
     @Environment(\.isSplit) private var isSplit
+    @State private var parsed: ParsedFitness
+
+    init(fitness: FitnessResponse) {
+        self.fitness = fitness
+        _parsed = State(initialValue: ParsedFitness(fitness))
+    }
 
     private var watchLabel: String { DataSources.watchLabel(session.settings?.dataSource) }
 
-    /// Checked for contrast and color blindness on the app's light and dark grounds.
-    private enum Palette {
-        static let fitness = Color(light: 0x257DE0, dark: 0x338CED)
-        static let fatigue = Color(light: 0xF47230, dark: 0xE76624)
-        static let easy = Color(light: 0x84B9F3, dark: 0x1757AC)
-        static let moderate = Color(light: 0x2370CD, dark: 0x519CED)
-        static let hard = Color(light: 0x0E3D7E, dark: 0xB6D5F8)
-        static let muted = Color(light: 0x78716C, dark: 0xA8A29E)
+    var body: some View {
+        let showWeeks = parsed.weeks.count { $0.total > 0 } >= 2
+        let showVo2 = parsed.watch.count >= 2 || fitness.vdotTrend.count >= 2
+
+        Group {
+            if parsed.load.count < 14, !showWeeks, parsed.decoupling.count < 3, !showVo2 {
+                Text(fitness.health == nil
+                    ? "Charts appear here once SlopMiles has your runs."
+                    : "Charts appear here after a couple of weeks of runs with heart rate.")
+                    .bodyFont(13)
+                    .foregroundStyle(SlopTheme.muted)
+            } else {
+                // Two to a line where there is room, each line's charts starting level at the top.
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 40, alignment: .top), count: isSplit ? 2 : 1),
+                    alignment: .leading,
+                    spacing: 36
+                ) {
+                    if parsed.load.count >= 14 { LoadChartSection(load: parsed.load) }
+                    if showWeeks { WeekChartSection(weeks: parsed.weeks, zones: fitness.health?.zones ?? []) }
+                    if parsed.decoupling.count >= 3 { DecouplingChartSection(runs: parsed.decoupling, todayDate: parsed.todayDate) }
+                    if showVo2 {
+                        VO2ChartSection(
+                            vdot: parsed.vdot, watch: parsed.watch.count >= 2 ? parsed.watch : [],
+                            efforts: parsed.efforts, todayDate: parsed.todayDate, watchLabel: watchLabel
+                        )
+                    }
+                }
+            }
+        }
+        .onChange(of: fitness) { _, latest in parsed = ParsedFitness(latest) }
+    }
+}
+
+private struct ParsedFitness {
+    let todayDate: Date
+    let load: [LoadPoint]
+    let weeks: [WeekPoint]
+    let decoupling: [ValuePoint]
+    let watch: [ValuePoint]
+    let vdot: [ValuePoint]
+    let efforts: Set<String>
+
+    init(_ fitness: FitnessResponse) {
+        let today = DateFormatting.parseDay(fitness.todayIso) ?? .now
+        todayDate = today
+        load = (fitness.health?.load ?? []).compactMap(LoadPoint.init)
+        weeks = (fitness.health?.zoneWeeks ?? []).map(WeekPoint.init)
+        decoupling = (fitness.health?.decoupling ?? []).compactMap(ValuePoint.init)
+        watch = (fitness.health?.vo2Max ?? []).compactMap(ValuePoint.init)
+        let steps = fitness.vdotTrend.compactMap(ValuePoint.init)
+        if let current = fitness.currentVdot {
+            vdot = (steps.filter { $0.id != fitness.todayIso } + [ValuePoint(id: fitness.todayIso, date: today, value: current.value)])
+                .sorted { $0.date < $1.date }
+        } else {
+            vdot = steps.sorted { $0.date < $1.date }
+        }
+        efforts = Set(fitness.vdotHistory.compactMap(\.effortDate))
+    }
+}
+
+/// Checked for contrast and color blindness on the app's light and dark grounds.
+private enum ChartPalette {
+    static let fitness = Color(light: 0x257DE0, dark: 0x338CED)
+    static let fatigue = Color(light: 0xF47230, dark: 0xE76624)
+    static let easy = Color(light: 0x84B9F3, dark: 0x1757AC)
+    static let moderate = Color(light: 0x2370CD, dark: 0x519CED)
+    static let hard = Color(light: 0x0E3D7E, dark: 0xB6D5F8)
+    static let muted = Color(light: 0x78716C, dark: 0xA8A29E)
+}
+
+private enum ChartFormat {
+    static func whole(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0))) }
+    static func oneDecimal(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(1))) }
+    static func percent(_ value: Double) -> String { value.formatted(.percent.precision(.fractionLength(0))) }
+    static func signed(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0)).sign(strategy: .always(includingZero: false)))
     }
 
-    private static let decouplingLimit = 5.0
+    static func nearest<Point>(_ points: [Point], to target: Date?, date: (Point) -> Date) -> Point? {
+        guard let target else { return nil }
+        return points.min { abs(date($0).timeIntervalSince(target)) < abs(date($1).timeIntervalSince(target)) }
+    }
 
-    @State private var loadSelection: Date?
-    @State private var weekSelection: String?
-    @State private var decouplingSelection: Date?
-    @State private var vo2Selection: Date?
+    static func axisText(_ text: String) -> some View {
+        Text(text).bodyFont(11).foregroundStyle(SlopTheme.muted)
+    }
 
-    var body: some View {
-        let load = (fitness.health?.load ?? []).compactMap(LoadPoint.init)
-        let weeks = (fitness.health?.zoneWeeks ?? []).map(WeekPoint.init)
-        let decoupling = (fitness.health?.decoupling ?? []).compactMap(ValuePoint.init)
-        let watch = (fitness.health?.vo2Max ?? []).compactMap(ValuePoint.init)
-        let vdot = vdotSteps
-        let showWeeks = weeks.count { $0.total > 0 } >= 2
-        let showVo2 = watch.count >= 2 || fitness.vdotTrend.count >= 2
-
-        if load.count < 14, !showWeeks, decoupling.count < 3, !showVo2 {
-            Text(fitness.health == nil
-                ? "Charts appear here once SlopMiles has your runs."
-                : "Charts appear here after a couple of weeks of runs with heart rate.")
-                .bodyFont(13)
-                .foregroundStyle(SlopTheme.muted)
-        } else {
-            // Two to a line where there is room, each line's charts starting level at the top.
-            LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: 40, alignment: .top), count: isSplit ? 2 : 1),
-                alignment: .leading,
-                spacing: 36
-            ) {
-                if load.count >= 14 { loadSection(load) }
-                if showWeeks { weekSection(weeks) }
-                if decoupling.count >= 3 { decouplingSection(decoupling) }
-                if showVo2 { vo2Section(vdot: vdot, watch: watch.count >= 2 ? watch : []) }
+    static var monthAxis: some AxisContent {
+        AxisMarks(values: .stride(by: .month)) { value in
+            AxisValueLabel(anchor: .top) {
+                if let date = value.as(Date.self) { axisText(date.formatted(.dateTime.month(.abbreviated))) }
             }
         }
     }
 
-    // MARK: Fitness and fatigue
+    static func valueAxis(_ label: @escaping (Double) -> String) -> some AxisContent {
+        AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
+            AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(SlopTheme.border)
+            AxisValueLabel {
+                if let number = value.as(Double.self) { axisText(label(number)) }
+            }
+        }
+    }
+}
 
-    private func loadSection(_ load: [LoadPoint]) -> some View {
+// MARK: Fitness and fatigue
+
+private struct LoadChartSection: View {
+    let load: [LoadPoint]
+    @State private var selection: Date?
+
+    var body: some View {
         let today = load[load.count - 1]
         let monthAgo = load.count > 28 ? load[load.count - 29] : nil
-        let selected = nearest(load, to: loadSelection, date: \.date)
-        return ChartSection(
+        let selected = ChartFormat.nearest(load, to: selection, date: \.date)
+        ChartSection(
             title: String(localized: "Fitness & Fatigue"),
             subtitle: String(localized: "Training load from heart rate. Fitness builds over about six weeks of training; fatigue follows the last seven days. Form is the gap between them going into the day."),
             legend: [
-                .init(label: String(localized: "Fitness"), color: Palette.fitness, shape: .line),
-                .init(label: String(localized: "Fatigue"), color: Palette.fatigue, shape: .line),
+                .init(label: String(localized: "Fitness"), color: ChartPalette.fitness, shape: .line),
+                .init(label: String(localized: "Fatigue"), color: ChartPalette.fatigue, shape: .line),
             ],
             readout: selected.map {
-                "\($0.date.monthDay): fitness \(whole($0.fitness)), fatigue \(whole($0.fatigue)), form \(signed($0.form))"
+                "\($0.date.monthDay): fitness \(ChartFormat.whole($0.fitness)), fatigue \(ChartFormat.whole($0.fatigue)), form \(ChartFormat.signed($0.form))"
             },
             headers: [String(localized: "Date"), String(localized: "Fitness"), String(localized: "Fatigue"), String(localized: "Form")],
-            rows: stride(from: load.count - 1, through: 0, by: -7).map { index in
-                let day = load[index]
-                return [day.date.monthDay, whole(day.fitness), whole(day.fatigue), signed(day.form)]
+            rows: {
+                stride(from: load.count - 1, through: 0, by: -7).map { index in
+                    let day = load[index]
+                    return [day.date.monthDay, ChartFormat.whole(day.fitness), ChartFormat.whole(day.fatigue), ChartFormat.signed(day.form)]
+                }
             }
         ) {
             StatStrip(items: [
                 StatStripItem(
-                    label: String(localized: "Fitness"), value: whole(today.fitness),
-                    footnote: monthAgo.map { String(localized: "\(signed(today.fitness - $0.fitness)) in 4 weeks") }
+                    label: String(localized: "Fitness"), value: ChartFormat.whole(today.fitness),
+                    footnote: monthAgo.map { String(localized: "\(ChartFormat.signed(today.fitness - $0.fitness)) in 4 weeks") }
                 ),
-                StatStripItem(label: String(localized: "Fatigue"), value: whole(today.fatigue), footnote: String(localized: "today")),
+                StatStripItem(label: String(localized: "Fatigue"), value: ChartFormat.whole(today.fatigue), footnote: String(localized: "today")),
                 StatStripItem(
-                    label: String(localized: "Form"), value: signed(today.form),
+                    label: String(localized: "Form"), value: ChartFormat.signed(today.form),
                     footnote: today.form >= 0 ? String(localized: "rested going into today") : String(localized: "tired going into today")
                 ),
             ])
@@ -96,50 +166,59 @@ struct FitnessCharts: View {
             Chart {
                 ForEach(load) { day in
                     LineMark(x: .value("Date", day.date), y: .value("Load", day.fatigue), series: .value("Series", "Fatigue"))
-                        .foregroundStyle(Palette.fatigue)
+                        .foregroundStyle(ChartPalette.fatigue)
                     LineMark(x: .value("Date", day.date), y: .value("Load", day.fitness), series: .value("Series", "Fitness"))
-                        .foregroundStyle(Palette.fitness)
+                        .foregroundStyle(ChartPalette.fitness)
                 }
                 .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                 if let selected {
                     RuleMark(x: .value("Date", selected.date)).foregroundStyle(SlopTheme.borderStrong)
-                    PointMark(x: .value("Date", selected.date), y: .value("Load", selected.fatigue)).foregroundStyle(Palette.fatigue)
-                    PointMark(x: .value("Date", selected.date), y: .value("Load", selected.fitness)).foregroundStyle(Palette.fitness)
+                    PointMark(x: .value("Date", selected.date), y: .value("Load", selected.fatigue)).foregroundStyle(ChartPalette.fatigue)
+                    PointMark(x: .value("Date", selected.date), y: .value("Load", selected.fitness)).foregroundStyle(ChartPalette.fitness)
                 }
             }
             .chartXScale(domain: load[0].date...today.date)
-            .chartXAxis { monthAxis }
-            .chartYAxis { valueAxis { whole($0) } }
-            .chartXSelection(value: $loadSelection)
+            .chartXAxis { ChartFormat.monthAxis }
+            .chartYAxis { ChartFormat.valueAxis { ChartFormat.whole($0) } }
+            .chartXSelection(value: $selection)
         }
     }
+}
 
-    // MARK: Easy and hard minutes
+// MARK: Easy and hard minutes
 
-    private func weekSection(_ weeks: [WeekPoint]) -> some View {
+private struct WeekChartSection: View {
+    let weeks: [WeekPoint]
+    let zones: [FitnessHealth.HeartRateZone]
+    @Environment(\.slop) private var theme
+    @State private var selection: String?
+
+    var body: some View {
         let total = weeks.reduce(0) { $0 + $1.total }
         let easyShare = weeks.reduce(0) { $0 + $1.easy } / total
-        let selected = weeks.first { $0.id == weekSelection }
-        let zoneTop = { (zone: Int) in fitness.health?.zones.first { $0.zone == zone }?.maxBpm ?? 0 }
+        let selected = weeks.first { $0.id == selection }
+        let zoneTop = { (zone: Int) in zones.first { $0.zone == zone }?.maxBpm ?? 0 }
         let step = max(1, (weeks.map(\.total).max() ?? 60) / 60 / 4).rounded(.up) * 60
         let labeled = Set(weeks.enumerated().filter { $0.offset % 3 == 0 }.map(\.element.id))
-        return ChartSection(
+        ChartSection(
             title: String(localized: "Easy vs. Hard"),
-            subtitle: String(localized: "Weekly run time by heart rate. \(percent(easyShare)) was easy over the last \(weeks.count) weeks; about 80% is a common target."),
+            subtitle: String(localized: "Weekly run time by heart rate. \(ChartFormat.percent(easyShare)) was easy over the last \(weeks.count) weeks; about 80% is a common target."),
             legend: [
-                .init(label: String(localized: "Easy (to \(zoneTop(2)) bpm)"), color: Palette.easy, shape: .square),
-                .init(label: String(localized: "Moderate (to \(zoneTop(3)))"), color: Palette.moderate, shape: .square),
-                .init(label: String(localized: "Hard"), color: Palette.hard, shape: .square),
+                .init(label: String(localized: "Easy (to \(zoneTop(2)) bpm)"), color: ChartPalette.easy, shape: .square),
+                .init(label: String(localized: "Moderate (to \(zoneTop(3)))"), color: ChartPalette.moderate, shape: .square),
+                .init(label: String(localized: "Hard"), color: ChartPalette.hard, shape: .square),
             ],
             readout: selected.map {
                 "\(DateFormatting.monthDay($0.id)): easy \(UnitFormatter.minutes($0.easy)), moderate \(UnitFormatter.minutes($0.moderate)), hard \(UnitFormatter.minutes($0.hard))"
             },
             headers: [String(localized: "Week of"), String(localized: "Easy"), String(localized: "Mod."), String(localized: "Hard"), String(localized: "Easy share")],
-            rows: weeks.reversed().map {
-                [
-                    DateFormatting.monthDay($0.id), UnitFormatter.minutes($0.easy), UnitFormatter.minutes($0.moderate),
-                    UnitFormatter.minutes($0.hard), $0.total > 0 ? percent($0.easy / $0.total) : "—",
-                ]
+            rows: {
+                weeks.reversed().map {
+                    [
+                        DateFormatting.monthDay($0.id), UnitFormatter.minutes($0.easy), UnitFormatter.minutes($0.moderate),
+                        UnitFormatter.minutes($0.hard), $0.total > 0 ? ChartFormat.percent($0.easy / $0.total) : "—",
+                    ]
+                }
             }
         ) {
             EmptyView()
@@ -166,7 +245,7 @@ struct FitnessCharts: View {
                     AxisValueLabel(collisionResolution: .disabled) {
                         // Every third week, or the labels run into each other.
                         if let day = value.as(String.self), labeled.contains(day) {
-                            axisText(DateFormatting.monthDay(day)).fixedSize()
+                            ChartFormat.axisText(DateFormatting.monthDay(day)).fixedSize()
                         }
                     }
                 }
@@ -175,81 +254,86 @@ struct FitnessCharts: View {
                 AxisMarks(position: .leading, values: .stride(by: step)) { value in
                     AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(SlopTheme.border)
                     AxisValueLabel {
-                        if let minutes = value.as(Double.self) { axisText("\(Int(minutes / 60))h") }
+                        if let minutes = value.as(Double.self) { ChartFormat.axisText("\(Int(minutes / 60))h") }
                     }
                 }
             }
-            .chartXSelection(value: $weekSelection)
+            .chartXSelection(value: $selection)
         }
     }
 
     private func color(_ segment: WeekPoint.Name) -> Color {
         switch segment {
-        case .easy: Palette.easy
-        case .moderate: Palette.moderate
-        case .hard: Palette.hard
+        case .easy: ChartPalette.easy
+        case .moderate: ChartPalette.moderate
+        case .hard: ChartPalette.hard
         }
     }
+}
 
-    // MARK: Endurance
+// MARK: Endurance
 
-    private func decouplingSection(_ runs: [ValuePoint]) -> some View {
-        let selected = nearest(runs, to: decouplingSelection, date: \.date)
+private struct DecouplingChartSection: View {
+    private static let decouplingLimit = 5.0
+
+    let runs: [ValuePoint]
+    let todayDate: Date
+    @State private var selection: Date?
+
+    var body: some View {
+        let selected = ChartFormat.nearest(runs, to: selection, date: \.date)
         let start = runs[0].date
-        return ChartSection(
+        ChartSection(
             title: String(localized: "Endurance"),
             subtitle: String(localized: "How much pace slips against heart rate from the first half to the second, on easy outdoor runs of 45 minutes or more. Under 5% means your endurance held up."),
             legend: [],
-            readout: selected.map { "\($0.date.monthDay): \(oneDecimal($0.value))%" },
+            readout: selected.map { "\($0.date.monthDay): \(ChartFormat.oneDecimal($0.value))%" },
             headers: [String(localized: "Run"), String(localized: "Drift")],
-            rows: runs.reversed().map { [$0.date.monthDay, "\(oneDecimal($0.value))%"] }
+            rows: { runs.reversed().map { [$0.date.monthDay, "\(ChartFormat.oneDecimal($0.value))%"] } }
         ) {
             EmptyView()
         } chart: {
             Chart {
                 ForEach(runs) { run in
                     PointMark(x: .value("Date", run.date), y: .value("Drift", run.value))
-                        .foregroundStyle(Palette.fitness)
+                        .foregroundStyle(ChartPalette.fitness)
                         .symbolSize(run.id == selected?.id ? 110 : 50)
                 }
                 RuleMark(y: .value("Limit", Self.decouplingLimit))
                     .foregroundStyle(SlopTheme.muted)
                     .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                    .annotation(position: .top, alignment: .trailing, spacing: 2) { axisText(String(localized: "5% limit")) }
+                    .annotation(position: .top, alignment: .trailing, spacing: 2) { ChartFormat.axisText(String(localized: "5% limit")) }
             }
             .chartXScale(domain: start...max(start, todayDate))
-            .chartXAxis { monthAxis }
-            .chartYAxis { valueAxis { "\(whole($0))%" } }
-            .chartXSelection(value: $decouplingSelection)
+            .chartXAxis { ChartFormat.monthAxis }
+            .chartYAxis { ChartFormat.valueAxis { "\(ChartFormat.whole($0))%" } }
+            .chartXSelection(value: $selection)
         }
     }
+}
 
-    // MARK: VDOT and VO2max
+// MARK: VDOT and VO2max
 
-    private var todayDate: Date { DateFormatting.parseDay(fitness.todayIso) ?? .now }
+private struct VO2ChartSection: View {
+    let vdot: [ValuePoint]
+    let watch: [ValuePoint]
+    let efforts: Set<String>
+    let todayDate: Date
+    let watchLabel: String
+    @State private var selection: Date?
 
-    /// The trend, carried to today at the current value.
-    private var vdotSteps: [ValuePoint] {
-        let steps = fitness.vdotTrend.compactMap(ValuePoint.init)
-        guard let current = fitness.currentVdot else { return steps.sorted { $0.date < $1.date } }
-        return (steps.filter { $0.id != fitness.todayIso } + [ValuePoint(id: fitness.todayIso, date: todayDate, value: current.value)])
-            .sorted { $0.date < $1.date }
-    }
-
-    private func vo2Section(vdot: [ValuePoint], watch: [ValuePoint]) -> some View {
-        // Dots mark real efforts, not the ends of the line.
-        let efforts = Set(fitness.vdotHistory.compactMap(\.effortDate))
+    var body: some View {
         let start = min(vdot.first?.date ?? todayDate, watch.first?.date ?? todayDate)
         let end = max(todayDate, vdot.last?.date ?? todayDate, watch.last?.date ?? todayDate)
         let values = (vdot + watch).map(\.value)
-        let selectedWatch = nearest(watch, to: vo2Selection, date: \.date)
-        let selectedDate = selectedWatch?.date ?? vo2Selection
+        let selectedWatch = ChartFormat.nearest(watch, to: selection, date: \.date)
+        let selectedDate = selectedWatch?.date ?? selection
         let selectedVdot = selectedDate.flatMap { date in vdot.last { $0.date <= date } }
         var readout: String?
         if let selectedDate {
             let parts = [
-                selectedVdot.map { "VDOT \(oneDecimal($0.value))" },
-                selectedWatch.map { "\(watchLabel) \(oneDecimal($0.value))" },
+                selectedVdot.map { "VDOT \(ChartFormat.oneDecimal($0.value))" },
+                selectedWatch.map { "\(watchLabel) \(ChartFormat.oneDecimal($0.value))" },
             ].compactMap(\.self)
             readout = "\(selectedDate.monthDay): \(parts.joined(separator: ", "))"
         }
@@ -258,13 +342,17 @@ struct FitnessCharts: View {
             subtitle: watch.isEmpty
                 ? String(localized: "Your VDOT by the date of the effort behind it.")
                 : String(localized: "VDOT comes from your races and hard efforts. The dots are \(watchLabel) estimates from everyday runs."),
-            legend: watch.isEmpty ? [] : (vdot.isEmpty ? [] : [.init(label: "VDOT", color: Palette.fitness, shape: .line)])
-                + [.init(label: String(localized: "\(watchLabel) VO2max"), color: Palette.muted, shape: .dot)],
+            legend: watch.isEmpty ? [] : (vdot.isEmpty ? [] : [.init(label: "VDOT", color: ChartPalette.fitness, shape: .line)])
+                + [.init(label: String(localized: "\(watchLabel) VO2max"), color: ChartPalette.muted, shape: .dot)],
             readout: readout,
             headers: [String(localized: "Date"), "VDOT"] + (watch.isEmpty ? [] : [watchLabel]),
-            rows: Set((vdot + watch).map(\.id)).sorted(by: >).map { day in
-                [DateFormatting.monthDay(day), vdot.first { $0.id == day }.map { oneDecimal($0.value) } ?? "—"]
-                    + (watch.isEmpty ? [] : [watch.first { $0.id == day }.map { oneDecimal($0.value) } ?? "—"])
+            rows: {
+                let vdotByDay = Dictionary(vdot.map { ($0.id, $0.value) }, uniquingKeysWith: { first, _ in first })
+                let watchByDay = Dictionary(watch.map { ($0.id, $0.value) }, uniquingKeysWith: { first, _ in first })
+                return Set(vdotByDay.keys).union(watchByDay.keys).sorted(by: >).map { day in
+                    [DateFormatting.monthDay(day), vdotByDay[day].map(ChartFormat.oneDecimal) ?? "—"]
+                        + (watch.isEmpty ? [] : [watchByDay[day].map(ChartFormat.oneDecimal) ?? "—"])
+                }
             }
         ) {
             EmptyView()
@@ -272,62 +360,27 @@ struct FitnessCharts: View {
             Chart {
                 ForEach(watch) { point in
                     PointMark(x: .value("Date", point.date), y: .value("VO2max", point.value))
-                        .foregroundStyle(Palette.muted)
+                        .foregroundStyle(ChartPalette.muted)
                         .symbolSize(point.id == selectedWatch?.id ? 70 : 18)
                 }
                 ForEach(vdot) { point in
                     LineMark(x: .value("Date", point.date), y: .value("VO2max", point.value))
-                        .foregroundStyle(Palette.fitness)
+                        .foregroundStyle(ChartPalette.fitness)
                         .lineStyle(StrokeStyle(lineWidth: 2))
                         .interpolationMethod(.stepEnd)
                 }
                 ForEach(vdot.filter { efforts.contains($0.id) }) { point in
                     PointMark(x: .value("Date", point.date), y: .value("VO2max", point.value))
-                        .foregroundStyle(Palette.fitness)
+                        .foregroundStyle(ChartPalette.fitness)
                         .symbolSize(50)
                 }
             }
             .chartXScale(domain: start...max(start, end))
             .chartYScale(domain: ((values.min() ?? 40) - 1).rounded(.down)...((values.max() ?? 50) + 1).rounded(.up))
-            .chartXAxis { monthAxis }
-            .chartYAxis { valueAxis { whole($0) } }
-            .chartXSelection(value: $vo2Selection)
+            .chartXAxis { ChartFormat.monthAxis }
+            .chartYAxis { ChartFormat.valueAxis { ChartFormat.whole($0) } }
+            .chartXSelection(value: $selection)
         }
-    }
-
-    // MARK: Axes and formatting
-
-    private var monthAxis: some AxisContent {
-        AxisMarks(values: .stride(by: .month)) { value in
-            AxisValueLabel(anchor: .top) {
-                if let date = value.as(Date.self) { axisText(date.formatted(.dateTime.month(.abbreviated))) }
-            }
-        }
-    }
-
-    private func valueAxis(_ label: @escaping (Double) -> String) -> some AxisContent {
-        AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
-            AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(SlopTheme.border)
-            AxisValueLabel {
-                if let number = value.as(Double.self) { axisText(label(number)) }
-            }
-        }
-    }
-
-    private func axisText(_ text: String) -> some View {
-        Text(text).bodyFont(11).foregroundStyle(SlopTheme.muted)
-    }
-
-    private func whole(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0))) }
-    private func oneDecimal(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(1))) }
-    private func percent(_ value: Double) -> String { value.formatted(.percent.precision(.fractionLength(0))) }
-    private func signed(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(0)).sign(strategy: .always(includingZero: false)))
-    }
-
-    private func nearest<Point>(_ points: [Point], to target: Date?, date: (Point) -> Date) -> Point? {
-        guard let target else { return nil }
-        return points.min { abs(date($0).timeIntervalSince(target)) < abs(date($1).timeIntervalSince(target)) }
     }
 }
 
@@ -425,7 +478,7 @@ private struct ChartSection<Summary: View, Content: View>: View {
     let legend: [LegendItem]
     let readout: String?
     let headers: [String]
-    let rows: [[String]]
+    let rows: () -> [[String]]
     @ViewBuilder let summary: Summary
     @ViewBuilder let chart: Content
 
@@ -461,7 +514,7 @@ private struct ChartSection<Summary: View, Content: View>: View {
                 .frame(height: 190)
                 .accessibilityLabel("\(title) chart")
             DisclosureGroup(isExpanded: $showTable) {
-                table.padding(.top, 8)
+                if showTable { table.padding(.top, 8) }
             } label: {
                 Text("View as table").bodyFont(13, weight: .medium).foregroundStyle(SlopTheme.ink)
             }
@@ -479,11 +532,12 @@ private struct ChartSection<Summary: View, Content: View>: View {
     }
 
     private var table: some View {
-        LazyVStack(spacing: 0) {
+        let computedRows = rows()
+        return LazyVStack(spacing: 0) {
             tableRow(headers)
                 .bodyFont(12, weight: .bold)
                 .background(theme.panel.opacity(0.6))
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+            ForEach(Array(computedRows.enumerated()), id: \.offset) { _, row in
                 Hairline()
                 tableRow(row).monoFont(12, weight: .medium)
             }

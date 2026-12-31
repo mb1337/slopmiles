@@ -70,6 +70,8 @@ final class AppSession {
     @ObservationIgnored private var loadedFitnessRequest = 0
     private(set) var fitnessLoadError: String?
     @ObservationIgnored private var remindersUpdate: Task<Void, Never>?
+    @ObservationIgnored private var watchBatchDepth = 0
+    @ObservationIgnored private var watchUpdatePending = false
     /// Why training on this phone couldn't be read, without a server.
     var localProblem: String?
     /// Set when the server's API version stopped matching this build.
@@ -199,6 +201,7 @@ final class AppSession {
         stopWatchingGeneration()
         remindersUpdate?.cancel()
         remindersUpdate = nil
+        watchUpdatePending = false
         health.stop(keepBackgroundDelivery: keepHealthBackgroundDelivery)
         watch.stop()
         WatchStarter.shared.cancel()
@@ -271,8 +274,29 @@ final class AppSession {
         WidgetSync.publish(FitnessSnapshotBuilder.build(fitness: fitness, theme: settings.themeColor, timeZone: timeZone))
     }
 
+    /// Coalesces multiple watch updates triggered during batch loads (`refreshAll`, `reloadFromLocalStore`,
+    /// background syncs) into a single synchronous update when the batch finishes.
+    private func batchWatchUpdates(_ work: () async -> Void) async {
+        watchBatchDepth += 1
+        await work()
+        watchBatchDepth -= 1
+        if watchBatchDepth == 0, watchUpdatePending {
+            watchUpdatePending = false
+            performWatchUpdate()
+        }
+    }
+
     /// Like the widget, the watch keeps what it has until settings and plans have loaded.
     private func updateWatch() {
+        guard settings != nil, hasLoadedReports, loadError == nil else { return }
+        if watchBatchDepth > 0 {
+            watchUpdatePending = true
+            return
+        }
+        performWatchUpdate()
+    }
+
+    private func performWatchUpdate() {
         guard let settings, hasLoadedReports, loadError == nil else { return }
         watch.update(WatchWorkoutBuilder.schedule(
             weeks: trainingWeeks,
@@ -310,79 +334,83 @@ final class AppSession {
     func refreshAll(includeRunsAndReports: Bool = true) async {
         refreshCount += 1
         defer { refreshCount -= 1 }
-        if isLocal {
-            await preparePhone()
-            _ = await sync.syncNow()
-        } else {
-            // Instant offline-first hydration from local App Group SQLite before network calls complete.
-            if !hasLoadedReports { await reloadFromLocalStore() }
-            _ = await sync.syncNow()
+        await batchWatchUpdates {
+            if isLocal {
+                await preparePhone()
+                _ = await sync.syncNow()
+            } else {
+                // Instant offline-first hydration from local App Group SQLite before network calls complete.
+                if !hasLoadedReports { await reloadFromLocalStore() }
+                _ = await sync.syncNow()
+            }
+            await library.reloadFromDatabase()
+            async let meta: Void = checkCompatibility()
+            async let settings: Void = loadSettings()
+            async let races: Void = loadRaces()
+            async let shoes: Void = loadShoes()
+            async let courses: Void = loadCourses()
+            async let generation: Void = checkGeneration()
+            async let roadmaps: Void = loadRoadmaps()
+            async let fitness: Void = loadFitness()
+            if includeRunsAndReports {
+                async let reports: Void = loadReports()
+                async let runs: Void = loadRunsQuietly()
+                _ = await (meta, settings, reports, races, shoes, courses, generation, runs, roadmaps, fitness)
+            } else {
+                _ = await (meta, settings, races, shoes, courses, generation, roadmaps, fitness)
+            }
+            rebuildTrainingWeeks()
         }
-        await library.reloadFromDatabase()
-        async let meta: Void = checkCompatibility()
-        async let settings: Void = loadSettings()
-        async let races: Void = loadRaces()
-        async let shoes: Void = loadShoes()
-        async let courses: Void = loadCourses()
-        async let generation: Void = checkGeneration()
-        async let roadmaps: Void = loadRoadmaps()
-        async let fitness: Void = loadFitness()
-        if includeRunsAndReports {
-            async let reports: Void = loadReports()
-            async let runs: Void = loadRunsQuietly()
-            _ = await (meta, settings, reports, races, shoes, courses, generation, runs, roadmaps, fitness)
-        } else {
-            _ = await (meta, settings, races, shoes, courses, generation, roadmaps, fitness)
-        }
-        rebuildTrainingWeeks()
     }
 
     /// Reloads UI state directly from local SQLite (used on offline startup and after iCloud/Server delta sync).
     func reloadFromLocalStore() async {
-        do {
-            // Another device's settings can have another time zone.
-            if isLocal { _ = try await localStore.setTimeZone(TimeZone.current.identifier) }
-            let localSettings = try await localStore.loadSettings(isServerConnected: !isLocal)
-            if settings == nil || isLocal { apply(localSettings) }
-            let localReports = try await localStore.loadReports()
-            if !localReports.isEmpty || isLocal {
-                reports = localReports
-                hasLoadedReports = true
+        await batchWatchUpdates {
+            do {
+                // Another device's settings can have another time zone.
+                if isLocal { _ = try await localStore.setTimeZone(TimeZone.current.identifier) }
+                let localSettings = try await localStore.loadSettings(isServerConnected: !isLocal)
+                if settings == nil || isLocal { apply(localSettings) }
+                let localReports = try await localStore.loadReports()
+                if !localReports.isEmpty || isLocal {
+                    reports = localReports
+                    hasLoadedReports = true
+                }
+                let localRuns = try await localStore.loadRuns()
+                if !localRuns.runs.isEmpty || isLocal {
+                    runs = localRuns.runs
+                    adHocStrength = localRuns.adHocStrength ?? []
+                    hasLoadedRuns = true
+                }
+                let localRaces = try await localStore.loadRaces()
+                if !localRaces.isEmpty || isLocal {
+                    races = localRaces
+                    hasLoadedRaces = true
+                }
+                let localShoes = try await localStore.loadShoes()
+                if !localShoes.isEmpty || isLocal {
+                    hasLoadedShoes = true
+                    shoes = localShoes
+                }
+                let localCourses = try await localStore.loadCourses()
+                if !localCourses.isEmpty || isLocal {
+                    courses = localCourses
+                }
+                let localRoadmaps = try await localStore.loadRoadmapsAndAssessments()
+                if !localRoadmaps.roadmaps.isEmpty || !localRoadmaps.assessments.isEmpty {
+                    roadmaps = localRoadmaps.roadmaps
+                    roadmapAssessments = localRoadmaps.assessments
+                    hasLoadedRoadmaps = true
+                }
+                if let localFitness = try? await localStore.loadFitness() {
+                    fitness = localFitness
+                    publishFitnessSnapshot()
+                }
+                await library.reloadFromDatabase()
+                rebuildTrainingWeeks()
+            } catch {
+                // Non-fatal: server refresh or local error handling will surface issues if needed.
             }
-            let localRuns = try await localStore.loadRuns()
-            if !localRuns.runs.isEmpty || isLocal {
-                runs = localRuns.runs
-                adHocStrength = localRuns.adHocStrength ?? []
-                hasLoadedRuns = true
-            }
-            let localRaces = try await localStore.loadRaces()
-            if !localRaces.isEmpty || isLocal {
-                races = localRaces
-                hasLoadedRaces = true
-            }
-            let localShoes = try await localStore.loadShoes()
-            if !localShoes.isEmpty || isLocal {
-                hasLoadedShoes = true
-                shoes = localShoes
-            }
-            let localCourses = try await localStore.loadCourses()
-            if !localCourses.isEmpty || isLocal {
-                courses = localCourses
-            }
-            let localRoadmaps = try await localStore.loadRoadmapsAndAssessments()
-            if !localRoadmaps.roadmaps.isEmpty || !localRoadmaps.assessments.isEmpty {
-                roadmaps = localRoadmaps.roadmaps
-                roadmapAssessments = localRoadmaps.assessments
-                hasLoadedRoadmaps = true
-            }
-            if let localFitness = try? await localStore.loadFitness() {
-                fitness = localFitness
-                publishFitnessSnapshot()
-            }
-            await library.reloadFromDatabase()
-            rebuildTrainingWeeks()
-        } catch {
-            // Non-fatal: server refresh or local error handling will surface issues if needed.
         }
     }
 
@@ -637,14 +665,16 @@ final class AppSession {
     /// After an Apple Health upload: the server already matched runs to plans.
     func reloadAfterHealthSync(autoAmendmentStarted: Bool, sourceChanged: Bool = false) async {
         lastSyncError = nil
-        try? await loadRuns()
-        async let shoes: Void = loadShoes()
-        async let reports: Void = loadReports()
-        async let fitness: Void = loadFitness()
-        if sourceChanged {
-            await loadRoadmaps()
+        await batchWatchUpdates {
+            try? await loadRuns()
+            async let shoes: Void = loadShoes()
+            async let reports: Void = loadReports()
+            async let fitness: Void = loadFitness()
+            if sourceChanged {
+                await loadRoadmaps()
+            }
+            _ = await (shoes, reports, fitness)
         }
-        _ = await (shoes, reports, fitness)
         if autoAmendmentStarted { watchGeneration() }
     }
 
@@ -652,11 +682,13 @@ final class AppSession {
     /// before returning so iOS doesn't suspend the app with stale reminders still armed.
     func finishLocalBackgroundSync() async {
         lastSyncError = nil
-        try? await loadRuns()
-        async let shoes: Void = loadShoes()
-        async let reports: Void = loadReports()
-        async let fitness: Void = loadFitness()
-        _ = await (shoes, reports, fitness)
+        await batchWatchUpdates {
+            try? await loadRuns()
+            async let shoes: Void = loadShoes()
+            async let reports: Void = loadReports()
+            async let fitness: Void = loadFitness()
+            _ = await (shoes, reports, fitness)
+        }
         remindersUpdate?.cancel()
         remindersUpdate = nil
         if let reminders = try? await client.upcomingReminders() {
@@ -669,11 +701,13 @@ final class AppSession {
     /// Brings the watch up to date while the app stays in the background, such as a plan the coach
     /// wrote overnight.
     func refreshWatchInBackground() async {
-        async let reports: Void = loadReports()
-        async let courses: Void = loadCourses()
-        async let shoes: Void = loadShoes()
-        _ = await (reports, courses, shoes)
-        updateWatch()
+        await batchWatchUpdates {
+            async let reports: Void = loadReports()
+            async let courses: Void = loadCourses()
+            async let shoes: Void = loadShoes()
+            _ = await (reports, courses, shoes)
+            updateWatch()
+        }
         await WatchLink.shared.finishPhotos()
         if watch.isEnabled { await watch.finishUpdates() }
     }
@@ -681,12 +715,14 @@ final class AppSession {
     /// After the data source changes, runs and roadmaps come from a different place.
     func reloadAfterSourceChange() async {
         lastSyncError = nil
-        try? await loadRuns()
-        async let reports: Void = loadReports()
-        async let roadmaps: Void = loadRoadmaps()
-        async let shoes: Void = loadShoes()
-        async let fitness: Void = loadFitness()
-        _ = await (reports, roadmaps, shoes, fitness)
+        await batchWatchUpdates {
+            try? await loadRuns()
+            async let reports: Void = loadReports()
+            async let roadmaps: Void = loadRoadmaps()
+            async let shoes: Void = loadShoes()
+            async let fitness: Void = loadFitness()
+            _ = await (reports, roadmaps, shoes, fitness)
+        }
     }
 
     // MARK: Reports & workouts

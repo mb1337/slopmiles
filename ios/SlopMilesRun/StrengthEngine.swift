@@ -33,6 +33,8 @@ nonisolated struct StrengthEngine: Codable, Sendable {
     private var lastCountdown = 4
     /// The workout before the athlete last ended or skipped a step, for as long as that can be taken back.
     private var before: [StrengthEngine] = []
+    /// Set only on mirrored snapshots sent to the iPhone so `before` doesn't double payload size.
+    private var mirroredCanGoBack: Bool?
 
     init(plan: StrengthPlan?) {
         self.plan = plan
@@ -64,10 +66,26 @@ nonisolated struct StrengthEngine: Codable, Sendable {
         return shown
     }
 
-    var mainClock: RunEngine.MainClock {
-        if let timeLeft { return .left(timeLeft) }
-        return part.kind == .steady || isPlanDone ? .run(seconds) : .step(stepSeconds)
+    /// Pure-math clock helpers so 10 Hz clock views don't copy the whole `StrengthEngine` struct.
+    func stepSeconds(at seconds: Double) -> Double {
+        max(0, max(self.seconds, seconds) - stepStart)
     }
+
+    func timeLeft(at seconds: Double) -> Double? {
+        let elapsed = stepSeconds(at: seconds)
+        return part.seconds.map {
+            let left = $0 + addedSeconds - elapsed
+            return waitsAtEnd ? left : max(0, left)
+        }
+    }
+
+    func mainClock(at seconds: Double) -> RunEngine.MainClock {
+        let shown = max(self.seconds, seconds)
+        if let left = timeLeft(at: shown) { return .left(left) }
+        return part.kind == .steady || isPlanDone ? .run(shown) : .step(stepSeconds(at: shown))
+    }
+
+    var mainClock: RunEngine.MainClock { mainClock(at: seconds) }
 
     /// A warm-up never starts the first set by itself: the athlete may still be setting up.
     private var waitsAtEnd: Bool { part.kind == .warmup && nextPart != nil }
@@ -88,7 +106,17 @@ nonisolated struct StrengthEngine: Codable, Sendable {
     var isBetweenSets: Bool { part.kind == .recovery || isWarmupOver }
     var isRestJustStarted: Bool { part.kind == .recovery && stepSeconds < Self.restGuard }
 
-    var canGoBack: Bool { !before.isEmpty }
+    var canGoBack: Bool { !before.isEmpty || mirroredCanGoBack == true }
+
+    /// A lighter snapshot for mirroring to iPhone: drops the full duplicate undo snapshot while
+    /// preserving `canGoBack`, since undo always runs on the watch.
+    func forMirror() -> StrengthEngine {
+        guard !before.isEmpty else { return self }
+        var copy = self
+        copy.mirroredCanGoBack = true
+        copy.before = []
+        return copy
+    }
     var canAddRest: Bool { part.kind == .recovery && part.seconds != nil }
 
     /// An exercise with how many of its sets are done.
@@ -101,12 +129,17 @@ nonisolated struct StrengthEngine: Codable, Sendable {
     /// Every exercise of the plan, in order.
     var exercises: [Exercise] {
         var exercises: [Exercise] = []
+        var indexByRow: [String: Int] = [:]
         for part in parts where part.kind == .work {
-            if let index = exercises.firstIndex(where: { $0.part.row == part.row }) { exercises[index].count += 1 }
-            else { exercises.append(Exercise(part: part, done: 0, count: 1)) }
+            if let index = indexByRow[part.row] {
+                exercises[index].count += 1
+            } else {
+                indexByRow[part.row] = exercises.count
+                exercises.append(Exercise(part: part, done: 0, count: 1))
+            }
         }
         for result in results where !result.isCutShort {
-            if let index = exercises.firstIndex(where: { $0.part.row == result.part.row }) { exercises[index].done += 1 }
+            if let index = indexByRow[result.part.row] { exercises[index].done += 1 }
         }
         return exercises
     }
@@ -135,6 +168,7 @@ nonisolated struct StrengthEngine: Codable, Sendable {
             cues += endStep(at: stepStart + goal + addedSeconds)
             // The step ended by itself, so there's nothing of the athlete's to take back.
             before = []
+            mirroredCanGoBack = nil
         }
         return cues + warnings()
     }

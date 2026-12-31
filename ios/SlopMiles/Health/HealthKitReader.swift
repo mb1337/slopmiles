@@ -153,11 +153,15 @@ nonisolated struct HealthKitReader: HealthDataReading, Sendable {
             stats.stepCount = stat(.stepCount, .count(), sum: true)
         }
 
-        let (series, stepTotal) = await series(for: workout, isRun: isRun)
+        async let seriesResult = series(for: workout, isRun: isRun)
+        async let effortResult = effortScores(for: workout)
+        async let hrrResult = heartRateRecovery(after: workout)
+        let (series, stepTotal) = await seriesResult
         if isRun, stats.stepCount == nil, let steps = stepTotal {
             stats.stepCount = HealthStatUpload(sum: steps)
         }
-        let effort = await effortScores(for: workout)
+        let effort = await effortResult
+        let hrr = await hrrResult
 
         let events: [HealthWorkoutUpload.Event] = (workout.workoutEvents ?? []).compactMap { event in
             guard let type = Self.eventName(event.type) else { return nil }
@@ -205,7 +209,7 @@ nonisolated struct HealthKitReader: HealthDataReading, Sendable {
                 .doubleValue(for: HKUnit.kilocalorie().unitDivided(by: HKUnit.gramUnit(with: .kilo).unitMultiplied(by: .hour()))),
             effortScore: effort.rated,
             estimatedEffortScore: effort.estimated,
-            heartRateRecoveryBpm: await heartRateRecovery(after: workout),
+            heartRateRecoveryBpm: hrr,
             shoeId: isRun ? metadata[WatchShoe.healthKey] as? String : nil,
             adHocWorkout: WorkoutTemplate(healthValue: metadata[WorkoutTemplate.healthKey]),
             stats: stats,
@@ -291,29 +295,52 @@ nonisolated struct HealthKitReader: HealthDataReading, Sendable {
 
     private func series(for workout: HKWorkout, isRun: Bool) async -> (series: HealthWorkoutUpload.Series?, stepTotal: Double?) {
         let bpm = HKUnit.count().unitDivided(by: .minute())
-        var series = HealthWorkoutUpload.Series(heartRate: await bucketedSeries(.heartRate, unit: bpm, workout: workout))
+        var series = HealthWorkoutUpload.Series()
         var stepTotal: Double?
 
-        if workout.workoutActivityType == .cycling {
-            series.power = await bucketedSeries(.cyclingPower, unit: .watt(), workout: workout)
-            series.cadence = await bucketedSeries(.cyclingCadence, unit: bpm, workout: workout)
-            series.distance = Self.cumulative(await valuesWithSourceFallback(.distanceCycling, unit: .meter(), workout: workout))
-        }
-        if isRun || workout.workoutActivityType == .walking || workout.workoutActivityType == .hiking {
-            series.distance = Self.cumulative(await valuesWithSourceFallback(.distanceWalkingRunning, unit: .meter(), workout: workout))
-            series.altitude = await altitudeSeries(for: workout)
-        }
         if isRun {
-            series.speed = await bucketedSeries(.runningSpeed, unit: .meter().unitDivided(by: .second()), workout: workout)
-            series.power = await bucketedSeries(.runningPower, unit: .watt(), workout: workout)
-            series.strideLength = await bucketedSeries(.runningStrideLength, unit: .meter(), workout: workout)
-            series.verticalOscillation = await bucketedSeries(.runningVerticalOscillation, unit: .meterUnit(with: .centi), workout: workout)
-            series.groundContactTime = await bucketedSeries(.runningGroundContactTime, unit: .secondUnit(with: .milli), workout: workout)
-            let steps = await valuesWithSourceFallback(.stepCount, unit: .count(), workout: workout)
+            async let hr = bucketedSeries(.heartRate, unit: bpm, workout: workout)
+            async let dist = valuesWithSourceFallback(.distanceWalkingRunning, unit: .meter(), workout: workout)
+            async let alt = altitudeSeries(for: workout)
+            async let speed = bucketedSeries(.runningSpeed, unit: .meter().unitDivided(by: .second()), workout: workout)
+            async let power = bucketedSeries(.runningPower, unit: .watt(), workout: workout)
+            async let strideLen = bucketedSeries(.runningStrideLength, unit: .meter(), workout: workout)
+            async let vo = bucketedSeries(.runningVerticalOscillation, unit: .meterUnit(with: .centi), workout: workout)
+            async let gct = bucketedSeries(.runningGroundContactTime, unit: .secondUnit(with: .milli), workout: workout)
+            async let stepsQuery = valuesWithSourceFallback(.stepCount, unit: .count(), workout: workout)
+
+            let steps = await stepsQuery
+            series.heartRate = await hr
+            series.distance = Self.cumulative(await dist)
+            series.altitude = await alt
+            series.speed = await speed
+            series.power = await power
+            series.strideLength = await strideLen
+            series.verticalOscillation = await vo
+            series.groundContactTime = await gct
             series.cadence = Self.bucketed(steps.compactMap { $0.span >= 1 ? ($0.t, $0.v / ($0.span / 60)) : nil })
             let total = steps.reduce(0) { $0 + $1.v }
             if total > 0 { stepTotal = total }
+        } else if workout.workoutActivityType == .cycling {
+            async let hr = bucketedSeries(.heartRate, unit: bpm, workout: workout)
+            async let power = bucketedSeries(.cyclingPower, unit: .watt(), workout: workout)
+            async let cadence = bucketedSeries(.cyclingCadence, unit: bpm, workout: workout)
+            async let dist = valuesWithSourceFallback(.distanceCycling, unit: .meter(), workout: workout)
+            series.heartRate = await hr
+            series.power = await power
+            series.cadence = await cadence
+            series.distance = Self.cumulative(await dist)
+        } else if workout.workoutActivityType == .walking || workout.workoutActivityType == .hiking {
+            async let hr = bucketedSeries(.heartRate, unit: bpm, workout: workout)
+            async let dist = valuesWithSourceFallback(.distanceWalkingRunning, unit: .meter(), workout: workout)
+            async let alt = altitudeSeries(for: workout)
+            series.heartRate = await hr
+            series.distance = Self.cumulative(await dist)
+            series.altitude = await alt
+        } else {
+            series.heartRate = await bucketedSeries(.heartRate, unit: bpm, workout: workout)
         }
+
         let hasAny = [series.heartRate, series.distance, series.speed, series.power, series.cadence,
                       series.strideLength, series.verticalOscillation, series.groundContactTime, series.altitude]
             .contains { !($0?.isEmpty ?? true) }
@@ -369,12 +396,15 @@ nonisolated struct HealthKitReader: HealthDataReading, Sendable {
             limit: 1
         ).result(for: store)
         guard let workout = workouts?.first else { return nil }
-        let locations = await routeLocations(for: workout)
-        guard !locations.isEmpty, !Task.isCancelled else { return nil }
-        // Read here rather than from the server, which keeps the series to itself.
+        // Read route, heart rate, and distance in parallel so opening a run map doesn't serialize 3 HealthKit IPCs.
         let bpm = HKUnit.count().unitDivided(by: .minute())
-        let heartRate = await bucketedSeries(.heartRate, unit: bpm, workout: workout)
-        let distance = Self.cumulative(await valuesWithSourceFallback(.distanceWalkingRunning, unit: .meter(), workout: workout))
+        async let locationsQuery = routeLocations(for: workout)
+        async let heartRateQuery = bucketedSeries(.heartRate, unit: bpm, workout: workout)
+        async let distanceQuery = valuesWithSourceFallback(.distanceWalkingRunning, unit: .meter(), workout: workout)
+        let locations = await locationsQuery
+        guard !locations.isEmpty, !Task.isCancelled else { return nil }
+        let heartRate = await heartRateQuery
+        let distance = Self.cumulative(await distanceQuery)
         guard !Task.isCancelled else { return nil }
         return RunRoute(
             locations: locations,
@@ -451,28 +481,31 @@ nonisolated struct HealthKitReader: HealthDataReading, Sendable {
     }
 
     private func effortScores(for workout: HKWorkout) async -> (rated: Double?, estimated: Double?) {
+        async let rated = bestEffort(.workoutEffortScore, for: workout)
+        async let estimated = bestEffort(.estimatedWorkoutEffortScore, for: workout)
+        return (await rated, await estimated)
+    }
+
+    private func bestEffort(_ id: HKQuantityTypeIdentifier, for workout: HKWorkout) async -> Double? {
         // Effort samples are stamped with the workout's dates (rated ones can be added later).
         let predicate = HKQuery.predicateForSamples(
             withStart: workout.startDate.addingTimeInterval(-60),
             end: workout.endDate.addingTimeInterval(60),
             options: []
         )
-        func best(_ id: HKQuantityTypeIdentifier) async -> Double? {
-            let descriptor = HKSampleQueryDescriptor(
-                predicates: [.quantitySample(type: HKQuantityType(id), predicate: predicate)],
-                sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)]
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.quantitySample(type: HKQuantityType(id), predicate: predicate)],
+            sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)]
+        )
+        guard let samples = try? await descriptor.result(for: store) else { return nil }
+        let mapped = samples.map {
+            EffortSample(
+                startDate: $0.startDate,
+                endDate: $0.endDate,
+                value: $0.quantity.doubleValue(for: .appleEffortScore())
             )
-            guard let samples = try? await descriptor.result(for: store) else { return nil }
-            let mapped = samples.map {
-                EffortSample(
-                    startDate: $0.startDate,
-                    endDate: $0.endDate,
-                    value: $0.quantity.doubleValue(for: .appleEffortScore())
-                )
-            }
-            return Self.bestEffortScore(for: workout.startDate, workout.endDate, from: mapped)
         }
-        return (await best(.workoutEffortScore), await best(.estimatedWorkoutEffortScore))
+        return Self.bestEffortScore(for: workout.startDate, workout.endDate, from: mapped)
     }
 
     private func heartRateRecovery(after workout: HKWorkout) async -> Double? {
@@ -550,12 +583,6 @@ nonisolated struct HealthKitReader: HealthDataReading, Sendable {
         let start = calendar.startOfDay(for: from)
         let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: to)) ?? to
         var days: [String: HealthDailyUpload] = [:]
-        func update(_ date: Date, _ apply: (inout HealthDailyUpload) -> Void) {
-            let key = DateFormatting.dayString(from: date)
-            var entry = days[key] ?? HealthDailyUpload(date: key)
-            apply(&entry)
-            days[key] = entry
-        }
 
         let bpm = HKUnit.count().unitDivided(by: .minute())
         typealias Setter = @Sendable (inout HealthDailyUpload, Double) -> Void
@@ -573,20 +600,6 @@ nonisolated struct HealthKitReader: HealthDataReading, Sendable {
             (.bodyMass, .discreteAverage, .gramUnit(with: .kilo), 1, { $0.bodyMassKg = $1 }),
             (.bodyFatPercentage, .discreteAverage, .percent(), 100, { $0.bodyFatPct = $1 }),
         ]
-        for (id, options, unit, scale, set) in daily {
-            let descriptor = HKStatisticsCollectionQueryDescriptor(
-                predicate: .quantitySample(type: HKQuantityType(id), predicate: HKQuery.predicateForSamples(withStart: start, end: end)),
-                options: options,
-                anchorDate: start,
-                intervalComponents: DateComponents(day: 1)
-            )
-            guard let collection = try? await descriptor.result(for: store) else { continue }
-            collection.enumerateStatistics(from: start, to: end) { statistics, _ in
-                let quantity = options == .cumulativeSum ? statistics.sumQuantity() : statistics.averageQuantity()
-                guard let value = quantity?.doubleValue(for: unit) else { return }
-                update(statistics.startDate) { set(&$0, (value * scale * 100).rounded() / 100) }
-            }
-        }
 
         // Overnight metrics: average the samples of the night ending on each morning.
         let overnight: [(HKQuantityTypeIdentifier, HKUnit, Setter)] = [
@@ -594,28 +607,97 @@ nonisolated struct HealthKitReader: HealthDataReading, Sendable {
             (.appleSleepingWristTemperature, .degreeCelsius(), { $0.wristTemperatureC = $1 }),
         ]
         let nightStart = start.addingTimeInterval(-86400)
-        for (id, unit, set) in overnight {
-            let descriptor = HKSampleQueryDescriptor(
-                predicates: [.quantitySample(type: HKQuantityType(id), predicate: HKQuery.predicateForSamples(withStart: nightStart, end: end))],
-                sortDescriptors: [SortDescriptor(\.startDate)]
-            )
-            guard let samples = try? await descriptor.result(for: store) else { continue }
-            var byNight: [String: [Double]] = [:]
-            for sample in samples where Self.nightDate(sample.endDate) >= start {
-                byNight[DateFormatting.dayString(from: Self.nightDate(sample.endDate)), default: []]
-                    .append(sample.quantity.doubleValue(for: unit))
-            }
-            for (key, values) in byNight where !values.isEmpty {
-                var entry = days[key] ?? HealthDailyUpload(date: key)
-                set(&entry, ((values.reduce(0, +) / Double(values.count)) * 100).rounded() / 100)
-                days[key] = entry
+        let startKey = DateFormatting.dayString(from: start)
+
+        enum DailyChunk: Sendable {
+            case values([(String, Double)], Setter)
+            case sleep([String: HealthSleepUpload])
+        }
+
+        enum DailyJob: Sendable {
+            case stats(HKQuantityTypeIdentifier, HKStatisticsOptions, HKUnit, Double, Setter)
+            case overnight(HKQuantityTypeIdentifier, HKUnit, Setter)
+            case sleep
+        }
+
+        let jobs: [DailyJob] =
+            daily.map { .stats($0.0, $0.1, $0.2, $0.3, $0.4) }
+            + overnight.map { .overnight($0.0, $0.1, $0.2) }
+            + [.sleep]
+
+        func run(_ job: DailyJob) async -> DailyChunk {
+            switch job {
+            case .stats(let id, let options, let unit, let scale, let set):
+                let descriptor = HKStatisticsCollectionQueryDescriptor(
+                    predicate: .quantitySample(type: HKQuantityType(id), predicate: HKQuery.predicateForSamples(withStart: start, end: end)),
+                    options: options,
+                    anchorDate: start,
+                    intervalComponents: DateComponents(day: 1)
+                )
+                guard let collection = try? await descriptor.result(for: store) else { return .values([], set) }
+                var pairs: [(String, Double)] = []
+                collection.enumerateStatistics(from: start, to: end) { statistics, _ in
+                    let quantity = options == .cumulativeSum ? statistics.sumQuantity() : statistics.averageQuantity()
+                    guard let value = quantity?.doubleValue(for: unit) else { return }
+                    pairs.append((DateFormatting.dayString(from: statistics.startDate), (value * scale * 100).rounded() / 100))
+                }
+                return .values(pairs, set)
+
+            case .overnight(let id, let unit, let set):
+                let descriptor = HKSampleQueryDescriptor(
+                    predicates: [.quantitySample(type: HKQuantityType(id), predicate: HKQuery.predicateForSamples(withStart: nightStart, end: end))],
+                    sortDescriptors: [SortDescriptor(\.startDate)]
+                )
+                guard let samples = try? await descriptor.result(for: store) else { return .values([], set) }
+                var byNight: [String: (sum: Double, count: Int)] = [:]
+                for sample in samples {
+                    let night = Self.nightDate(sample.endDate)
+                    guard night >= start else { continue }
+                    let key = DateFormatting.dayString(from: night)
+                    let acc = byNight[key] ?? (0, 0)
+                    byNight[key] = (acc.sum + sample.quantity.doubleValue(for: unit), acc.count + 1)
+                }
+                let pairs = byNight.compactMap { key, acc -> (String, Double)? in
+                    guard acc.count > 0 else { return nil }
+                    return (key, ((acc.sum / Double(acc.count)) * 100).rounded() / 100)
+                }
+                return .values(pairs, set)
+
+            case .sleep:
+                return .sleep(await sleepByNight(from: nightStart, to: end))
             }
         }
 
-        for (key, sleep) in await sleepByNight(from: nightStart, to: end) where key >= DateFormatting.dayString(from: start) {
-            var entry = days[key] ?? HealthDailyUpload(date: key)
-            entry.sleep = sleep
-            days[key] = entry
+        // Run independent HealthKit daily/overnight/sleep queries with bounded concurrency.
+        await withTaskGroup(of: DailyChunk.self) { group in
+            let maxConcurrent = 6
+            var nextJob = 0
+            for _ in 0..<min(maxConcurrent, jobs.count) {
+                let job = jobs[nextJob]
+                nextJob += 1
+                group.addTask { await run(job) }
+            }
+            while let chunk = await group.next() {
+                switch chunk {
+                case .values(let pairs, let set):
+                    for (key, value) in pairs {
+                        var entry = days[key] ?? HealthDailyUpload(date: key)
+                        set(&entry, value)
+                        days[key] = entry
+                    }
+                case .sleep(let nights):
+                    for (key, sleep) in nights where key >= startKey {
+                        var entry = days[key] ?? HealthDailyUpload(date: key)
+                        entry.sleep = sleep
+                        days[key] = entry
+                    }
+                }
+                if nextJob < jobs.count {
+                    let job = jobs[nextJob]
+                    nextJob += 1
+                    group.addTask { await run(job) }
+                }
+            }
         }
 
         return days.values.filter { !$0.isEmpty }.sorted { $0.date < $1.date }

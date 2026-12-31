@@ -7,7 +7,11 @@ import WatchConnectivity
 final class PhoneLink: NSObject {
     static let shared = PhoneLink()
 
-    private(set) var book: RunPlanBook?
+    private(set) var book: RunPlanBook? {
+        didSet { cachedWorkouts = book?.workouts ?? [] }
+    }
+    /// Sorted once whenever `book` changes instead of rebuilding on every `StartView` render.
+    @ObservationIgnored private var cachedWorkouts: [WatchPlan] = []
     var units: UnitPreference {
         book?.units ?? (Locale.current.measurementSystem == .metric ? .km : .mi)
     }
@@ -24,10 +28,14 @@ final class PhoneLink: NSObject {
 
     @ObservationIgnored private let file = URL.documentsDirectory.appending(path: "plans.json")
     private nonisolated static let photoFolder = URL.documentsDirectory.appending(path: "shoes")
+    private nonisolated static let gregorian = Calendar(identifier: .gregorian)
+    @ObservationIgnored private var persistTask: Task<Void, Never>?
 
     override init() {
         super.init()
-        book = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(RunPlanBook.self, from: $0) }
+        let loaded = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(RunPlanBook.self, from: $0) }
+        book = loaded
+        cachedWorkouts = loaded?.workouts ?? []
         findPhotos()
     }
 
@@ -43,14 +51,14 @@ final class PhoneLink: NSObject {
     /// Today's workouts, those still to do first.
     func todaysPlans(now: Date = .now) -> [WatchPlan] {
         let today = Self.day(of: now)
-        let plans = book?.workouts.filter { $0.date == today } ?? []
+        let plans = cachedWorkouts.filter { $0.date == today }
         return plans.filter { !isDone($0) } + plans.filter(isDone)
     }
 
     /// The workouts after today.
     func laterPlans(now: Date = .now) -> [WatchPlan] {
         let today = Self.day(of: now)
-        return book?.workouts.filter { $0.date > today } ?? []
+        return cachedWorkouts.filter { $0.date > today }
     }
 
     /// The athlete's own workouts, to start any day.
@@ -59,7 +67,7 @@ final class PhoneLink: NSObject {
     /// "Today", "Tomorrow" or "Sat, Jan 2" for a plan's date.
     static func dayName(_ day: String, now: Date = .now) -> String {
         let parts = day.split(separator: "-").compactMap { Int($0) }
-        let calendar = Calendar(identifier: .gregorian)
+        let calendar = gregorian
         guard parts.count == 3,
               let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else { return day }
         if calendar.isDate(date, inSameDayAs: now) { return String(localized: "Today") }
@@ -70,23 +78,34 @@ final class PhoneLink: NSObject {
     }
 
     static func day(of date: Date) -> String {
-        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+        let parts = gregorian.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
-    private func receive(_ data: Data?) {
-        guard let data, var book = try? JSONDecoder().decode(RunPlanBook.self, from: data) else { return }
+    private func receive(_ decoded: RunPlanBook?) {
+        guard var book = decoded else { return }
         // The iPhone sends its plans before it knows the tracks and shoes.
         book.tracks = book.tracks ?? self.book?.tracks
         book.shoes = book.shoes ?? self.book?.shoes
         book.saved = book.saved ?? self.book?.saved
         self.book = book
-        done.formIntersection(book.workouts.map(\.id))
-        try? JSONEncoder().encode(book).write(to: file, options: .atomic)
-        for old in photos.subtracting(shoes.compactMap(\.photo)) {
-            try? FileManager.default.removeItem(at: Self.photoFolder.appending(path: old))
+        done.formIntersection(cachedWorkouts.map(\.id))
+        let removedPhotos = photos.subtracting(shoes.compactMap(\.photo))
+        let file = self.file
+        let bookToSave = book
+        let previous = persistTask
+        persistTask = Task.detached(priority: .utility) {
+            await previous?.value
+            try? JSONEncoder().encode(bookToSave).write(to: file, options: .atomic)
+            for old in removedPhotos {
+                try? FileManager.default.removeItem(at: Self.photoFolder.appending(path: old))
+            }
+            let currentPhotos = Set((try? FileManager.default.contentsOfDirectory(atPath: Self.photoFolder.path)) ?? [])
+            await MainActor.run {
+                self.photos = currentPhotos
+                self.tellPhotos()
+            }
         }
-        findPhotos()
     }
 
     private func findPhotos() {
@@ -122,10 +141,10 @@ final class PhoneLink: NSObject {
 
 extension PhoneLink: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, activationDidCompleteWith _: WCSessionActivationState, error _: (any Error)?) {
-        let data = session.receivedApplicationContext["runs"] as? Data
+        let decoded = (session.receivedApplicationContext["runs"] as? Data)
+            .flatMap { try? JSONDecoder().decode(RunPlanBook.self, from: $0) }
         Task { @MainActor in
-            self.receive(data)
-            self.tellPhotos()
+            if let decoded { self.receive(decoded) } else { self.tellPhotos() }
         }
     }
 
@@ -142,22 +161,27 @@ extension PhoneLink: WCSessionDelegate {
     /// A button on the iPhone's live screen, or a workout to start from there. It waits for the answer.
     nonisolated func session(_: WCSession, didReceiveMessageData data: Data, replyHandler: @escaping (Data) -> Void) {
         let reply = Reply(send: replyHandler)
+        let liveCommand = LiveCommand(encoded: data)
+        let startCommand = liveCommand == nil ? StartCommand(encoded: data) : nil
         Task { @MainActor in
             var answer: Data?
-            if let command = LiveCommand(encoded: data) {
-                answer = try? await RunSession.shared.handle(command)?.encoded()
-            } else if let command = StartCommand(encoded: data) {
-                answer = try? await RunSession.shared.handle(command).encoded()
+            if let command = liveCommand {
+                if let workout = await RunSession.shared.handle(command) {
+                    answer = await Task.detached(priority: .userInitiated) { try? workout.encoded() }.value
+                }
+            } else if let command = startCommand {
+                let startAnswer = await RunSession.shared.handle(command)
+                answer = await Task.detached(priority: .userInitiated) { try? startAnswer.encoded() }.value
             }
             reply.send(answer ?? Data())
         }
     }
 
     nonisolated func session(_: WCSession, didReceiveApplicationContext context: [String: Any]) {
-        let data = context["runs"] as? Data
+        let decoded = (context["runs"] as? Data)
+            .flatMap { try? JSONDecoder().decode(RunPlanBook.self, from: $0) }
         Task { @MainActor in
-            self.receive(data)
-            self.tellPhotos()
+            if let decoded { self.receive(decoded) } else { self.tellPhotos() }
         }
     }
 }

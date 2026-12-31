@@ -129,10 +129,12 @@ final class LiveWorkoutStore: NSObject {
         self.session = session
         // Only now may the app start a Live Activity from the background. The first message can come
         // before or after this.
+        let theme = UserDefaults.standard.string(forKey: AppSession.themeColorKey).flatMap(ThemeColorID.init(rawValue:)) ?? .tangerine
+        let accentDark = SlopTheme.widgetColors(theme).accentDark
         let state: LiveWorkoutCard.State = workout.map { .init($0, at: .now) }
             ?? (session.workoutConfiguration.activityType == .running
-                ? .init(title: String(localized: "Run"), clock: .up(from: session.startDate ?? .now))
-                : .init(title: String(localized: "Strength"), clock: .up(from: session.startDate ?? .now), symbol: LiveStrengthText.symbol))
+                ? .init(title: String(localized: "Run"), clock: .up(from: session.startDate ?? .now), accentDark: accentDark)
+                : .init(title: String(localized: "Strength"), clock: .up(from: session.startDate ?? .now), symbol: LiveStrengthText.symbol, accentDark: accentDark))
         card.show(state, onlyFirst: true)
     }
 
@@ -263,11 +265,17 @@ extension LiveWorkoutAttributes.ContentState {
         }
     }
 
+    private static var currentAccentDark: UInt32 {
+        let theme = UserDefaults.standard.string(forKey: AppSession.themeColorKey).flatMap(ThemeColorID.init(rawValue:)) ?? .tangerine
+        return SlopTheme.widgetColors(theme).accentDark
+    }
+
     private init(_ engine: StrengthEngine, of workout: LiveWorkout, at date: Date) {
+        let accentDark = Self.currentAccentDark
         guard !workout.isOver else {
             self.init(
                 title: String(localized: "Strength finished"), clock: .still(UnitFormatter.duration(seconds: engine.seconds)),
-                isOver: true, symbol: LiveStrengthText.symbol
+                isOver: true, symbol: LiveStrengthText.symbol, accentDark: accentDark
             )
             return
         }
@@ -277,7 +285,8 @@ extension LiveWorkoutAttributes.ContentState {
             target: LiveStrengthText.target(of: engine),
             heartRate: engine.heartRate.map { Int($0.rounded()) },
             next: engine.nextExercise.map(StrengthFormat.summary),
-            symbol: LiveStrengthText.symbol
+            symbol: LiveStrengthText.symbol,
+            accentDark: accentDark
         )
     }
 
@@ -296,10 +305,14 @@ extension LiveWorkoutAttributes.ContentState {
     }
 
     private init(_ engine: RunEngine, of workout: LiveWorkout, at date: Date) {
+        let accentDark = Self.currentAccentDark
         let distance = RunFormat.distance(engine.now.meters, units: engine.units, long: true)
         let total = "\(distance.value) \(distance.unit)"
         if workout.isOver {
-            self.init(title: String(localized: "Run finished"), clock: .still(UnitFormatter.duration(seconds: engine.now.seconds)), distance: total, isOver: true)
+            self.init(
+                title: String(localized: "Run finished"), clock: .still(UnitFormatter.duration(seconds: engine.now.seconds)),
+                distance: total, isOver: true, accentDark: accentDark
+            )
             return
         }
         self.init(
@@ -308,7 +321,8 @@ extension LiveWorkoutAttributes.ContentState {
             target: LiveRunText.target(of: engine),
             heartRate: engine.heartRate.map { Int($0.rounded()) },
             distance: total,
-            next: LiveRunText.next(after: engine).map { [$0.step, $0.belt].compactMap(\.self).joined(separator: " · ") }
+            next: LiveRunText.next(after: engine).map { [$0.step, $0.belt].compactMap(\.self).joined(separator: " · ") },
+            accentDark: accentDark
         )
     }
 }
@@ -391,8 +405,8 @@ extension LiveWorkout.Activity {
     /// The time that matters most, to the tenth, once the workout has lasted this many seconds.
     func clock(at seconds: Double) -> String {
         switch self {
-        case .run(let engine): RunFormat.clock(engine.shown(at: seconds).mainClock, tenths: true)
-        case .strength(let engine): RunFormat.clock(engine.shown(at: seconds).mainClock, tenths: true)
+        case .run(let engine): RunFormat.clock(engine.mainClock(at: seconds), tenths: true)
+        case .strength(let engine): RunFormat.clock(engine.mainClock(at: seconds), tenths: true)
         }
     }
 

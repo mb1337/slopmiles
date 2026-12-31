@@ -117,7 +117,7 @@ final class WatchLink: NSObject {
     @concurrent nonisolated static func watchPhoto(_ original: Data) async -> Data? {
         let options = [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 640,
+            kCGImageSourceThumbnailMaxPixelSize: 420,
         ] as [CFString: Any] as CFDictionary
         guard let source = CGImageSourceCreateWithData(original as CFData, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }

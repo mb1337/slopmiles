@@ -640,4 +640,27 @@ struct RunEngineTests {
         #expect(PaceVerdict.secondsOff(101, target: 96...98) == 3)
         #expect(PaceVerdict(seconds: 50, target: 48...48.2) == .tooSlow)
     }
+
+    @Test func mirrorSnapshotDropsUndoHistoryAndPureClockMatchesShown() throws {
+        var runner = Runner(plan(intervals))
+        runner.run(30, at: 3)
+        _ = runner.engine.skipStep(at: 30)
+        #expect(runner.engine.canUndoSkip)
+
+        let fullBytes = try JSONEncoder().encode(runner.engine).count
+        let mirrored = runner.engine.forMirror()
+        let mirroredBytes = try JSONEncoder().encode(mirrored).count
+        #expect(mirroredBytes < fullBytes)
+        let roundTripped = try JSONDecoder().decode(RunEngine.self, from: JSONEncoder().encode(mirrored))
+        #expect(roundTripped.canUndoSkip)
+
+        for probe in [30.0, 30.4, 45.7, 95.2] {
+            let shown = runner.engine.shown(at: probe)
+            #expect(runner.engine.stepSeconds(at: probe) == shown.stepSeconds)
+            #expect(runner.engine.secondsLeft(at: probe) == shown.secondsLeft)
+            #expect(runner.engine.timeLeft(at: probe) == shown.timeLeft)
+            #expect(runner.engine.stepClock(at: probe) == shown.stepClock)
+            #expect(runner.engine.mainClock(at: probe) == shown.mainClock)
+        }
+    }
 }

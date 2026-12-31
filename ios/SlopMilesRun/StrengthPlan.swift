@@ -62,6 +62,13 @@ nonisolated struct StrengthPlan: Codable, Sendable, Hashable, Identifiable {
     var isAdHoc: Bool?
 
     static func id(for workoutID: String) -> String { "\(workoutID).strength" }
+
+    /// Total work sets across all blocks without allocating a `StrengthEngine`.
+    var setCount: Int {
+        structure.blocks.reduce(0) { total, block in
+            total + max(1, block.repeat) * block.steps.count { $0.purpose != "recovery" }
+        }
+    }
 }
 
 /// One step of a strength workout, with repeats written out.

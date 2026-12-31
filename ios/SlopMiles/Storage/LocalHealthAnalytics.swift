@@ -303,22 +303,54 @@ nonisolated enum LocalHealthAnalytics {
         var prevTime = 0.0
         var prevDist = 0.0
         var target = splitMeters
+        var hrCursor = 0
+        var altCursor = 0
 
-        func avgValue(in points: HealthSeriesPoints, from t0: Double, to t1: Double) -> Double? {
-            let slice = points.filter { $0.count >= 2 && $0[0] >= t0 && $0[0] <= t1 }
-            guard !slice.isEmpty else { return nil }
-            return slice.reduce(0.0) { $0 + $1[1] } / Double(slice.count)
+        func avgHRValue(from t0: Double, to t1: Double) -> Double? {
+            while hrCursor < hrPoints.count, hrPoints[hrCursor].count < 2 || hrPoints[hrCursor][0] < t0 {
+                hrCursor += 1
+            }
+            var idx = hrCursor
+            var sum = 0.0
+            var count = 0
+            while idx < hrPoints.count {
+                let p = hrPoints[idx]
+                if p.count >= 2 {
+                    if p[0] > t1 { break }
+                    sum += p[1]
+                    count += 1
+                }
+                idx += 1
+            }
+            return count > 0 ? sum / Double(count) : nil
         }
 
         func elevationStats(from t0: Double, to t1: Double) -> (diff: Double?, gain: Double?) {
-            let slice = altPoints.filter { $0.count >= 2 && $0[0] >= t0 && $0[0] <= t1 }
-            guard slice.count >= 2 else { return (nil, nil) }
-            let diff = slice.last![1] - slice.first![1]
-            var gain = 0.0
-            for i in 1..<slice.count {
-                let d = slice[i][1] - slice[i - 1][1]
-                if d > 0 { gain += d }
+            while altCursor < altPoints.count, altPoints[altCursor].count < 2 || altPoints[altCursor][0] < t0 {
+                altCursor += 1
             }
+            var idx = altCursor
+            var firstAlt: Double?
+            var prevAlt: Double?
+            var gain = 0.0
+            var count = 0
+            while idx < altPoints.count {
+                let p = altPoints[idx]
+                if p.count >= 2 {
+                    if p[0] > t1 { break }
+                    let alt = p[1]
+                    if firstAlt == nil { firstAlt = alt }
+                    if let prev = prevAlt {
+                        let d = alt - prev
+                        if d > 0 { gain += d }
+                    }
+                    prevAlt = alt
+                    count += 1
+                }
+                idx += 1
+            }
+            guard count >= 2, let firstAlt, let lastAlt = prevAlt else { return (nil, nil) }
+            let diff = lastAlt - firstAlt
             return ((diff * 10).rounded() / 10, (gain * 10).rounded() / 10)
         }
 
@@ -336,7 +368,7 @@ nonisolated enum LocalHealthAnalytics {
                     averageSpeedMps: segDist / dt,
                     elevationDiffMeters: elev.diff,
                     elevationGainMeters: elev.gain,
-                    averageHeartrate: avgValue(in: hrPoints, from: prevTime, to: t) ?? avgHR
+                    averageHeartrate: avgHRValue(from: prevTime, to: t) ?? avgHR
                 ))
                 splitIndex += 1
                 prevTime = t
@@ -355,7 +387,7 @@ nonisolated enum LocalHealthAnalytics {
                 averageSpeedMps: remDist / remTime,
                 elevationDiffMeters: elev.diff,
                 elevationGainMeters: elev.gain,
-                averageHeartrate: avgValue(in: hrPoints, from: prevTime, to: totalSeconds) ?? avgHR
+                averageHeartrate: avgHRValue(from: prevTime, to: totalSeconds) ?? avgHR
             ))
         }
         return splits

@@ -7,13 +7,10 @@ struct ReadyView: View {
 
     var body: some View {
         NavigationStack {
-            // GPS that stops coming in is only noticed by looking again.
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                // Long titles and "Location is off" can be too much for a small watch.
-                ViewThatFits(in: .vertical) {
-                    rows
-                    ScrollView { rows }
-                }
+            // Long titles and "Location is off" can be too much for a small watch.
+            ViewThatFits(in: .vertical) {
+                rows
+                ScrollView { rows }
             }
             .runPage(top: 62 * WatchSize.scale, bottom: 12 * WatchSize.scale)
             .toolbar {

@@ -73,20 +73,15 @@ private struct LiveWorkoutBar: View {
 
     var body: some View {
         Button { live.open() } label: {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
+            Group {
                 if let workout = live.workout {
-                    let activity = workout.activity(at: context.date)
-                    HStack(spacing: 10) {
-                        Image(systemName: activity.symbol).foregroundStyle(.tint)
-                        Text(activity.title(in: workout)).bodyFont(15, weight: .semibold).lineLimit(1)
-                        Spacer(minLength: 8)
-                        LiveTicking(workout: workout) { Text(activity.clock(at: $0)).monoFont(15) }
-                        if !workout.isLost(at: context.date), let heartRate = activity.heartRate {
-                            Label("\(Int(heartRate.rounded()))", systemImage: "heart.fill").monoFont(15)
-                                .labelStyle(HeartLabelStyle())
+                    if workout.isOver {
+                        barContent(workout, at: .now)
+                    } else {
+                        TimelineView(.periodic(from: .now, by: workout.isCounting ? 1 : 5)) { context in
+                            barContent(workout, at: context.date)
                         }
                     }
-                    .foregroundStyle(SlopTheme.ink)
                 }
             }
             .padding(.horizontal, 16)
@@ -95,6 +90,21 @@ private struct LiveWorkoutBar: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint("Opens the workout on your Apple Watch")
+    }
+
+    private func barContent(_ workout: LiveWorkout, at date: Date) -> some View {
+        let activity = workout.activity(at: date)
+        return HStack(spacing: 10) {
+            Image(systemName: activity.symbol).foregroundStyle(.tint)
+            Text(activity.title(in: workout)).bodyFont(15, weight: .semibold).lineLimit(1)
+            Spacer(minLength: 8)
+            LiveTicking(workout: workout) { Text(activity.clock(at: $0)).monoFont(15) }
+            if !workout.isLost(at: date), let heartRate = activity.heartRate {
+                Label("\(Int(heartRate.rounded()))", systemImage: "heart.fill").monoFont(15)
+                    .labelStyle(HeartLabelStyle())
+            }
+        }
+        .foregroundStyle(SlopTheme.ink)
     }
 }
 
@@ -115,34 +125,44 @@ struct LiveWorkoutScreen: View {
     private var live: LiveWorkoutStore { .shared }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
+        Group {
             if let workout = live.workout {
-                let isLost = workout.isLost(at: context.date)
-                let activity = workout.activity(at: context.date)
-                VStack(spacing: 0) {
-                    header(workout, activity: activity, isLost: isLost)
-                    switch activity {
-                    case .run(let engine):
-                        if workout.isOver { LiveRunSummary(engine: engine) } else {
-                            LivePages(page: $page, hasOverview: !engine.reps.isEmpty) {
-                                LiveRunView(engine: engine, workout: workout, isLost: isLost)
-                            } overview: {
-                                LiveRepsView(engine: engine)
-                            }
-                        }
-                    case .strength(let engine):
-                        if workout.isOver { LiveStrengthSummary(engine: engine) } else {
-                            LivePages(page: $page, hasOverview: engine.setCount > 0) {
-                                LiveStrengthView(engine: engine, workout: workout, isLost: isLost)
-                            } overview: {
-                                LiveExercisesView(engine: engine)
-                            }
-                        }
+                if workout.isOver {
+                    screenContent(workout, at: .now)
+                } else {
+                    TimelineView(.periodic(from: .now, by: workout.isCounting ? 1 : 5)) { context in
+                        screenContent(workout, at: context.date)
                     }
                 }
             }
         }
         .persistentSystemOverlays(.hidden)
+    }
+
+    private func screenContent(_ workout: LiveWorkout, at date: Date) -> some View {
+        let isLost = workout.isLost(at: date)
+        let activity = workout.activity(at: date)
+        return VStack(spacing: 0) {
+            header(workout, activity: activity, isLost: isLost)
+            switch activity {
+            case .run(let engine):
+                if workout.isOver { LiveRunSummary(engine: engine) } else {
+                    LivePages(page: $page, hasOverview: engine.hasReps) {
+                        LiveRunView(engine: engine, workout: workout, isLost: isLost)
+                    } overview: {
+                        LiveRepsView(engine: engine)
+                    }
+                }
+            case .strength(let engine):
+                if workout.isOver { LiveStrengthSummary(engine: engine) } else {
+                    LivePages(page: $page, hasOverview: engine.setCount > 0) {
+                        LiveStrengthView(engine: engine, workout: workout, isLost: isLost)
+                    } overview: {
+                        LiveExercisesView(engine: engine)
+                    }
+                }
+            }
+        }
     }
 
     private func header(_ workout: LiveWorkout, activity: LiveWorkout.Activity, isLost: Bool) -> some View {

@@ -828,7 +828,7 @@ actor LocalTrainingStore {
     }
 
     func updateRunNote(id: String, content: String) async throws -> [RunNote] {
-        guard var note = (try await db.listRunNotes()).first(where: { $0.id == id }) else {
+        guard var note = try await db.runNote(id: id) else {
             throw APIError.server(status: 404, message: String(localized: "Note not found."))
         }
         note.content = content.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -839,7 +839,7 @@ actor LocalTrainingStore {
     }
 
     func deleteRunNote(id: String) async throws -> [RunNote] {
-        let runID = (try await db.listRunNotes()).first(where: { $0.id == id })?.runId
+        let runID = try await db.runNote(id: id)?.runId
         try await db.deleteRunNote(id: id, recordTombstone: true)
         notifyMutated()
         return try await db.listRunNotes(runId: runID)
@@ -847,7 +847,7 @@ actor LocalTrainingStore {
 
     func saveRunCorrection(runID: String, distanceMeters: Double, reason: String?) async throws -> (runs: [SyncedRun], reports: [WeeklyReport]) {
         let nowIso = LocalDatabase.isoNow()
-        let rawRun = try await db.listRawActivityRuns().first(where: { $0.id == runID })
+        let rawRun = try await db.rawActivityRun(id: runID)
         let original = rawRun.map {
             RunCorrectionOriginal(
                 name: $0.name, sportType: $0.sportType, distanceMeters: $0.distanceMeters,

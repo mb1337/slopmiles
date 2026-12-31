@@ -70,7 +70,15 @@ struct RouteShading {
     }
 
     static func metrics(of route: RunRoute) -> [RouteMetric] {
-        RouteMetric.allCases.filter { RouteShading($0, of: route, colorScheme: .light) != nil }
+        let total = route.efforts.reduce(0) { $0 + $1.count }
+        guard total > 1 else { return [] }
+        return RouteMetric.allCases.filter { metric in
+            var count = 0
+            for segment in route.efforts {
+                for sample in segment where metric.value(sample) != nil { count += 1 }
+            }
+            return count > 1 && count * 2 >= total
+        }
     }
 
     /// The whole ramp, for the legend.
@@ -137,9 +145,15 @@ struct RouteShading {
     }
 
     private static func value(at distance: Double, in line: [(distance: Double, value: Double)]) -> Double? {
-        guard let next = line.firstIndex(where: { $0.distance >= distance }) else { return line.last?.value }
-        guard next > 0 else { return line[0].value }
-        return value(at: distance, between: line[next - 1], and: line[next])
+        guard !line.isEmpty else { return nil }
+        var lo = 0, hi = line.count
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if line[mid].distance >= distance { hi = mid } else { lo = mid + 1 }
+        }
+        guard lo < line.count else { return line.last?.value }
+        guard lo > 0 else { return line[0].value }
+        return value(at: distance, between: line[lo - 1], and: line[lo])
     }
 
     private static func value(

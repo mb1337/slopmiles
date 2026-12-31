@@ -1,7 +1,16 @@
 import Foundation
+import os
 
 nonisolated enum DateFormatting {
     private static var calendar: Calendar { Calendar.current }
+    private final class RelativeFormatterBox: @unchecked Sendable {
+        let formatter: RelativeDateTimeFormatter = {
+            let formatter = RelativeDateTimeFormatter()
+            formatter.dateTimeStyle = .named
+            return formatter
+        }()
+    }
+    private static let relativeFormatterLock = OSAllocatedUnfairLock(initialState: RelativeFormatterBox())
 
     /// `YYYY-MM-DD` for a date (the format the server uses for plan and race days), in this
     /// phone's time zone unless given another.
@@ -116,9 +125,7 @@ nonisolated enum DateFormatting {
     }
 
     static func relative(_ date: Date, relativeTo now: Date = .now) -> String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.dateTimeStyle = .named
-        return formatter.localizedString(for: date, relativeTo: now)
+        relativeFormatterLock.withLock { $0.formatter.localizedString(for: date, relativeTo: now) }
     }
 
     /// "just now", "11m ago", "3h ago", then the date and time.

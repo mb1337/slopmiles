@@ -145,8 +145,12 @@ struct Ticking<Content: View>: View {
     @Environment(\.isLuminanceReduced) private var isDimmed
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: isDimmed ? 1 : 0.1)) { context in
-            content(run.seconds(at: context.date), !isDimmed)
+        if run.isPaused || run.hasStopped {
+            content(run.seconds(at: .now), !isDimmed)
+        } else {
+            TimelineView(.periodic(from: .now, by: isDimmed ? 1 : 0.1)) { context in
+                content(run.seconds(at: context.date), !isDimmed)
+            }
         }
     }
 }

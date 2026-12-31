@@ -15,24 +15,52 @@ struct RouteMapScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.slop) private var theme
+    @Environment(\.units) private var units
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @AppStorage(RouteMetric.storageKey) private var metric: RouteMetric = .pace
     @AppStorage("routeSatellite") private var isSatellite = false
     @State private var scrub = RouteScrub()
+    @State private var cachedVisuals: CachedVisuals?
+
+    private struct CachedVisuals {
+        var metric: RouteMetric
+        var colorScheme: ColorScheme
+        var units: UnitPreference
+        var shading: RouteShading?
+        var metrics: [RouteMetric]
+        var pieces: [RouteShading.Piece]
+        var markers: [DistanceMarker]
+    }
+
+    private func computeVisuals() -> CachedVisuals {
+        let shading = RouteShading.best(metric, of: route, colorScheme: colorScheme)
+        let metrics = RouteShading.metrics(of: route)
+        let pieces = route.pieces(of: highlight, shading: shading, fallback: theme.accentSolid)
+        let markers = DistanceMarker.build(for: route, units: units)
+        return CachedVisuals(
+            metric: metric, colorScheme: colorScheme, units: units.units,
+            shading: shading, metrics: metrics, pieces: pieces, markers: markers
+        )
+    }
 
     var body: some View {
-        let shading = RouteShading.best(metric, of: route, colorScheme: colorScheme)
+        let visuals = (cachedVisuals?.metric == metric && cachedVisuals?.colorScheme == colorScheme && cachedVisuals?.units == units.units)
+            ? cachedVisuals!
+            : computeVisuals()
         NavigationStack {
             FullRouteMap(
-                route: route, shading: shading, highlight: highlight,
-                pieces: route.pieces(of: highlight, shading: shading, fallback: theme.accentSolid), scrub: scrub,
+                route: route, shading: visuals.shading, highlight: highlight,
+                pieces: visuals.pieces, markers: visuals.markers, scrub: scrub,
                 isSatellite: $isSatellite
             )
             // A map keeps its zoom when the phone is turned, which cuts off the route; a new one fits it again.
             .id(verticalSizeClass)
             .onChange(of: verticalSizeClass) { scrub.stopReplay() }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                RoutePanel(run: run, route: route, row: row, shading: shading, scrub: scrub, metric: $metric, elevationHighlight: elevationHighlight)
+                RoutePanel(
+                    run: run, route: route, row: row, shading: visuals.shading, metrics: visuals.metrics,
+                    scrub: scrub, metric: $metric, elevationHighlight: elevationHighlight
+                )
                     .frame(maxWidth: verticalSizeClass == .compact ? 720 : 620)
                     .padding(.horizontal, 12)
                     .padding(.bottom, 4)
@@ -48,6 +76,10 @@ struct RouteMapScreen: View {
                 }
             }
         }
+        .onAppear { if cachedVisuals == nil { cachedVisuals = computeVisuals() } }
+        .onChange(of: metric) { cachedVisuals = computeVisuals() }
+        .onChange(of: colorScheme) { cachedVisuals = computeVisuals() }
+        .onChange(of: units.units) { cachedVisuals = computeVisuals() }
     }
 }
 
@@ -57,6 +89,7 @@ private struct FullRouteMap: View {
     let shading: RouteShading?
     let highlight: [[RunRoute.Point]]
     let pieces: [RouteShading.Piece]
+    let markers: [DistanceMarker]
     let scrub: RouteScrub
     @Binding var isSatellite: Bool
 
@@ -66,12 +99,13 @@ private struct FullRouteMap: View {
 
     init(
         route: RunRoute, shading: RouteShading?, highlight: [[RunRoute.Point]], pieces: [RouteShading.Piece],
-        scrub: RouteScrub, isSatellite: Binding<Bool>
+        markers: [DistanceMarker], scrub: RouteScrub, isSatellite: Binding<Bool>
     ) {
         self.route = route
         self.shading = shading
         self.highlight = highlight
         self.pieces = pieces
+        self.markers = markers
         self.scrub = scrub
         _isSatellite = isSatellite
         _position = State(initialValue: .rect(route.mapRect))
@@ -82,7 +116,7 @@ private struct FullRouteMap: View {
             Map(position: $position) {
                 // MapKit draws lines about twice as wide over 3D satellite images.
                 RouteLines(route: route, pieces: pieces, highlight: highlight, width: isSatellite && uses3D ? 3 : 5)
-                DistanceMarkers(route: route)
+                DistanceMarkers(markers: markers)
                 RoutePins(route: route, size: 24, mergeDistance: 30)
             }
             .mapStyle(isSatellite
@@ -131,34 +165,42 @@ private struct FullRouteMap: View {
     }
 }
 
-/// Mile or kilometer numbers along the route, spaced out on long runs.
-private struct DistanceMarkers: MapContent {
-    let route: RunRoute
+private struct DistanceMarker: Identifiable {
+    let id: Int
+    let label: String
+    let coordinate: CLLocationCoordinate2D
 
-    @Environment(\.units) private var units
-
-    private var marks: [Int] {
+    static func build(for route: RunRoute, units: UnitFormatter) -> [DistanceMarker] {
         let total = units.distanceValue(meters: route.segments.last?.last?.distance ?? 0)
         let step = [1, 2, 5, 10, 20].first { total / Double($0) <= 12 } ?? 50
         // One right before the finish would sit under its pin.
-        return stride(from: step, through: Int(total), by: step).filter { total - Double($0) > total * 0.06 }
+        return stride(from: step, through: Int(total), by: step)
+            .filter { total - Double($0) > total * 0.06 }
+            .compactMap { mark in
+                route.point(atDistance: Double(mark) * units.metersPerUnit).map {
+                    DistanceMarker(id: mark, label: "\(mark) \(units.unitLabel)", coordinate: $0.coordinate)
+                }
+            }
     }
+}
+
+/// Mile or kilometer numbers along the route, spaced out on long runs.
+private struct DistanceMarkers: MapContent {
+    let markers: [DistanceMarker]
 
     var body: some MapContent {
-        ForEach(marks, id: \.self) { mark in
-            if let point = route.point(atDistance: Double(mark) * units.metersPerUnit) {
-                Annotation("\(mark) \(units.unitLabel)", coordinate: point.coordinate) {
-                    Text("\(mark)")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color(hex: 0x1F1D1A))
-                        .frame(minWidth: 20, minHeight: 20)
-                        .background(.white, in: .circle)
-                        .overlay(Circle().strokeBorder(Color(hex: 0x1F1D1A), lineWidth: 1.5))
-                        .shadow(color: .black.opacity(0.2), radius: 1.5, y: 1)
-                        .accessibilityLabel("\(mark) \(units.unitLabel)")
-                }
-                .annotationTitles(.hidden)
+        ForEach(markers) { marker in
+            Annotation(marker.label, coordinate: marker.coordinate) {
+                Text("\(marker.id)")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color(hex: 0x1F1D1A))
+                    .frame(minWidth: 20, minHeight: 20)
+                    .background(.white, in: .circle)
+                    .overlay(Circle().strokeBorder(Color(hex: 0x1F1D1A), lineWidth: 1.5))
+                    .shadow(color: .black.opacity(0.2), radius: 1.5, y: 1)
+                    .accessibilityLabel(marker.label)
             }
+            .annotationTitles(.hidden)
         }
     }
 }
@@ -171,6 +213,7 @@ private struct RoutePanel: View {
     let route: RunRoute
     let row: BreakdownRow?
     let shading: RouteShading?
+    let metrics: [RouteMetric]
     let scrub: RouteScrub
     @Binding var metric: RouteMetric
     let elevationHighlight: (title: String, elevation: [[RunRoute.ElevationSample]])?
@@ -181,7 +224,6 @@ private struct RoutePanel: View {
     var body: some View {
         // A phone held sideways has little height to spare.
         let isShort = verticalSizeClass == .compact
-        let metrics = RouteShading.metrics(of: route)
         let isOneRow = isShort || metrics.count < 2
         VStack(spacing: isShort ? 8 : 14) {
             HStack(spacing: 12) {

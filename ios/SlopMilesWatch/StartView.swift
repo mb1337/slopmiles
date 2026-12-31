@@ -8,6 +8,7 @@ struct StartView: View {
     @Environment(LocationFeed.self) private var location
     @Environment(\.scenePhase) private var scenePhase
     @State private var now = Date.now
+    @State private var idleGPSStop: Task<Void, Never>?
 
     var body: some View {
         NavigationStack {
@@ -80,15 +81,27 @@ struct StartView: View {
             }
             .navigationDestination(for: WatchPlan.self) { WatchPlanView(plan: $0) }
         }
-        // So GPS is ready by the time the run starts. Don't stop on `.inactive` (wrist down), or
-        // the pre-run GPS lock gets interrupted.
+        // Pre-warm GPS while active so an outdoor run locks quickly, keeping a 30 s grace window across
+        // brief wrist-down (`.inactive`) without draining battery indefinitely when idle.
         .onChange(of: scenePhase, initial: true) { _, scene in
+            idleGPSStop?.cancel()
+            idleGPSStop = nil
             if scene == .active {
                 now = .now
                 location.start()
+            } else if scene == .inactive, run.phase == .idle {
+                idleGPSStop = Task {
+                    try? await Task.sleep(for: .seconds(30))
+                    guard !Task.isCancelled, run.phase == .idle else { return }
+                    location.stop()
+                }
             } else if scene == .background, run.phase == .idle {
                 location.stop()
             }
+        }
+        .onDisappear {
+            idleGPSStop?.cancel()
+            idleGPSStop = nil
         }
         .alert(run.errorTitle, isPresented: Binding(get: { run.error != nil }, set: { if !$0 { run.error = nil } })) {
         } message: { Text(run.error ?? "") }
@@ -194,7 +207,7 @@ private struct PlanRow: View {
     }
 
     private func setCount(of plan: StrengthPlan) -> String {
-        let count = StrengthEngine(plan: plan).setCount
+        let count = plan.setCount
         return count == 1 ? String(localized: "1 set") : String(localized: "\(count) sets")
     }
 }
@@ -260,7 +273,7 @@ struct PlanView: View {
         return plan.suitsTrack && (track != nil || !tracks.tracks.isEmpty) ? .track : .road
     }
 
-    private var track: Track? { tracks.track(for: plan, near: location.recent?.point) }
+    private var track: Track? { tracks.track(for: plan, near: location.recentPoint) }
     private var canAutoTrack: Bool { !plan.isTreadmill && track == nil && plan.suitsTrack && !tracks.tracks.isEmpty }
 
     var body: some View {

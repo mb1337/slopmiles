@@ -40,6 +40,10 @@ nonisolated struct RunRoute: Sendable {
     let heartRate: HealthSeriesPoints
     /// The watch's running total of meters by seconds of running, so a pause takes no time.
     private let distanceByMovingTime: [(seconds: TimeInterval, meters: Double)]
+    /// Precomputed immutable geometry so replay frames never rescan every GPS point.
+    let startToFinish: CLLocationDistance
+    let extent: CLLocationDistance
+    let mapRect: MKMapRect
 
     /// Fixes less certain than this (meters) are left out.
     static let maxHorizontalAccuracy: CLLocationAccuracy = 50
@@ -112,6 +116,25 @@ nonisolated struct RunRoute: Sendable {
         elevation = Self.elevationProfile(of: segments)
         self.heartRate = heartRate
         distanceByMovingTime = watchDistance.map { (Self.movingTime(at: $0[0], pauses: pauses), $0[1]) }
+
+        let startCoord = segments[0][0].coordinate
+        let finishCoord = segments[segments.count - 1].last?.coordinate ?? startCoord
+        startToFinish = MKMapPoint(startCoord).distance(to: MKMapPoint(finishCoord))
+        var rect = MKMapRect.null
+        for segment in segments {
+            for pt in segment {
+                rect = rect.union(MKMapRect(origin: MKMapPoint(pt.coordinate), size: MKMapSize(width: 0, height: 0)))
+            }
+        }
+        extent = MKMapPoint(x: rect.minX, y: rect.minY).distance(to: MKMapPoint(x: rect.maxX, y: rect.maxY))
+        // At least 300 m across, so laps of a track or a short run don't fill the map with one block.
+        let minimum = 300 * MKMapPointsPerMeterAtLatitude(startCoord.latitude)
+        let padding = max(rect.width, rect.height) * 0.15
+        mapRect = rect.insetBy(
+            dx: -max(padding, (minimum - rect.width) / 2),
+            dy: -max(padding, (minimum - rect.height) / 2)
+        )
+
         efforts = effortProfile()
     }
 
@@ -185,10 +208,23 @@ nonisolated struct RunRoute: Sendable {
     /// A heart rate reading further away than this (seconds) says nothing about the moment.
     private static let maxHeartRateAge = 30.0
 
+    /// Lowest index in a sorted array where `predicate` is true, or `array.count` if none.
+    private static func lowerBound<T>(_ array: [T], where predicate: (T) -> Bool) -> Int {
+        var lo = 0, hi = array.count
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if predicate(array[mid]) { hi = mid } else { lo = mid + 1 }
+        }
+        return lo
+    }
+
     /// Where the runner was after `distance` meters of the route.
     func point(atDistance distance: CLLocationDistance) -> Point? {
-        guard let segment = segments.first(where: { $0[$0.count - 1].distance >= distance }) ?? segments.last,
-              let next = segment.firstIndex(where: { $0.distance >= distance }) else { return segments.last?.last }
+        guard let segment = segments.first(where: { $0[$0.count - 1].distance >= distance }) ?? segments.last else {
+            return segments.last?.last
+        }
+        let next = Self.lowerBound(segment) { $0.distance >= distance }
+        guard next < segment.count else { return segment.last }
         guard next > 0, segment[next].distance > segment[next - 1].distance else { return segment[next] }
         let (a, b) = (segment[next - 1], segment[next])
         return Self.point(between: a, and: b, fraction: (distance - a.distance) / (b.distance - a.distance))
@@ -196,8 +232,11 @@ nonisolated struct RunRoute: Sendable {
 
     /// How the run was going after `distance` meters of the route, between its samples.
     func moment(atDistance distance: CLLocationDistance) -> EffortSample? {
-        guard let line = efforts.first(where: { $0[$0.count - 1].distance >= distance }) ?? efforts.last,
-              let next = line.firstIndex(where: { $0.distance >= distance }) else { return efforts.last?.last }
+        guard let line = efforts.first(where: { $0[$0.count - 1].distance >= distance }) ?? efforts.last else {
+            return efforts.last?.last
+        }
+        let next = Self.lowerBound(line) { $0.distance >= distance }
+        guard next < line.count else { return line.last }
         guard next > 0, line[next].distance > line[next - 1].distance else { return line[next] }
         let (a, b) = (line[next - 1], line[next])
         let fraction = (distance - a.distance) / (b.distance - a.distance)
@@ -212,9 +251,19 @@ nonisolated struct RunRoute: Sendable {
 
     /// Beats per minute at `offset`.
     func heartRate(at offset: TimeInterval) -> Double? {
-        guard let nearest = heartRate.min(by: { abs($0[0] - offset) < abs($1[0] - offset) }),
-              abs(nearest[0] - offset) <= Self.maxHeartRateAge else { return nil }
-        return nearest[1]
+        guard !heartRate.isEmpty else { return nil }
+        let idx = Self.lowerBound(heartRate) { $0[0] >= offset }
+        let candidate: [Double]
+        if idx == 0 {
+            candidate = heartRate[0]
+        } else if idx >= heartRate.count {
+            candidate = heartRate[heartRate.count - 1]
+        } else {
+            let before = heartRate[idx - 1], after = heartRate[idx]
+            candidate = abs(before[0] - offset) <= abs(after[0] - offset) ? before : after
+        }
+        guard abs(candidate[0] - offset) <= Self.maxHeartRateAge else { return nil }
+        return candidate[1]
     }
 
     /// Meters per second around `offset`, from the watch's distance as in the splits. Pauses don't slow it down.
@@ -230,7 +279,8 @@ nonisolated struct RunRoute: Sendable {
     }
 
     private func distance(afterMoving seconds: TimeInterval) -> Double {
-        guard let next = distanceByMovingTime.firstIndex(where: { $0.seconds >= seconds }) else {
+        let next = Self.lowerBound(distanceByMovingTime) { $0.seconds >= seconds }
+        guard next < distanceByMovingTime.count else {
             return distanceByMovingTime.last?.meters ?? 0
         }
         let b = distanceByMovingTime[next]
@@ -306,39 +356,11 @@ nonisolated struct RunRoute: Sendable {
 
     /// The sample at `distance`, between its neighbors.
     private static func elevation(at distance: CLLocationDistance, in samples: [ElevationSample]) -> ElevationSample {
-        guard let next = samples.firstIndex(where: { $0.distance >= distance }) else { return samples[samples.count - 1] }
+        let next = lowerBound(samples) { $0.distance >= distance }
+        guard next < samples.count else { return samples[samples.count - 1] }
         guard next > 0, samples[next].distance > distance else { return samples[next] }
         let (a, b) = (samples[next - 1], samples[next])
         let fraction = (distance - a.distance) / (b.distance - a.distance)
         return ElevationSample(distance: distance, altitude: a.altitude + (b.altitude - a.altitude) * fraction)
-    }
-
-    // MARK: Map
-
-    /// Meters from the start to the finish, in a straight line.
-    var startToFinish: CLLocationDistance { MKMapPoint(start).distance(to: MKMapPoint(finish)) }
-
-    /// How far across the route is, in meters.
-    var extent: CLLocationDistance {
-        let rect = bounds
-        return MKMapPoint(x: rect.minX, y: rect.minY).distance(to: MKMapPoint(x: rect.maxX, y: rect.maxY))
-    }
-
-    private var bounds: MKMapRect {
-        segments.joined().reduce(MKMapRect.null) {
-            $0.union(MKMapRect(origin: MKMapPoint($1.coordinate), size: MKMapSize(width: 0, height: 0)))
-        }
-    }
-
-    /// The map area that shows the whole route with some room around it.
-    var mapRect: MKMapRect {
-        let bounds = bounds
-        // At least 300 m across, so laps of a track or a short run don't fill the map with one block.
-        let minimum = 300 * MKMapPointsPerMeterAtLatitude(start.latitude)
-        let padding = max(bounds.width, bounds.height) * 0.15
-        return bounds.insetBy(
-            dx: -max(padding, (minimum - bounds.width) / 2),
-            dy: -max(padding, (minimum - bounds.height) / 2)
-        )
     }
 }

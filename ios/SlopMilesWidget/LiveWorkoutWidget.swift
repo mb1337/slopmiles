@@ -14,6 +14,7 @@ struct LiveWorkoutWidget: Widget {
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             let state = context.state
+            let accent = liveAccent(for: state)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     VStack(alignment: .leading, spacing: 0) {
@@ -50,12 +51,14 @@ struct LiveWorkoutWidget: Widget {
             .widgetURL(LiveWorkoutAttributes.url)
         }
     }
-
-    private var accent: Color { liveAccent }
 }
 
-/// The athlete's theme color, which the app leaves with the widgets' data.
-private var liveAccent: Color { WidgetSnapshotStore.load()?.accent ?? WidgetTokens.fallbackAccent }
+/// Cached fallback for Live Activities started before `accentDark` was included in `ContentState`.
+private let fallbackLiveAccent: Color = WidgetSnapshotStore.load()?.accent ?? WidgetTokens.fallbackAccent
+
+private func liveAccent(for state: LiveWorkoutAttributes.ContentState) -> Color {
+    state.accentDark.map { Color(uiColor: UIColor(hex: $0)) } ?? fallbackLiveAccent
+}
 
 private struct LiveWorkoutCardView: View {
     var state: LiveWorkoutAttributes.ContentState
@@ -64,7 +67,7 @@ private struct LiveWorkoutCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
-                Text(state.title).font(.system(.headline, design: .rounded, weight: .bold)).foregroundStyle(liveAccent)
+                Text(state.title).font(.system(.headline, design: .rounded, weight: .bold)).foregroundStyle(liveAccent(for: state))
                 Spacer(minLength: 8)
                 if let target = state.target { Text(target).font(.system(.headline, design: .rounded)) }
             }

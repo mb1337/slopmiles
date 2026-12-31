@@ -84,7 +84,8 @@ final class ShoeImageStore {
                   !Task.isCancelled,
                   let image = UIImage(data: data)
             else { return nil }
-            return image
+            // Decompress off the main thread so scrolling lists don't hitch on first draw.
+            return await image.byPreparingForDisplay() ?? image
         }
         inFlight[cacheKey] = task
         let result = await task.value

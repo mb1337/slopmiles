@@ -4,12 +4,19 @@ import SwiftUI
 /// to do: the Action button or a double tap ends a set, and everything else moves on by itself.
 struct StrengthStepView: View {
     @Environment(RunSession.self) private var run
+    @Environment(\.isLuminanceReduced) private var isDimmed
 
     var body: some View {
         NavigationStack {
-            // The wrist-down screen only updates on a schedule.
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                if let engine = run.strength { StrengthColumn(engine: engine) }
+            Group {
+                if isDimmed, !run.isPaused, !run.hasStopped {
+                    // The wrist-down screen only updates on a schedule.
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        if let engine = run.strength { StrengthColumn(engine: engine) }
+                    }
+                } else if let engine = run.strength {
+                    StrengthColumn(engine: engine)
+                }
             }
             .runPage()
             .toolbar { StepTitle(run: run) }
@@ -26,50 +33,66 @@ private struct StrengthColumn: View {
     private var reps: String? { part.kind == .work && part.seconds == nil ? part.target.reps?.nonEmpty : nil }
 
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            column()
-            column(isShort: true)
-        }
-    }
-
-    private func column(isShort: Bool = false) -> some View {
-        RunColumn {
-            if engine.isBetweenSets {
+        if engine.isBetweenSets {
+            VStack(alignment: .leading, spacing: 5 * WatchSize.scale) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     clock(size: 58)
                     Spacer(minLength: 0)
                     HeartRate(value: engine.heartRate, size: 26)
                 }
-                if let next = engine.nextExercise { upNext(next, isShort: isShort) }
-            } else {
-                if part.target.name?.nonEmpty != nil { name(of: part, isShort: isShort) }
-                if let reps { amount(reps, size: 54) } else { clock(size: 68) }
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    HeartRate(value: engine.heartRate, size: 36)
-                    Spacer(minLength: 0)
-                    if reps != nil {
-                        Ticking { seconds, tenths in
-                            Text(time: RunFormat.elapsed(engine.shown(at: seconds).stepSeconds, tenths: tenths), tenths: tenths)
-                        }
-                            .font(.system(.body, design: .rounded, weight: .medium)).monospacedDigit().foregroundStyle(.secondary)
-                    } else if engine.isPlanDone {
-                        Text("\(engine.setsDone) of \(engine.setCount) sets").font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                // Without room for both, how to go on matters more than what to.
-                if let next = engine.nextExercise, !isShort || !engine.waitsForAthlete {
-                    footnote("Next: \(StrengthFormat.summary(of: next))")
+                ViewThatFits(in: .vertical) {
+                    betweenSetsDetails(isShort: false)
+                    betweenSetsDetails(isShort: true)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else {
+            ViewThatFits(in: .vertical) {
+                activeColumn()
+                activeColumn(isShort: true)
+            }
+        }
+    }
+
+    private func betweenSetsDetails(isShort: Bool) -> some View {
+        RunColumn {
+            if let next = engine.nextExercise { upNext(next, isShort: isShort) }
             if engine.waitsForAthlete {
-                footnote(engine.isBetweenSets ? StepButton.current.toStart : StepButton.current.whenDone, color: .green)
+                footnote(StepButton.current.toStart, color: .green)
+            }
+            if engine.isPlanDone { EndButton { Task { await run.end() } } }
+        }
+    }
+
+    private func activeColumn(isShort: Bool = false) -> some View {
+        RunColumn {
+            if part.target.name?.nonEmpty != nil { name(of: part, isShort: isShort) }
+            if let reps { amount(reps, size: 54) } else { clock(size: 68) }
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                HeartRate(value: engine.heartRate, size: 36)
+                Spacer(minLength: 0)
+                if reps != nil {
+                    Ticking { seconds, tenths in
+                        Text(time: RunFormat.elapsed(engine.stepSeconds(at: seconds), tenths: tenths), tenths: tenths)
+                    }
+                        .font(.system(.body, design: .rounded, weight: .medium)).monospacedDigit().foregroundStyle(.secondary)
+                } else if engine.isPlanDone {
+                    Text("\(engine.setsDone) of \(engine.setCount) sets").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            // Without room for both, how to go on matters more than what to.
+            if let next = engine.nextExercise, !isShort || !engine.waitsForAthlete {
+                footnote("Next: \(StrengthFormat.summary(of: next))")
+            }
+            if engine.waitsForAthlete {
+                footnote(StepButton.current.whenDone, color: .green)
             }
             if engine.isPlanDone { EndButton { Task { await run.end() } } }
         }
     }
 
     private func clock(size: CGFloat) -> some View {
-        ClockNumber(size: size) { engine.shown(at: $0).mainClock }
+        ClockNumber(size: size) { engine.mainClock(at: $0) }
     }
 
     private func name(of part: StrengthPart, isShort: Bool) -> some View {

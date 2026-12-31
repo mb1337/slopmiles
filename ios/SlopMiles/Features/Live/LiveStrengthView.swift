@@ -99,7 +99,7 @@ struct LiveStrengthView: View {
     }
 
     private func clock(size: CGFloat) -> some View {
-        LiveClock(workout: workout, size: size) { engine.shown(at: $0).mainClock }
+        LiveClock(workout: workout, size: size) { engine.mainClock(at: $0) }
             .opacity(workout.isCounting ? 1 : 0.5)
     }
 

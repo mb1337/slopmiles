@@ -30,6 +30,7 @@ actor CloudKitSyncBackend {
     /// Counts the stops, so a start that was under way then doesn't finish.
     private var stops = 0
     private var delegateProxy: DelegateProxy?
+    private var cachedIsPhone: Bool?
     private var onRemoteChangesApplied: (@Sendable () -> Void)?
     private var onMovedToServerNotice: (@Sendable (SyncMovedToServerNotice?) -> Void)?
 
@@ -232,9 +233,15 @@ actor CloudKitSyncBackend {
 
     // MARK: - Single-Writer Telemetry Ownership
 
-    private func isTelemetryWriter() async -> Bool {
+    private func isPhoneDevice() async -> Bool {
+        if let cachedIsPhone { return cachedIsPhone }
         let isPhone = await MainActor.run { UIDevice.current.userInterfaceIdiom == .phone }
-        if isPhone { return true }
+        cachedIsPhone = isPhone
+        return isPhone
+    }
+
+    private func isTelemetryWriter() async -> Bool {
+        if await isPhoneDevice() { return true }
         // On iPad, only write telemetry if no iPhone has written to TelemetryZone.
         return (try? await db.syncMetaString("telemetry_writer_is_phone")) != "1"
     }
@@ -316,7 +323,7 @@ actor CloudKitSyncBackend {
                 record["updatedAt"] = item.updatedAt
 
             case .savedWorkout:
-                guard let item = try await db.listSavedWorkouts().first(where: { $0.id == entityID }) else { return nil }
+                guard let item = try await db.savedWorkout(id: entityID) else { return nil }
                 record["payload"] = try encodeString(item)
                 record["updatedAt"] = item.updatedAt
 
@@ -333,32 +340,32 @@ actor CloudKitSyncBackend {
                 }
 
             case .course:
-                guard let item = try await db.listCourses().first(where: { $0.id == entityID }) else { return nil }
+                guard let item = try await db.course(id: entityID) else { return nil }
                 record["payload"] = try encodeString(item)
                 record["updatedAt"] = item.updatedAt
 
             case .race:
-                guard let item = try await db.listRaces().first(where: { $0.id == entityID }) else { return nil }
+                guard let item = try await db.race(id: entityID) else { return nil }
                 record["payload"] = try encodeString(item)
                 record["updatedAt"] = item.updatedAt ?? item.createdAt
 
             case .vdotEntry:
-                guard let item = try await db.listVdotEntries(limit: 500).first(where: { $0.id == entityID }) else { return nil }
+                guard let item = try await db.vdotEntry(id: entityID) else { return nil }
                 record["payload"] = try encodeString(item)
                 record["updatedAt"] = item.recordedAt
 
             case .runShoe:
-                guard let item = try await db.listRunShoes().first(where: { $0.runId == entityID }) else { return nil }
+                guard let item = try await db.runShoe(runId: entityID) else { return nil }
                 record["payload"] = try encodeString(item)
                 record["updatedAt"] = item.assignedAt
 
             case .runNote:
-                guard let item = try await db.listRunNotes().first(where: { $0.id == entityID }) else { return nil }
+                guard let item = try await db.runNote(id: entityID) else { return nil }
                 record["payload"] = try encodeString(item)
                 record["updatedAt"] = item.updatedAt
 
             case .runCorrection:
-                guard let item = try await db.listRunCorrections().first(where: { $0.runId == entityID }) else { return nil }
+                guard let item = try await db.runCorrection(runId: entityID) else { return nil }
                 record["payload"] = try encodeString(item)
                 record["updatedAt"] = item.updatedAt
 
@@ -371,7 +378,7 @@ actor CloudKitSyncBackend {
             case .activityRun:
                 guard let (run, updatedAt) = try await db.telemetryRun(id: entityID) else { return nil }
                 record["payload"] = try encodeString(run)
-                record["writerIsPhone"] = (await MainActor.run { UIDevice.current.userInterfaceIdiom == .phone }) ? 1 : 0
+                record["writerIsPhone"] = (await isPhoneDevice()) ? 1 : 0
                 record["updatedAt"] = updatedAt
 
             case .activityOther:

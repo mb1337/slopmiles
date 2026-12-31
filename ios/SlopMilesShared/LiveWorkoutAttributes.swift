@@ -27,5 +27,7 @@ nonisolated struct LiveWorkoutAttributes: ActivityAttributes {
         var isOver = false
         /// The kind of workout as an SF Symbol. Nil means a run.
         var symbol: String?
+        /// Dark-mode theme accent as `0xRRGGBB`, avoiding repeated `WidgetSnapshot` disk reads in the widget extension.
+        var accentDark: UInt32?
     }
 }

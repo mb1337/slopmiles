@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 
 /// Asks which shoe the run is in, before anything else. The athlete picks one or says to skip it.
@@ -20,15 +21,19 @@ struct ShoeStep: View {
 struct ShoeLink: View {
     @Environment(RunSession.self) private var run
     @Environment(PhoneLink.self) private var phone
+    @State private var image: UIImage?
+
+    private var photoURL: URL? { run.shoe.flatMap(phone.photo) }
 
     var body: some View {
+        let shown = image ?? photoURL.flatMap { ShoePhoto.cached(at: $0, maxPixels: ShoePhoto.thumbnailPixels) }
         if !phone.shoes.isEmpty || run.shoe != nil {
             NavigationLink { ShoePicker(skip: "None") } label: {
                 HStack(spacing: 8) {
-                    if let image = run.shoe.flatMap(phone.photo).flatMap(ShoePhoto.image) {
+                    if let shown {
                         // Fills the row's rounded end.
                         Color.clear.frame(width: 54 * WatchSize.scale)
-                            .overlay { Image(uiImage: image).resizable().scaledToFill() }
+                            .overlay { Image(uiImage: shown).resizable().scaledToFill() }
                             .clipped()
                     } else {
                         Image(systemName: "shoe.fill").foregroundStyle(run.shoe?.color ?? .secondary)
@@ -49,6 +54,10 @@ struct ShoeLink: View {
             .buttonStyle(.plain)
             .accessibilityLabel(run.shoe.map { Text("Shoe: \($0.name)") } ?? Text("No Shoe"))
             .accessibilityHint("Changes the shoe")
+            .task(id: photoURL) {
+                guard let url = photoURL else { image = nil; return }
+                image = await ShoePhoto.load(at: url, maxPixels: ShoePhoto.thumbnailPixels)
+            }
         }
     }
 }
@@ -84,15 +93,48 @@ private struct ShoePicker: View {
     }
 }
 
-/// Keeps the photos it has read, since the screens they're on update every second.
+/// Downsamples and caches shoe photos with bounded memory so scrolling never decodes full images on the main thread.
 private enum ShoePhoto {
-    private static let cache = NSCache<NSURL, UIImage>()
+    static let thumbnailPixels = 120
+    static let cardPixels = 420
 
-    static func image(at file: URL) -> UIImage? {
-        if let image = cache.object(forKey: file as NSURL) { return image }
-        guard let image = (try? Data(contentsOf: file)).flatMap(UIImage.init(data:)) else { return nil }
-        cache.setObject(image, forKey: file as NSURL)
-        return image
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 24
+        cache.totalCostLimit = 8 * 1024 * 1024
+        return cache
+    }()
+
+    private static func key(for file: URL, maxPixels: Int) -> NSString {
+        "\(file.path)#\(maxPixels)" as NSString
+    }
+
+    static func cached(at file: URL, maxPixels: Int) -> UIImage? {
+        cache.object(forKey: key(for: file, maxPixels: maxPixels))
+    }
+
+    static func load(at file: URL, maxPixels: Int) async -> UIImage? {
+        if let hit = cached(at: file, maxPixels: maxPixels) { return hit }
+        let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
+            Self.decodeDownsampled(at: file, maxPixels: maxPixels)
+        }.value
+        if let decoded {
+            let cost = Int(decoded.size.width * decoded.scale * decoded.size.height * decoded.scale) * 4
+            cache.setObject(decoded, forKey: key(for: file, maxPixels: maxPixels), cost: max(1, cost))
+        }
+        return decoded
+    }
+
+    private nonisolated static func decodeDownsampled(at file: URL, maxPixels: Int) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: cgImage)
     }
 }
 
@@ -101,13 +143,15 @@ private struct ShoeCard: View {
     var photo: URL?
     var isWorn: Bool
     @Environment(PhoneLink.self) private var phone
+    @State private var image: UIImage?
 
     var body: some View {
+        let shown = image ?? photo.flatMap { ShoePhoto.cached(at: $0, maxPixels: ShoePhoto.cardPixels) }
         Group {
-            if let image = photo.flatMap(ShoePhoto.image) {
+            if let shown {
                 // Cropped to the shape it has on the iPhone.
                 Color.clear.aspectRatio(6 / 5, contentMode: .fit)
-                    .overlay { Image(uiImage: image).resizable().scaledToFill() }
+                    .overlay { Image(uiImage: shown).resizable().scaledToFill() }
                     .clipped()
             } else {
                 // Without a photo, only its name tells it apart.
@@ -133,6 +177,10 @@ private struct ShoeCard: View {
         .clipShape(.rect(cornerRadius: 14 * WatchSize.scale))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(shoe.name), \(UnitFormatter(units: phone.units).distance(meters: shoe.meters, decimals: 0))")
+        .task(id: photo) {
+            guard let photo else { image = nil; return }
+            image = await ShoePhoto.load(at: photo, maxPixels: ShoePhoto.cardPixels)
+        }
     }
 }
 

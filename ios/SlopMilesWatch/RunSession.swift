@@ -26,7 +26,7 @@ final class RunSession: NSObject {
             if plan?.isTreadmill == true { return .treadmill }
             if let course = plan?.course { return .course(course) }
             guard let plan, plan.suitsTrack,
-                  let track = TrackStore.shared.track(for: plan, near: LocationFeed.shared.recent?.point) else { return .road }
+                  let track = TrackStore.shared.track(for: plan, near: LocationFeed.shared.recentPoint) else { return .road }
             return .track(track, lane: TrackStore.shared.lane)
         }
     }
@@ -96,6 +96,7 @@ final class RunSession: NSObject {
     @ObservationIgnored private var newLocations: [CLLocation] = []
     @ObservationIgnored private var savedBelt = RunMark()
     @ObservationIgnored private var beltWrite: Task<Void, Never>?
+    @ObservationIgnored private var beltSaveTask: Task<Void, Never>?
     @ObservationIgnored private var lastSave = 0.0
     @ObservationIgnored private var stopped: CheckedContinuation<Void, Never>?
     @ObservationIgnored private var isRecovering = false
@@ -109,9 +110,9 @@ final class RunSession: NSObject {
     @ObservationIgnored private var lastSidePress = Date.distantPast
 
     private nonisolated static let log = Logger(subsystem: "app.slopmiles.watch", category: "run")
-    private static let distance = HKQuantityType(.distanceWalkingRunning)
-    private static let heartRate = HKQuantityType(.heartRate)
-    private static let perMinute = HKUnit.count().unitDivided(by: .minute())
+    private nonisolated static let distance = HKQuantityType(.distanceWalkingRunning)
+    private nonisolated static let heartRate = HKQuantityType(.heartRate)
+    private nonisolated static let perMinute = HKUnit.count().unitDivided(by: .minute())
 
     // MARK: Starting
 
@@ -308,6 +309,8 @@ final class RunSession: NSObject {
             savedBelt = RunMark()
             beltWrite?.cancel()
             beltWrite = nil
+            beltSaveTask?.cancel()
+            beltSaveTask = nil
             lastSave = 0
             isPaused = false
             isSaved = false
@@ -422,9 +425,9 @@ final class RunSession: NSObject {
                     errorTitle = String(localized: "Run Interrupted")
                     error = String(localized: "SlopMiles stopped during your last run (\(RunFormat.clock(journal.engine.now.seconds)), \(distance.value) \(distance.unit)). Check the Fitness app to see if it was saved.")
                 }
+                // Saved without its route, and stopped before that could be put aside.
+                if journal.isRouteMissing == true { RouteLog.keep(forWorkoutAt: journal.clock.start) }
             }
-            // Saved without its route, and stopped before that could be put aside.
-            if let journal = RunJournal.load(), journal.isRouteMissing == true { RouteLog.keep(forWorkoutAt: journal.clock.start) }
             RunJournal.delete()
             return
         }
@@ -498,6 +501,8 @@ final class RunSession: NSObject {
     }
 
     private func save(flushBeltNow: Bool = true) {
+        beltSaveTask?.cancel()
+        beltSaveTask = nil
         lastSave = engineSeconds
         showOnPhone(hasChanged: true)
         RouteLog.append(newLocations)
@@ -515,11 +520,14 @@ final class RunSession: NSObject {
     /// Every few seconds, and right away when something changed.
     private func showOnPhone(hasChanged: Bool = false) {
         guard phase == .running else { return }
-        mirror.update(liveWorkout(hasStopped ? .stopped : .active), session: session, hasChanged: hasChanged)
+        mirror.update(liveWorkout(hasStopped ? .stopped : .active), session: session, hasChanged: hasChanged, isPaused: clock.isPaused)
     }
 
     private func liveWorkout(_ state: LiveWorkout.State) -> LiveWorkout {
-        LiveWorkout(sentAt: .now, clock: clock, state: state, activity: strength.map { .strength($0) } ?? .run(engine))
+        LiveWorkout(
+            sentAt: .now, clock: clock, state: state,
+            activity: strength.map { .strength($0.forMirror()) } ?? .run(engine.forMirror())
+        )
     }
 
     private func writeJournal() {
@@ -563,7 +571,8 @@ final class RunSession: NSObject {
                 location.point, at: clock.seconds(at: location.timestamp),
                 slowest: engine.restsByDistance ? LineWatcher.walking : LineWatcher.running
             )
-            engine.nearLine = watcher?.nearLine
+            let near = watcher?.nearLine
+            if engine.nearLine != near { engine.nearLine = near }
             if let crossing { perform { engine, _ in engine.passLine(at: crossing.seconds, line: crossing.line) } }
         }
     }
@@ -644,7 +653,15 @@ final class RunSession: NSObject {
     func setBeltSpeed(_ speed: Double) {
         guard phase == .running, !hasStopped else { return }
         engine.setBeltSpeed(speed)
-        save(flushBeltNow: false)
+        // Crown turns produce rapid changes: mirror immediately (throttled in PhoneMirror) and
+        // debounce the journal disk write so scrolling stays smooth.
+        showOnPhone(hasChanged: true)
+        beltSaveTask?.cancel()
+        beltSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled, let self, self.phase == .running else { return }
+            self.save(flushBeltNow: false)
+        }
     }
 
     /// Digital Crown + Side Button, or Action + Side on Ultra: only ever pauses or resumes, as in Apple's
@@ -764,7 +781,7 @@ final class RunSession: NSObject {
             }
             close()
             if isRouteMissing {
-                RouteLog.keep(forWorkoutAt: clock.start)
+                await RouteLog.keepAsync(forWorkoutAt: clock.start)
                 isRouteKept = KeptRoutes.has(forWorkoutAt: clock.start)
             }
             RunJournal.delete()
@@ -778,6 +795,8 @@ final class RunSession: NSObject {
 
     func discard() async {
         guard phase == .running else { return }
+        beltSaveTask?.cancel()
+        beltSaveTask = nil
         ticker?.cancel()
         LocationFeed.shared.stop()
         mirror.finish(liveWorkout(.discarded))
@@ -871,7 +890,8 @@ final class RunSession: NSObject {
             }
         }
 
-        let route = RouteLog.load().filter { $0.timestamp <= end }
+        await RunJournal.flush()
+        let route = (await RouteLog.loadAsync()).filter { $0.timestamp <= end }
         guard !route.isEmpty else { return }
         // It can be allowed later, so what Health won't take now isn't lost.
         isRouteMissing = true
@@ -964,14 +984,14 @@ extension RunSession: HKLiveWorkoutBuilderDelegate {
         let id = ObjectIdentifier(builder)
         var distance: (meters: Double, date: Date)?
         var heartRate: Double?
-        if types.contains(HKQuantityType(.distanceWalkingRunning)),
-           let statistics = builder.statistics(for: HKQuantityType(.distanceWalkingRunning)),
+        if types.contains(Self.distance),
+           let statistics = builder.statistics(for: Self.distance),
            let meters = statistics.sumQuantity()?.doubleValue(for: .meter()) {
             distance = (meters, statistics.mostRecentQuantityDateInterval()?.end ?? statistics.endDate)
         }
-        if types.contains(HKQuantityType(.heartRate)) {
-            heartRate = builder.statistics(for: HKQuantityType(.heartRate))?
-                .mostRecentQuantity()?.doubleValue(for: HKUnit.count().unitDivided(by: .minute()))
+        if types.contains(Self.heartRate) {
+            heartRate = builder.statistics(for: Self.heartRate)?
+                .mostRecentQuantity()?.doubleValue(for: Self.perMinute)
         }
         Task { @MainActor [distance, heartRate] in
             guard self.builder.map({ ObjectIdentifier($0) == id }) == true else { return }

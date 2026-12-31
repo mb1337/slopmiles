@@ -113,4 +113,27 @@ struct StrengthEngineTests {
         #expect(engine.pressNext(at: 52.5) == [])
         #expect(engine.tick(at: 52.5) == [.countdown])
     }
+
+    @Test func mirrorSnapshotAndPlanSetCountAndPureClock() throws {
+        var engine = StrengthEngine(plan: plan)
+        #expect(plan.setCount == engine.setCount)
+        _ = run(&engine, to: 60)
+        _ = engine.pressNext(at: 60)
+        _ = engine.pressNext(at: 90)
+        #expect(engine.canGoBack)
+
+        let fullBytes = try JSONEncoder().encode(engine).count
+        let mirrored = engine.forMirror()
+        let mirroredBytes = try JSONEncoder().encode(mirrored).count
+        #expect(mirroredBytes < fullBytes)
+        let roundTripped = try JSONDecoder().decode(StrengthEngine.self, from: JSONEncoder().encode(mirrored))
+        #expect(roundTripped.canGoBack)
+
+        for probe in [90.0, 95.3, 119.8, 125.0] {
+            let shown = engine.shown(at: probe)
+            #expect(engine.stepSeconds(at: probe) == shown.stepSeconds)
+            #expect(engine.timeLeft(at: probe) == shown.timeLeft)
+            #expect(engine.mainClock(at: probe) == shown.mainClock)
+        }
+    }
 }

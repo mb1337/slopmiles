@@ -52,7 +52,7 @@ actor LocalDatabase {
         let db: SQLiteConnection
         do {
             let candidate = try SQLiteConnection(url: mainURL)
-            try candidate.quickCheck(schema: "main")
+            try candidate.verifyReadable(schema: "main")
             db = candidate
         } catch let error as SQLiteError where error.isDamaged {
             Self.log.fault("Main database damaged, setting aside: \(error.message)")
@@ -64,7 +64,7 @@ actor LocalDatabase {
 
         do {
             try db.attach(url: healthURL, as: "health")
-            try db.quickCheck(schema: "health")
+            try db.verifyReadable(schema: "health")
         } catch let error as SQLiteError where error.isDamaged {
             Self.log.error("Health cache database damaged, rebuilding: \(error.message)")
             db.detach("health")
@@ -731,17 +731,23 @@ actor LocalDatabase {
         let rows = try openIfNeeded().query(
             "SELECT * FROM saved_workouts ORDER BY COALESCE(last_used_at, updated_at) DESC, id ASC"
         )
-        return rows.compactMap { row in
-            guard let data = row.requiredString("workout_json").data(using: .utf8),
-                  let template = try? decoder.decode(WorkoutTemplate.self, from: data) else { return nil }
-            return SavedWorkout(
-                id: row.requiredString("id"),
-                workout: template,
-                createdAt: row.requiredString("created_at"),
-                updatedAt: row.requiredString("updated_at"),
-                lastUsedAt: row.string("last_used_at")
-            )
-        }
+        return rows.compactMap(decodeSavedWorkoutRow)
+    }
+
+    func savedWorkout(id: String) throws -> SavedWorkout? {
+        try openIfNeeded().queryOne("SELECT * FROM saved_workouts WHERE id = ?", [.text(id)]).flatMap(decodeSavedWorkoutRow)
+    }
+
+    private func decodeSavedWorkoutRow(_ row: SQLRow) -> SavedWorkout? {
+        guard let data = row.requiredString("workout_json").data(using: .utf8),
+              let template = try? decoder.decode(WorkoutTemplate.self, from: data) else { return nil }
+        return SavedWorkout(
+            id: row.requiredString("id"),
+            workout: template,
+            createdAt: row.requiredString("created_at"),
+            updatedAt: row.requiredString("updated_at"),
+            lastUsedAt: row.string("last_used_at")
+        )
     }
 
     func saveSavedWorkout(_ item: SavedWorkout, markDirty: Bool = true) throws {
@@ -922,6 +928,12 @@ actor LocalDatabase {
         }
     }
 
+    func course(id: String) throws -> MeasuredCourse? {
+        guard let json = try openIfNeeded().queryOne("SELECT course_json FROM courses WHERE id = ?", [.text(id)])?.string("course_json"),
+              let data = json.data(using: .utf8) else { return nil }
+        return try? decoder.decode(MeasuredCourse.self, from: data)
+    }
+
     func saveCourse(_ course: MeasuredCourse, markDirty: Bool = true) throws {
         let db = try openIfNeeded()
         if !markDirty, try keepsLocal(.course, id: course.id, over: course.updatedAt, in: db) { return }
@@ -947,20 +959,26 @@ actor LocalDatabase {
 
     func listRaces() throws -> [RaceEvent] {
         let rows = try openIfNeeded().query("SELECT * FROM races ORDER BY date ASC, created_at ASC")
-        return rows.map { row in
-            RaceEvent(
-                id: row.requiredString("id"),
-                name: row.requiredString("name"),
-                date: row.requiredString("date"),
-                distance: row.requiredString("distance"),
-                goalTime: row.string("goal_time"),
-                finishTime: row.string("finish_time"),
-                finishRunId: row.string("finish_run_id"),
-                notes: row.string("notes"),
-                createdAt: row.requiredString("created_at"),
-                updatedAt: row.string("updated_at")
-            )
-        }
+        return rows.map(rowToRace)
+    }
+
+    func race(id: String) throws -> RaceEvent? {
+        try openIfNeeded().queryOne("SELECT * FROM races WHERE id = ?", [.text(id)]).map(rowToRace)
+    }
+
+    private func rowToRace(_ row: SQLRow) -> RaceEvent {
+        RaceEvent(
+            id: row.requiredString("id"),
+            name: row.requiredString("name"),
+            date: row.requiredString("date"),
+            distance: row.requiredString("distance"),
+            goalTime: row.string("goal_time"),
+            finishTime: row.string("finish_time"),
+            finishRunId: row.string("finish_run_id"),
+            notes: row.string("notes"),
+            createdAt: row.requiredString("created_at"),
+            updatedAt: row.string("updated_at")
+        )
     }
 
     func saveRace(_ race: RaceEvent, markDirty: Bool = true) throws {
@@ -997,18 +1015,24 @@ actor LocalDatabase {
             "SELECT * FROM vdot_entries ORDER BY recorded_at DESC, id DESC LIMIT ?",
             [.int(limit)]
         )
-        return rows.map { row in
-            VdotHistoryEntry(
-                id: row.requiredString("id"),
-                recordedAt: row.requiredString("recorded_at"),
-                setBy: row.requiredString("set_by"),
-                value: row.double("value"),
-                source: row.string("source"),
-                detail: row.string("detail"),
-                effortDate: row.string("effort_date"),
-                runId: row.string("run_id")
-            )
-        }
+        return rows.map(rowToVdotEntry)
+    }
+
+    func vdotEntry(id: String) throws -> VdotHistoryEntry? {
+        try openIfNeeded().queryOne("SELECT * FROM vdot_entries WHERE id = ?", [.text(id)]).map(rowToVdotEntry)
+    }
+
+    private func rowToVdotEntry(_ row: SQLRow) -> VdotHistoryEntry {
+        VdotHistoryEntry(
+            id: row.requiredString("id"),
+            recordedAt: row.requiredString("recorded_at"),
+            setBy: row.requiredString("set_by"),
+            value: row.double("value"),
+            source: row.string("source"),
+            detail: row.string("detail"),
+            effortDate: row.string("effort_date"),
+            runId: row.string("run_id")
+        )
     }
 
     func saveVdotEntry(_ entry: VdotHistoryEntry, markDirty: Bool = true) throws {
@@ -1030,6 +1054,16 @@ actor LocalDatabase {
 
     func listRunShoes() throws -> [SyncRunShoeAssignment] {
         try openIfNeeded().query("SELECT run_id, shoe_id, assigned_at FROM run_shoes").map { row in
+            SyncRunShoeAssignment(
+                runId: row.requiredString("run_id"),
+                shoeId: row.requiredString("shoe_id"),
+                assignedAt: row.requiredString("assigned_at")
+            )
+        }
+    }
+
+    func runShoe(runId: String) throws -> SyncRunShoeAssignment? {
+        try openIfNeeded().queryOne("SELECT run_id, shoe_id, assigned_at FROM run_shoes WHERE run_id = ?", [.text(runId)]).map { row in
             SyncRunShoeAssignment(
                 runId: row.requiredString("run_id"),
                 shoeId: row.requiredString("shoe_id"),
@@ -1063,17 +1097,23 @@ actor LocalDatabase {
         } else {
             try db.query("SELECT * FROM run_notes ORDER BY created_at ASC, id ASC")
         }
-        return rows.map { row in
-            RunNote(
-                id: row.requiredString("id"),
-                runId: row.requiredString("run_id"),
-                content: row.requiredString("content"),
-                source: row.requiredString("source"),
-                sessionId: row.string("session_id"),
-                createdAt: row.requiredString("created_at"),
-                updatedAt: row.requiredString("updated_at")
-            )
-        }
+        return rows.map(rowToRunNote)
+    }
+
+    func runNote(id: String) throws -> RunNote? {
+        try openIfNeeded().queryOne("SELECT * FROM run_notes WHERE id = ?", [.text(id)]).map(rowToRunNote)
+    }
+
+    private func rowToRunNote(_ row: SQLRow) -> RunNote {
+        RunNote(
+            id: row.requiredString("id"),
+            runId: row.requiredString("run_id"),
+            content: row.requiredString("content"),
+            source: row.requiredString("source"),
+            sessionId: row.string("session_id"),
+            createdAt: row.requiredString("created_at"),
+            updatedAt: row.requiredString("updated_at")
+        )
     }
 
     func saveRunNote(_ note: RunNote, markDirty: Bool = true) throws {
@@ -1104,6 +1144,14 @@ actor LocalDatabase {
         return rows.compactMap { row in
             row.requiredString("correction_json").data(using: .utf8).flatMap { try? decoder.decode(SyncRunCorrection.self, from: $0) }
         }
+    }
+
+    func runCorrection(runId: String) throws -> SyncRunCorrection? {
+        guard let json = try openIfNeeded().queryOne(
+            "SELECT correction_json FROM run_corrections WHERE run_id = ?", [.text(runId)]
+        )?.string("correction_json"),
+              let data = json.data(using: .utf8) else { return nil }
+        return try? decoder.decode(SyncRunCorrection.self, from: data)
     }
 
     func saveRunCorrection(_ correction: SyncRunCorrection, markDirty: Bool = true) throws {
@@ -1279,6 +1327,15 @@ actor LocalDatabase {
         return try db.query(sql, params).compactMap { row in
             row.requiredString("run_json").data(using: .utf8).flatMap { try? decoder.decode(SyncedRun.self, from: $0) }
         }
+    }
+
+    func rawActivityRun(id: String) throws -> SyncedRun? {
+        guard let json = try openIfNeeded().queryOne(
+            "SELECT run_json FROM health.activities WHERE id = ? AND is_run = 1 AND run_json IS NOT NULL",
+            [.text(id)]
+        )?.string("run_json"),
+              let data = json.data(using: .utf8) else { return nil }
+        return try? decoder.decode(SyncedRun.self, from: data)
     }
 
     func listOtherActivitySummaries(source: String? = nil) throws -> [HealthWorkoutUpload] {

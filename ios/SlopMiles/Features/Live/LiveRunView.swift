@@ -70,7 +70,7 @@ struct LiveRunView: View {
         } else if let cue = engine.isTreadmill || engine.step.kind == .work ? engine.cue : nil {
             Text(cue).displayFont(28, weight: .semibold).lineLimit(3).minimumScaleFactor(0.6)
         }
-        LiveClock(workout: workout, size: height == .compact ? 104 : 132) { engine.shown(at: $0).mainClock }
+        LiveClock(workout: workout, size: height == .compact ? 104 : 132) { engine.mainClock(at: $0) }
             .opacity(workout.isCounting ? 1 : 0.5)
         if !engine.isTreadmill { rep }
     }
@@ -243,7 +243,7 @@ struct LiveRunView: View {
                 Group {
                     if change {
                         LiveTicking(workout: workout) { seconds in
-                            Text("Change belt in \(RunFormat.left(engine.shown(at: seconds).secondsLeft ?? 0, tenths: true)) s").monospacedDigit()
+                            Text("Change belt in \(RunFormat.left(engine.secondsLeft(at: seconds) ?? 0, tenths: true)) s").monospacedDigit()
                         }
                     }
                     else if engine.endsByButton { Text("Start when you're ready") }
@@ -421,7 +421,11 @@ struct LiveTicking<Content: View>: View {
     @ViewBuilder var content: (_ seconds: Double) -> Content
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.1)) { context in content(workout.clock.seconds(at: context.date)) }
+        if workout.isCounting {
+            TimelineView(.periodic(from: .now, by: 0.1)) { context in content(workout.clock.seconds(at: context.date)) }
+        } else {
+            content(workout.clock.seconds(at: .now))
+        }
     }
 }
 

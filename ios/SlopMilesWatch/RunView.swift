@@ -19,7 +19,7 @@ struct RunView: View {
                 if strength.setCount > 0 { ExercisesView().tag(Page.reps) }
             } else {
                 StepView().marksByDoubleTap(run, isEnabled: page == .step && !run.hasStopped).tag(Page.step)
-                if !run.engine.reps.isEmpty { RepsView().tag(Page.reps) }
+                if run.engine.hasReps { RepsView().tag(Page.reps) }
             }
         }
         // The dots are the only sign that there are controls to swipe to.
@@ -45,30 +45,40 @@ struct RunView: View {
 
 struct StepView: View {
     @Environment(RunSession.self) private var run
+    @Environment(\.isLuminanceReduced) private var isDimmed
 
     var body: some View {
         let engine = run.engine
         NavigationStack {
-        // The wrist-down screen only updates on a schedule.
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
             Group {
-                if engine.isTreadmill {
-                    if let next = engine.beltChange { BeltChangeView(next: next) }
-                    else if engine.hasBeltTarget { TreadmillView() }
-                    else if engine.step.kind == .warmup { WarmupView() } else { EasyView() }
-                } else {
-                    switch engine.step.kind {
-                    case .recovery: RestView()
-                    case .work:
-                        if engine.metersLeft != nil { RepView() } else { TimedRepView() }
-                    case .warmup: WarmupView()
-                    case .steady, .cooldown, .extra: EasyView()
+                if isDimmed, !run.isPaused, !run.hasStopped {
+                    // The wrist-down screen only updates on a schedule.
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        stepBody(for: run.engine)
                     }
+                } else {
+                    stepBody(for: engine)
                 }
             }
+            .runPage()
+            .toolbar { StepTitle(run: run) }
         }
-        .runPage()
-        .toolbar { StepTitle(run: run) }
+    }
+
+    @ViewBuilder
+    private func stepBody(for engine: RunEngine) -> some View {
+        if engine.isTreadmill {
+            if let next = engine.beltChange { BeltChangeView(next: next) }
+            else if engine.hasBeltTarget { TreadmillView() }
+            else if engine.step.kind == .warmup { WarmupView() } else { EasyView() }
+        } else {
+            switch engine.step.kind {
+            case .recovery: RestView()
+            case .work:
+                if engine.metersLeft != nil { RepView() } else { TimedRepView() }
+            case .warmup: WarmupView()
+            case .steady, .cooldown, .extra: EasyView()
+            }
         }
     }
 }
@@ -92,7 +102,7 @@ struct EasyView: View {
     private func footer(_ engine: RunEngine) -> some View {
         if engine.step.kind != .steady, let left = engine.secondsLeft {
             Ticking { seconds, tenths in
-                Text("\(Text(time: RunFormat.left(engine.shown(at: seconds).secondsLeft ?? left, tenths: tenths), tenths: tenths)) left")
+                Text("\(Text(time: RunFormat.left(engine.secondsLeft(at: seconds) ?? left, tenths: tenths), tenths: tenths)) left")
             }
             .font(.footnote).monospacedDigit().foregroundStyle(.secondary)
         } else if engine.step.kind != .steady, let left = engine.metersLeft {
@@ -115,9 +125,9 @@ struct WarmupView: View {
                 let left = goal - engine.stepMeters
                 let shown = RunFormat.distance(abs(left), units: engine.units, long: true)
                 BigNumber(value: (left < 0 ? "+" : "") + shown.value, unit: shown.unit, size: 60, color: left < 0 ? .orange : .yellow)
-                ClockNumber(size: 48, color: .primary) { .step(engine.shown(at: $0).stepSeconds) }
+                ClockNumber(size: 48, color: .primary) { .step(engine.stepSeconds(at: $0)) }
             } else {
-                ClockNumber(size: 60) { engine.shown(at: $0).stepClock }
+                ClockNumber(size: 60) { engine.stepClock(at: $0) }
                 BigNumber(value: distance.value, unit: distance.unit, size: 48)
             }
             HeartRate(value: engine.heartRate, size: 42)
@@ -163,7 +173,7 @@ struct RepView: View {
         let left = engine.metersLeft ?? 0
         let isLong = (engine.step.splitEnds.first ?? 0) > 1000
         RunColumn {
-            ClockNumber(size: 84) { .step(engine.shown(at: $0).stepSeconds) }
+            ClockNumber(size: 84) { .step(engine.stepSeconds(at: $0)) }
             if let next = engine.nextSplit {
                 let mark = RunFormat.splitMark(next.meters, of: engine.step, units: engine.units)
                 ResultRow(
@@ -219,7 +229,7 @@ struct TimedRepView: View {
     var body: some View {
         let engine = run.engine
         RunColumn {
-            ClockNumber(size: 72) { engine.shown(at: $0).stepClock }
+            ClockNumber(size: 72) { engine.stepClock(at: $0) }
             HeartRate(value: engine.heartRate, size: 46)
             VStack(alignment: .leading, spacing: 2) {
                 if let cue = engine.cue {
@@ -244,24 +254,30 @@ struct RestView: View {
     @Environment(RunSession.self) private var run
 
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            column(earlier: 3)
-            column(earlier: 2)
-            column(earlier: 1)
-            column(earlier: 0)
-            column(earlier: 0, isShort: true)
-        }
-    }
-
-    private func column(earlier: Int, isShort: Bool = false) -> some View {
         let engine = run.engine
         let offer = engine.offer.flatMap { engine.isOfferOpen || $0.isAdded ? $0 : nil }
-        return RunColumn {
+        let reps = engine.reps
+        VStack(alignment: .leading, spacing: 5 * WatchSize.scale) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                ClockNumber(size: 56) { engine.shown(at: $0).stepClock }
+                ClockNumber(size: 56) { engine.stepClock(at: $0) }
                 Spacer(minLength: 0)
                 HeartRate(value: engine.heartRate, size: 26)
             }
+            ViewThatFits(in: .vertical) {
+                details(engine: engine, offer: offer, reps: reps, earlier: 3)
+                details(engine: engine, offer: offer, reps: reps, earlier: 2)
+                details(engine: engine, offer: offer, reps: reps, earlier: 1)
+                details(engine: engine, offer: offer, reps: reps, earlier: 0)
+                details(engine: engine, offer: offer, reps: reps, earlier: 0, isShort: true)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func details(
+        engine: RunEngine, offer: RunEngine.Offer?, reps: [RunStepResult], earlier: Int, isShort: Bool = false
+    ) -> some View {
+        RunColumn {
             if let left = engine.metersLeft {
                 Text(RunFormat.left(left, of: engine, long: false)).font(.footnote).monospacedDigit().foregroundStyle(.secondary)
             } else if engine.endsByButton {
@@ -269,10 +285,10 @@ struct RestView: View {
                     .lineLimit(1).minimumScaleFactor(0.7)
             }
             if let offer { OfferView(offer: offer) }
-            if let last = engine.lastRep {
+            if let last = reps.last {
                 if isShort { RepTime(result: last) } else { RepResultView(result: last) }
             }
-            ForEach(Array(engine.reps.dropLast().reversed().prefix(earlier).enumerated()), id: \.offset) { _, result in
+            ForEach(Array(reps.dropLast().reversed().prefix(earlier).enumerated()), id: \.offset) { _, result in
                 RepTime(result: result)
             }
             if let next = engine.nextStep, !isShort {

@@ -140,6 +140,8 @@ nonisolated struct RunEngine: Codable, Sendable {
 
     /// The run as it was before the last skip, for as long as the skip can be taken back.
     private var beforeSkip: [RunEngine] = []
+    /// Set only on mirrored snapshots sent to the iPhone so `beforeSkip` doesn't double payload size.
+    private var mirroredCanUndoSkip: Bool?
 
     init(
         plan: RunPlan?,
@@ -224,9 +226,10 @@ nonisolated struct RunEngine: Codable, Sendable {
     }
 
     var reps: [RunStepResult] { results.filter { $0.step.kind == .work } }
+    var hasReps: Bool { results.contains { $0.step.kind == .work } }
 
     /// The rep before this recovery, which stays up for all of it.
-    var lastRep: RunStepResult? { reps.last }
+    var lastRep: RunStepResult? { results.last { $0.step.kind == .work } }
 
     /// Over the whole run, weighted by how long each step was.
     var averageHeartRate: Double? {
@@ -260,7 +263,17 @@ nonisolated struct RunEngine: Codable, Sendable {
     /// There's something to set the belt to, or at least how the step should feel.
     var hasBeltTarget: Bool { beltSpeed != nil || step.target.inclinePercent != nil || cue != nil }
 
-    var canUndoSkip: Bool { !beforeSkip.isEmpty }
+    var canUndoSkip: Bool { !beforeSkip.isEmpty || mirroredCanUndoSkip == true }
+
+    /// A lighter snapshot for mirroring to iPhone: drops the full duplicate undo snapshot while
+    /// preserving `canUndoSkip`, since undo always runs on the watch.
+    func forMirror() -> RunEngine {
+        guard !beforeSkip.isEmpty else { return self }
+        var copy = self
+        copy.mirroredCanUndoSkip = true
+        copy.beforeSkip = []
+        return copy
+    }
 
     /// The time that matters most in this step.
     enum MainClock: Sendable, Hashable {
@@ -280,17 +293,43 @@ nonisolated struct RunEngine: Codable, Sendable {
         return shown
     }
 
-    /// What's left of this step, or how long it has taken when no time was planned.
-    var stepClock: MainClock { timeLeft.map { .left($0) } ?? .step(stepSeconds) }
-
-    var mainClock: MainClock {
-        if !isTreadmill {
-            if step.kind == .steady || isPlanDone { return .run(now.seconds) }
-            if step.kind == .work, metersLeft != nil { return .step(stepSeconds) }
-        }
-        if let timeLeft { return .left(timeLeft) }
-        return isTreadmill && !endsByButton ? .run(now.seconds) : .step(stepSeconds)
+    /// Pure-math clock helpers so 10 Hz clock views don't copy the whole `RunEngine` struct.
+    func stepSeconds(at seconds: Double) -> Double {
+        max(0, max(now.seconds, seconds) - stepStart.seconds)
     }
+
+    func secondsLeft(at seconds: Double) -> Double? {
+        guard case .time(let goal) = step.goal else { return nil }
+        return max(0, goal + addedSeconds - stepSeconds(at: seconds))
+    }
+
+    func timeLeft(at seconds: Double) -> Double? {
+        let elapsed = stepSeconds(at: seconds)
+        if waitsAtEnd, case .time(let goal) = step.goal { return goal - elapsed }
+        if step.kind == .recovery, secondsLeft(at: seconds) == nil {
+            return step.target.targetTotal.map { $0.upperBound - elapsed }
+        }
+        return secondsLeft(at: seconds)
+    }
+
+    func stepClock(at seconds: Double) -> MainClock {
+        timeLeft(at: seconds).map { .left($0) } ?? .step(stepSeconds(at: seconds))
+    }
+
+    func mainClock(at seconds: Double) -> MainClock {
+        let shown = max(now.seconds, seconds)
+        if !isTreadmill {
+            if step.kind == .steady || isPlanDone { return .run(shown) }
+            if step.kind == .work, metersLeft != nil { return .step(stepSeconds(at: shown)) }
+        }
+        if let left = timeLeft(at: shown) { return .left(left) }
+        return isTreadmill && !endsByButton ? .run(shown) : .step(stepSeconds(at: shown))
+    }
+
+    /// What's left of this step, or how long it has taken when no time was planned.
+    var stepClock: MainClock { stepClock(at: now.seconds) }
+
+    var mainClock: MainClock { mainClock(at: now.seconds) }
 
     var offer: Offer? {
         guard step.kind == .recovery, let block = step.block, let iteration = step.iteration,
@@ -512,7 +551,10 @@ nonisolated struct RunEngine: Codable, Sendable {
         lastCountdown = 4
         hasWarnedOfBelt = false
         (hasOffered, hasMovedFinish) = (false, byButton)
-        if !cutShort { beforeSkip = [] }
+        if !cutShort {
+            beforeSkip = []
+            mirroredCanUndoSkip = nil
+        }
 
         var cues: [RunCue] = []
         if result.step.kind == .work, case .distance = result.step.goal { cues.append(.repDone(result.verdict)) }
