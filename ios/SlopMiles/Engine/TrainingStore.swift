@@ -20,8 +20,8 @@ nonisolated final class TrainingStore {
 
     init(folder: URL) throws {
         let files = FileManager.default
-        photos = folder.appending(path: "shoe-photos", directoryHint: .isDirectory)
-        var health = folder.appending(path: "health", directoryHint: .isDirectory)
+        photos = Self.photoFolder(in: folder)
+        var health = Self.healthFolder(in: folder)
         try files.createDirectory(at: photos, withIntermediateDirectories: true)
         try files.createDirectory(at: health, withIntermediateDirectories: true)
         // HealthKit has all of it, and gives it again.
@@ -29,7 +29,7 @@ nonisolated final class TrainingStore {
         values.isExcludedFromBackup = true
         try health.setResourceValues(values)
 
-        let main = folder.appending(path: "training.db")
+        let main = Self.databaseFile(in: folder)
         let healthFile = health.appending(path: "health.db")
         do {
             database = try Self.open(main)
@@ -57,6 +57,19 @@ nonisolated final class TrainingStore {
     }
 
     // MARK: Files
+
+    private static func databaseFile(in folder: URL) -> URL { folder.appending(path: "training.db") }
+    private static func photoFolder(in folder: URL) -> URL { folder.appending(path: "shoe-photos", directoryHint: .isDirectory) }
+    private static func healthFolder(in folder: URL) -> URL { folder.appending(path: "health", directoryHint: .isDirectory) }
+
+    /// Only while no store has the files open. A database that was set aside stays.
+    static func erase(_ folder: URL) throws {
+        let files = FileManager.default
+        for file in parts(of: databaseFile(in: folder)) + [healthFolder(in: folder), photoFolder(in: folder)]
+        where files.fileExists(atPath: file.path) {
+            try files.removeItem(at: file)
+        }
+    }
 
     private struct SQLiteError: Error {
         var code: Int32

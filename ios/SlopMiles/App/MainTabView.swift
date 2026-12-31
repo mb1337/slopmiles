@@ -133,12 +133,14 @@ struct MainTabView: View {
             actions: { Button("OK", role: .cancel) {} },
             message: { Text(session.localProblem ?? "") }
         )
-        .sheet(isPresented: $model.showsConnect) {
+        .sheet(isPresented: $model.showsConnect, onDismiss: { model.cancelMove() }) {
             ConnectView()
+                .interactiveDismissDisabled(model.isMoving)
                 .overlay(alignment: .topTrailing) {
                     Button("Close", systemImage: "xmark") { model.showsConnect = false }
                         .labelStyle(.iconOnly)
                         .buttonStyle(GhostButtonStyle())
+                        .disabled(model.isMoving)
                         .padding(12)
                 }
         }

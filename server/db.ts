@@ -69,6 +69,7 @@ import { applyFollowUpAnswers } from '../shared/followUpQuestions.js';
 import { cutChatPreview } from '../shared/chatSessions.js';
 import { toWorkoutCourse } from '../shared/courses.js';
 import { historySourcesFor, isDataSourceMode, receivesRuns } from '../shared/dataSources.js';
+import { isThemeColorId } from '../shared/pwaIcons.js';
 import {
   getHealthWorkoutLocalDateIso,
   getLocalDateIso,
@@ -77,6 +78,7 @@ import {
   hasScheduledWorkoutActivity,
   isHealthStrengthActivity,
   isStrengthCompletionLocked,
+  isValidIsoDate,
   matchHealthStrengthWorkoutsToPlan,
   matchSyncedRunsToPlan,
   canManuallyCompleteWorkout,
@@ -4930,4 +4932,345 @@ export function deleteAllUserData(): DeletedDataCounts {
       savedWorkouts,
     };
   });
+}
+
+// ---------------------------------------------------------------------------
+// Moving training between the iPhone app and a server
+// ---------------------------------------------------------------------------
+
+type TransferRow = Record<string, string | number | null>;
+
+interface TransferTable {
+  table: string;
+  key: string;
+  /** Columns holding JSON. */
+  json?: string[];
+  /** The newer of two rows wins by this. Without it, the one already here stays. */
+  changedAt?: string;
+  /** Columns that only mean something where they are. */
+  stays?: string[];
+}
+
+/**
+ * What moves. Runs aren't here, because Apple Health gives them again under the same IDs. Shoe photos
+ * and saved workouts have routes of their own, and what the coach keeps for itself stays on its server.
+ * Shoes come before the runs that wear them.
+ */
+const TRANSFER_TABLES = {
+  shoes: {
+    table: 'shoes',
+    key: 'id',
+    json: ['curated_json'],
+    changedAt: 'updated_at',
+    // The file names lead to files on that server.
+    stays: ['image_filename', 'image_mime', 'image_updated_at', 'curated_image_at'],
+  },
+  runShoes: { table: 'run_shoes', key: 'run_id', changedAt: 'assigned_at' },
+  courses: {
+    table: 'courses',
+    key: 'id',
+    json: ['start_json', 'end_json', 'splits_json'],
+    changedAt: 'updated_at',
+  },
+  races: { table: 'races', key: 'id' },
+  runNotes: { table: 'run_notes', key: 'id', changedAt: 'updated_at' },
+  runCorrections: {
+    table: 'run_corrections',
+    key: 'run_id',
+    json: ['overrides_json', 'original_snapshot_json'],
+    changedAt: 'updated_at',
+  },
+  vdot: { table: 'vdot_history', key: 'id', stays: ['seq'] },
+  weeks: {
+    table: 'weekly_reports',
+    key: 'id',
+    json: ['runs_snapshot_json', 'analysis_json', 'plan_vdot_json'],
+  },
+} satisfies Record<string, TransferTable>;
+
+export type TransferKind = keyof typeof TRANSFER_TABLES;
+const TRANSFER_KINDS = Object.keys(TRANSFER_TABLES) as TransferKind[];
+
+/** The settings that move, and how each is saved. Only ones that were ever set are sent. */
+const TRANSFER_SETTINGS = {
+  athlete: { key: 'athlete_profile', read: getAthleteProfile, save: saveAthleteProfile },
+  schedule: { key: 'schedule_config', read: getScheduleConfig, save: saveScheduleConfig },
+  defaultWorkoutTimes: {
+    key: 'default_workout_times',
+    read: getDefaultWorkoutTimes,
+    save: (times: DefaultWorkoutTimes) => saveDefaultWorkoutTimes(times),
+  },
+  notifications: {
+    key: 'push_notification_config',
+    read: getPushNotificationConfig,
+    save: savePushNotificationConfig,
+  },
+  themeColor: { key: 'theme_color', read: getThemeColor, save: saveThemeColor },
+  themeMode: { key: 'theme_mode', read: getThemeMode, save: saveThemeMode },
+};
+
+type TransferSettings = { [K in keyof typeof TRANSFER_SETTINGS]?: unknown };
+
+/** `GET /api/export`, which `POST /api/import` takes as it is. */
+export interface TrainingExport {
+  format: 'slopmiles-training';
+  version: 1;
+  /** How many of each there are, so the sender can check that all of them arrived. */
+  counts: Record<TransferKind, number>;
+  settings: TransferSettings;
+  data: Record<TransferKind, TransferRow[]>;
+}
+
+export interface TrainingImportResult {
+  /** How many of each were sent and are here now: new ones, and ones that already were. */
+  counts: Record<TransferKind, number>;
+  /** How many of those were here already in a version of their own, which stayed. */
+  kept: Partial<Record<TransferKind, number>>;
+  /** Plan start dates of the sent weeks that this server has another plan for, which stayed. */
+  keptWeeks: string[];
+}
+
+/** What was sent can't be stored, in words for the athlete. */
+export class TrainingImportError extends Error {}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function transferColumns(kind: TransferKind): Map<string, { required: boolean }> {
+  const { table, stays = [] }: TransferTable = TRANSFER_TABLES[kind];
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as unknown as Array<{
+    name: string;
+    notnull: number;
+    dflt_value: string | null;
+    pk: number;
+  }>;
+  return new Map(
+    columns
+      .filter(({ name }) => !stays.includes(name))
+      .map(({ name, notnull, dflt_value, pk }) => [
+        name,
+        { required: Boolean(notnull || pk) && dflt_value === null },
+      ])
+  );
+}
+
+export function exportTraining(): TrainingExport {
+  const data = Object.fromEntries(
+    TRANSFER_KINDS.map((kind) => {
+      const { table } = TRANSFER_TABLES[kind];
+      const rows = db
+        .prepare(
+          `SELECT ${[...transferColumns(kind).keys()].join(', ')} FROM ${table}
+           ${kind === 'weeks' ? "WHERE data_source != 'demo'" : ''} ORDER BY rowid`
+        )
+        .all() as unknown as TransferRow[];
+      return [kind, rows];
+    })
+  ) as Record<TransferKind, TransferRow[]>;
+  const settings = Object.fromEntries(
+    Object.entries(TRANSFER_SETTINGS)
+      .filter(([, { key }]) => getKvUpdatedAt(key) !== null)
+      .map(([name, { read }]) => [name, read()])
+  );
+  return {
+    format: 'slopmiles-training',
+    version: 1,
+    counts: Object.fromEntries(
+      TRANSFER_KINDS.map((kind) => [kind, data[kind].length])
+    ) as Record<TransferKind, number>,
+    settings,
+    data,
+  };
+}
+
+/** A row from outside, with only columns this version has. */
+function parseTransferRow(
+  kind: TransferKind,
+  raw: unknown,
+  columns: ReturnType<typeof transferColumns>
+): TransferRow {
+  const { key, json = [] }: TransferTable = TRANSFER_TABLES[kind];
+  const damaged = () => new TrainingImportError(`Some of the training data is damaged (${kind}).`);
+  if (!isObject(raw)) throw damaged();
+  const row: TransferRow = {};
+  for (const [name, value] of Object.entries(raw)) {
+    if (value !== null && typeof value !== 'string' && !Number.isFinite(value)) throw damaged();
+    if (columns.has(name)) row[name] = value as TransferRow[string];
+    // Leaving it out would lose it without a word.
+    else if (value !== null) {
+      throw new TrainingImportError('This training data is from a newer SlopMiles. Update this one first.');
+    }
+  }
+  if (typeof row[key] !== 'string' || !row[key] || row[key].length > 200) throw damaged();
+  for (const [name, { required }] of columns) if (required && row[name] == null) throw damaged();
+  for (const name of json) {
+    if (row[name] == null) continue;
+    try {
+      const value = JSON.parse(String(row[name])) as unknown;
+      // One week that can't be shown would keep all of them from loading.
+      if (name === 'analysis_json' && !(isObject(value) && Array.isArray(value.plan) && value.plan.every(isObject))) {
+        throw damaged();
+      }
+    } catch {
+      throw damaged();
+    }
+  }
+  if (kind === 'weeks') {
+    if (![row.plan_start_date, row.plan_end_date].every((date) => isValidIsoDate(String(date)))) throw damaged();
+    if (!isDataSourceMode(row.data_source) || row.data_source === 'demo') throw damaged();
+  }
+  return row;
+}
+
+/** What the athlete planned and wrote in a week, without what its runs add. */
+function plannedInWeek(row: TransferRow): string {
+  const { plan } = JSON.parse(String(row.analysis_json)) as WeeklyReviewAnalysis;
+  return JSON.stringify(
+    plan.map((day) => [
+      day.date,
+      day.title,
+      day.workoutType,
+      day.scheduledTime,
+      day.targetDistanceKm,
+      day.targetDurationMinutes,
+      day.targetPaceDescription,
+      day.targetHrZone,
+      day.structure,
+      day.strengthStructure,
+      day.athleteNotes,
+      day.completionSource === 'manual',
+    ])
+  );
+}
+
+/**
+ * Stores what another SlopMiles exported: all of it, or nothing if it throws. IDs stay the same, so
+ * sending it again changes nothing. What is already here stays, unless the sent one was changed later.
+ */
+export function importTraining(raw: unknown): TrainingImportResult {
+  if (!isObject(raw) || raw.format !== 'slopmiles-training' || !isObject(raw.data)) {
+    throw new TrainingImportError("This isn't SlopMiles training data.");
+  }
+  const sent = raw.data;
+  if (raw.version !== 1 || Object.keys(sent).some((kind) => !(kind in TRANSFER_TABLES))) {
+    throw new TrainingImportError('This training data is from a newer SlopMiles. Update this one first.');
+  }
+  return withTransaction(() => {
+    if (isObject(raw.settings)) importSettings(raw.settings);
+    const counts = {} as TrainingImportResult['counts'];
+    const kept: TrainingImportResult['kept'] = {};
+    const keptWeeks = new Set<string>();
+    const weeksHere = db
+      .prepare("SELECT plan_start_date, plan_end_date FROM weekly_reports WHERE data_source != 'demo'")
+      .all() as unknown as TransferRow[];
+    let changed = false;
+
+    for (const kind of TRANSFER_KINDS) {
+      const { table, key, changedAt }: TransferTable = TRANSFER_TABLES[kind];
+      const rows = sent[kind] ?? [];
+      if (!Array.isArray(rows)) throw new TrainingImportError(`Some of the training data is damaged (${kind}).`);
+      const columns = transferColumns(kind);
+      const find = db.prepare(`SELECT * FROM ${table} WHERE ${key} = ?`);
+      counts[kind] = rows.length;
+      for (const item of rows) {
+        const row = parseTransferRow(kind, item, columns);
+        const here = find.get(row[key]) as unknown as TransferRow | undefined;
+        const names = Object.keys(row);
+        if (!here) {
+          if (
+            kind === 'weeks' &&
+            weeksHere.some(
+              (week) =>
+                String(week.plan_start_date) <= String(row.plan_end_date) &&
+                String(week.plan_end_date) >= String(row.plan_start_date)
+            )
+          ) {
+            keptWeeks.add(String(row.plan_start_date));
+            continue;
+          }
+          db.prepare(
+            `INSERT INTO ${table} (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`
+          ).run(...names.map((name) => row[name]));
+          changed = true;
+          continue;
+        }
+        if (kind === 'weeks') {
+          if (plannedInWeek(here) !== plannedInWeek(row)) keptWeeks.add(String(row.plan_start_date));
+          continue;
+        }
+        const differs = names.some((name) => name !== changedAt && (here[name] ?? null) !== row[name]);
+        if (!differs) continue;
+        const isNewer = changedAt && String(row[changedAt]) > String(here[changedAt]);
+        // Races don't say when they changed, but a result is only ever added.
+        const update = isNewer
+          ? names
+          : kind === 'races' && row.finish_time && !here.finish_time
+            ? ['finish_time', 'finish_run_id']
+            : null;
+        if (!update) {
+          kept[kind] = (kept[kind] ?? 0) + 1;
+          continue;
+        }
+        db.prepare(
+          `UPDATE ${table} SET ${update.map((name) => `${name} = ?`).join(', ')} WHERE ${key} = ?`
+        ).run(...update.map((name) => row[name] ?? null), row[key]);
+        changed = true;
+      }
+    }
+    if (changed) {
+      sortVdotHistory();
+      // It wouldn't show among demo runs, where a server starts outside production.
+      if (getKvUpdatedAt('data_source') === null) saveDataSource('apple_health');
+      touchCoachContextUpdatedAt();
+    }
+    return { counts, kept, keptWeeks: [...keptWeeks].sort() };
+  });
+}
+
+/** Settings that were chosen here stay. */
+function importSettings(sent: Record<string, unknown>): void {
+  for (const [name, { key, save }] of Object.entries(TRANSFER_SETTINGS)) {
+    if (sent[name] === undefined || getKvUpdatedAt(key) !== null) continue;
+    const isValid =
+      name === 'themeColor'
+        ? isThemeColorId(sent[name])
+        : name === 'themeMode'
+          ? ['light', 'dark', 'system'].includes(String(sent[name]))
+          : isObject(sent[name]);
+    if (!isValid) continue;
+    try {
+      (save as (value: unknown) => unknown)(sent[name]);
+    } catch (err) {
+      throw new TrainingImportError(err instanceof Error ? err.message : String(err));
+    }
+  }
+}
+
+/** The latest entry is the current VDOT, wherever it was recorded. */
+function sortVdotHistory(): void {
+  const rows = db.prepare('SELECT * FROM vdot_history ORDER BY seq').all() as unknown as TransferRow[];
+  const sorted = rows.toSorted((a, b) => String(a.recorded_at).localeCompare(String(b.recorded_at)));
+  if (sorted.every((row, index) => row === rows[index])) return;
+  db.prepare('DELETE FROM vdot_history').run();
+  for (const { seq: _seq, ...row } of sorted) {
+    const names = Object.keys(row);
+    db.prepare(
+      `INSERT INTO vdot_history (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`
+    ).run(...names.map((name) => row[name]));
+  }
+}
+
+/** What `importTraining` would answer, without changing anything. */
+export function checkTrainingImport(raw: unknown): TrainingImportResult {
+  let result: TrainingImportResult | undefined;
+  const undo = new Error('undo');
+  try {
+    withTransaction(() => {
+      result = importTraining(raw);
+      throw undo;
+    });
+  } catch (err) {
+    if (err !== undo) throw err;
+  }
+  return result!;
 }

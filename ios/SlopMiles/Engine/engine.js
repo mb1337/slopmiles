@@ -1430,6 +1430,19 @@ var SlopMilesEngine = (() => {
     };
   }
 
+  // shared/pwaIcons.ts
+  var THEME_COLOR_IDS = [
+    "tangerine",
+    "cobalt",
+    "matcha",
+    "berry",
+    "grape",
+    "slate"
+  ];
+  function isThemeColorId(value) {
+    return typeof value === "string" && THEME_COLOR_IDS.includes(value);
+  }
+
   // server/phone/withoutServer.ts
   var notInstalled = () => false;
   var noPath = () => "";
@@ -2397,6 +2410,10 @@ var SlopMilesEngine = (() => {
      VALUES (?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
     ).run(key, JSON.stringify(value), now);
+  }
+  function getKvUpdatedAt(key) {
+    const row = db.prepare("SELECT updated_at FROM kv_store WHERE key = ?").get(key);
+    return row?.updated_at ?? null;
   }
   function touchCoachContextUpdatedAt() {
     setKv("coach_context_updated_at", (/* @__PURE__ */ new Date()).toISOString());
@@ -4278,6 +4295,243 @@ var SlopMilesEngine = (() => {
       };
     });
   }
+  var TRANSFER_TABLES = {
+    shoes: {
+      table: "shoes",
+      key: "id",
+      json: ["curated_json"],
+      changedAt: "updated_at",
+      // The file names lead to files on that server.
+      stays: ["image_filename", "image_mime", "image_updated_at", "curated_image_at"]
+    },
+    runShoes: { table: "run_shoes", key: "run_id", changedAt: "assigned_at" },
+    courses: {
+      table: "courses",
+      key: "id",
+      json: ["start_json", "end_json", "splits_json"],
+      changedAt: "updated_at"
+    },
+    races: { table: "races", key: "id" },
+    runNotes: { table: "run_notes", key: "id", changedAt: "updated_at" },
+    runCorrections: {
+      table: "run_corrections",
+      key: "run_id",
+      json: ["overrides_json", "original_snapshot_json"],
+      changedAt: "updated_at"
+    },
+    vdot: { table: "vdot_history", key: "id", stays: ["seq"] },
+    weeks: {
+      table: "weekly_reports",
+      key: "id",
+      json: ["runs_snapshot_json", "analysis_json", "plan_vdot_json"]
+    }
+  };
+  var TRANSFER_KINDS = Object.keys(TRANSFER_TABLES);
+  var TRANSFER_SETTINGS = {
+    athlete: { key: "athlete_profile", read: getAthleteProfile, save: saveAthleteProfile },
+    schedule: { key: "schedule_config", read: getScheduleConfig, save: saveScheduleConfig },
+    defaultWorkoutTimes: {
+      key: "default_workout_times",
+      read: getDefaultWorkoutTimes,
+      save: (times) => saveDefaultWorkoutTimes(times)
+    },
+    notifications: {
+      key: "push_notification_config",
+      read: getPushNotificationConfig,
+      save: savePushNotificationConfig
+    },
+    themeColor: { key: "theme_color", read: getThemeColor, save: saveThemeColor },
+    themeMode: { key: "theme_mode", read: getThemeMode, save: saveThemeMode }
+  };
+  var TrainingImportError = class extends Error {
+  };
+  var isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  function transferColumns(kind) {
+    const { table, stays = [] } = TRANSFER_TABLES[kind];
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+    return new Map(
+      columns.filter(({ name }) => !stays.includes(name)).map(({ name, notnull, dflt_value, pk }) => [
+        name,
+        { required: Boolean(notnull || pk) && dflt_value === null }
+      ])
+    );
+  }
+  function exportTraining() {
+    const data = Object.fromEntries(
+      TRANSFER_KINDS.map((kind) => {
+        const { table } = TRANSFER_TABLES[kind];
+        const rows = db.prepare(
+          `SELECT ${[...transferColumns(kind).keys()].join(", ")} FROM ${table}
+           ${kind === "weeks" ? "WHERE data_source != 'demo'" : ""} ORDER BY rowid`
+        ).all();
+        return [kind, rows];
+      })
+    );
+    const settings2 = Object.fromEntries(
+      Object.entries(TRANSFER_SETTINGS).filter(([, { key }]) => getKvUpdatedAt(key) !== null).map(([name, { read }]) => [name, read()])
+    );
+    return {
+      format: "slopmiles-training",
+      version: 1,
+      counts: Object.fromEntries(
+        TRANSFER_KINDS.map((kind) => [kind, data[kind].length])
+      ),
+      settings: settings2,
+      data
+    };
+  }
+  function parseTransferRow(kind, raw, columns) {
+    const { key, json = [] } = TRANSFER_TABLES[kind];
+    const damaged = () => new TrainingImportError(`Some of the training data is damaged (${kind}).`);
+    if (!isObject(raw)) throw damaged();
+    const row = {};
+    for (const [name, value] of Object.entries(raw)) {
+      if (value !== null && typeof value !== "string" && !Number.isFinite(value)) throw damaged();
+      if (columns.has(name)) row[name] = value;
+      else if (value !== null) {
+        throw new TrainingImportError("This training data is from a newer SlopMiles. Update this one first.");
+      }
+    }
+    if (typeof row[key] !== "string" || !row[key] || row[key].length > 200) throw damaged();
+    for (const [name, { required: required2 }] of columns) if (required2 && row[name] == null) throw damaged();
+    for (const name of json) {
+      if (row[name] == null) continue;
+      try {
+        const value = JSON.parse(String(row[name]));
+        if (name === "analysis_json" && !(isObject(value) && Array.isArray(value.plan) && value.plan.every(isObject))) {
+          throw damaged();
+        }
+      } catch {
+        throw damaged();
+      }
+    }
+    if (kind === "weeks") {
+      if (![row.plan_start_date, row.plan_end_date].every((date) => isValidIsoDate(String(date)))) throw damaged();
+      if (!isDataSourceMode(row.data_source) || row.data_source === "demo") throw damaged();
+    }
+    return row;
+  }
+  function plannedInWeek(row) {
+    const { plan } = JSON.parse(String(row.analysis_json));
+    return JSON.stringify(
+      plan.map((day) => [
+        day.date,
+        day.title,
+        day.workoutType,
+        day.scheduledTime,
+        day.targetDistanceKm,
+        day.targetDurationMinutes,
+        day.targetPaceDescription,
+        day.targetHrZone,
+        day.structure,
+        day.strengthStructure,
+        day.athleteNotes,
+        day.completionSource === "manual"
+      ])
+    );
+  }
+  function importTraining(raw) {
+    if (!isObject(raw) || raw.format !== "slopmiles-training" || !isObject(raw.data)) {
+      throw new TrainingImportError("This isn't SlopMiles training data.");
+    }
+    const sent = raw.data;
+    if (raw.version !== 1 || Object.keys(sent).some((kind) => !(kind in TRANSFER_TABLES))) {
+      throw new TrainingImportError("This training data is from a newer SlopMiles. Update this one first.");
+    }
+    return withTransaction(() => {
+      if (isObject(raw.settings)) importSettings(raw.settings);
+      const counts = {};
+      const kept = {};
+      const keptWeeks = /* @__PURE__ */ new Set();
+      const weeksHere = db.prepare("SELECT plan_start_date, plan_end_date FROM weekly_reports WHERE data_source != 'demo'").all();
+      let changed = false;
+      for (const kind of TRANSFER_KINDS) {
+        const { table, key, changedAt } = TRANSFER_TABLES[kind];
+        const rows = sent[kind] ?? [];
+        if (!Array.isArray(rows)) throw new TrainingImportError(`Some of the training data is damaged (${kind}).`);
+        const columns = transferColumns(kind);
+        const find2 = db.prepare(`SELECT * FROM ${table} WHERE ${key} = ?`);
+        counts[kind] = rows.length;
+        for (const item of rows) {
+          const row = parseTransferRow(kind, item, columns);
+          const here = find2.get(row[key]);
+          const names = Object.keys(row);
+          if (!here) {
+            if (kind === "weeks" && weeksHere.some(
+              (week) => String(week.plan_start_date) <= String(row.plan_end_date) && String(week.plan_end_date) >= String(row.plan_start_date)
+            )) {
+              keptWeeks.add(String(row.plan_start_date));
+              continue;
+            }
+            db.prepare(
+              `INSERT INTO ${table} (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`
+            ).run(...names.map((name) => row[name]));
+            changed = true;
+            continue;
+          }
+          if (kind === "weeks") {
+            if (plannedInWeek(here) !== plannedInWeek(row)) keptWeeks.add(String(row.plan_start_date));
+            continue;
+          }
+          const differs = names.some((name) => name !== changedAt && (here[name] ?? null) !== row[name]);
+          if (!differs) continue;
+          const isNewer = changedAt && String(row[changedAt]) > String(here[changedAt]);
+          const update = isNewer ? names : kind === "races" && row.finish_time && !here.finish_time ? ["finish_time", "finish_run_id"] : null;
+          if (!update) {
+            kept[kind] = (kept[kind] ?? 0) + 1;
+            continue;
+          }
+          db.prepare(
+            `UPDATE ${table} SET ${update.map((name) => `${name} = ?`).join(", ")} WHERE ${key} = ?`
+          ).run(...update.map((name) => row[name] ?? null), row[key]);
+          changed = true;
+        }
+      }
+      if (changed) {
+        sortVdotHistory();
+        if (getKvUpdatedAt("data_source") === null) saveDataSource("apple_health");
+        touchCoachContextUpdatedAt();
+      }
+      return { counts, kept, keptWeeks: [...keptWeeks].sort() };
+    });
+  }
+  function importSettings(sent) {
+    for (const [name, { key, save }] of Object.entries(TRANSFER_SETTINGS)) {
+      if (sent[name] === void 0 || getKvUpdatedAt(key) !== null) continue;
+      const isValid = name === "themeColor" ? isThemeColorId(sent[name]) : name === "themeMode" ? ["light", "dark", "system"].includes(String(sent[name])) : isObject(sent[name]);
+      if (!isValid) continue;
+      try {
+        save(sent[name]);
+      } catch (err) {
+        throw new TrainingImportError(err instanceof Error ? err.message : String(err));
+      }
+    }
+  }
+  function sortVdotHistory() {
+    const rows = db.prepare("SELECT * FROM vdot_history ORDER BY seq").all();
+    const sorted = rows.toSorted((a, b) => String(a.recorded_at).localeCompare(String(b.recorded_at)));
+    if (sorted.every((row, index) => row === rows[index])) return;
+    db.prepare("DELETE FROM vdot_history").run();
+    for (const { seq: _seq, ...row } of sorted) {
+      const names = Object.keys(row);
+      db.prepare(
+        `INSERT INTO vdot_history (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`
+      ).run(...names.map((name) => row[name]));
+    }
+  }
+  function checkTrainingImport(raw) {
+    let result;
+    const undo = new Error("undo");
+    try {
+      withTransaction(() => {
+        result = importTraining(raw);
+        throw undo;
+      });
+    } catch (err) {
+      if (err !== undo) throw err;
+    }
+    return result;
+  }
 
   // server/services/runSync.ts
   async function fetchRunsForSource(source, lookbackDays, options) {
@@ -4593,19 +4847,6 @@ var SlopMilesEngine = (() => {
       });
     }
     return reminders;
-  }
-
-  // shared/pwaIcons.ts
-  var THEME_COLOR_IDS = [
-    "tangerine",
-    "cobalt",
-    "matcha",
-    "berry",
-    "grape",
-    "slate"
-  ];
-  function isThemeColorId(value) {
-    return typeof value === "string" && THEME_COLOR_IDS.includes(value);
   }
 
   // shared/workoutTemplates.ts
@@ -6920,6 +7161,7 @@ ${normalizeStrengthAddon(w.strengthAddon)}` : "",
   }
 
   // server/trainingRoutes.ts
+  var TRAINING_IMPORT_PATH = "/api/import";
   var TrainingRequestError = class extends Error {
     constructor(status, message, code) {
       super(message);
@@ -7455,6 +7697,21 @@ ${normalizeStrengthAddon(w.strengthAddon)}` : "",
     del("/api/reports/:id", ({ params }) => {
       if (!deleteWeeklyReport(params.id)) throw missing("Report not found");
       return { body: { ok: true } };
+    });
+    get("/api/export", () => ({ body: exportTraining() }));
+    post(TRAINING_IMPORT_PATH, ({ query, body }) => {
+      try {
+        if (query.check === "1") return { body: checkTrainingImport(body) };
+        const result = importTraining(body);
+        host2.dataSourceChanged?.();
+        host2.scheduleChanged?.();
+        host2.remindersChanged?.();
+        syncMatchedRunsToReports({ reportLimit: -1 });
+        return { body: result };
+      } catch (err) {
+        if (err instanceof TrainingImportError) throw bad(err.message);
+        throw err;
+      }
     });
     put("/api/plan-days", ({ body }) => {
       try {

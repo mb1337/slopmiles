@@ -339,10 +339,12 @@ private struct ConnectServerSection: View {
 // MARK: - Connection
 
 private struct ConnectionPage: View {
+    @Environment(AppModel.self) private var model
     @Environment(AppSession.self) private var session
     @Environment(\.openURL) private var openURL
 
     @State private var confirmingSignOut = false
+    @State private var error: ErrorMessage?
     @State private var authSession: AuthSessionSummary?
 
     /// The server runs with `AUTH_DISABLED=true`, so there's no token to revoke.
@@ -398,12 +400,21 @@ private struct ConnectionPage: View {
                 Button {
                     confirmingSignOut = true
                 } label: {
-                    Label(signInDisabled ? "Disconnect" : "Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
-                        .labelStyle(TightLabelStyle())
-                        .foregroundStyle(Hue.rose.strongText)
+                    if model.isMoving {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Copying…")
+                        }
+                    } else {
+                        Label(signInDisabled ? "Disconnect" : "Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                            .labelStyle(TightLabelStyle())
+                            .foregroundStyle(Hue.rose.strongText)
+                    }
                 }
                 .buttonStyle(OutlineButtonStyle())
-                .modifier(SignOutDialog(isPresented: $confirmingSignOut, signInDisabled: signInDisabled))
+                .disabled(model.isMoving)
+                .modifier(SignOutDialog(isPresented: $confirmingSignOut, error: $error, signInDisabled: signInDisabled))
+                .errorAlert($error)
             }
         }
     }
@@ -412,6 +423,7 @@ private struct ConnectionPage: View {
 /// On the button that opens it: iPad shows a confirmation as a popover from its source.
 private struct SignOutDialog: ViewModifier {
     @Binding var isPresented: Bool
+    @Binding var error: ErrorMessage?
     let signInDisabled: Bool
 
     @Environment(AppModel.self) private var model
@@ -425,13 +437,18 @@ private struct SignOutDialog: ViewModifier {
             isPresented: $isPresented,
             titleVisibility: .visible
         ) {
-            Button(signInDisabled ? "Disconnect" : "Sign Out", role: .destructive) {
+            Button("Keep a Copy on This \(UIDevice.current.model)") {
+                Task {
+                    await $error.capture("Couldn't copy your training") { try await model.signOutKeepingCopy() }
+                }
+            }
+            Button(signInDisabled ? "Just Disconnect" : "Just Sign Out", role: .destructive) {
                 Task { await model.signOut() }
             }
         } message: {
             Text(signInDisabled
-                ? "This \(UIDevice.current.model) forgets the server. Sign-in is off there, so you only need its address to connect again."
-                : "This revokes the app's token on the server. You'll need a new login code to pair again.")
+                ? "Everything stays on the server. A copy lets you go on here without it: your plans, races, shoes, notes and settings, with runs from Apple Health. Chats, roadmaps and Garmin runs aren't copied. To connect again, you only need the server's address."
+                : "Everything stays on the server. A copy lets you go on here without it: your plans, races, shoes, notes and settings, with runs from Apple Health. Chats, roadmaps and Garmin runs aren't copied. To pair again, you'll need a new login code.")
         }
     }
 }

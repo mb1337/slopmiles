@@ -3,7 +3,7 @@
 This guide gets **SlopMiles** running inside an isolated Docker container on your Ubuntu server, accessible only on your local network, with persistent SQLite storage and your AI CLI sessions (**Antigravity `agy`**, **OpenAI `codex`**, **Claude Code `claude`**, and/or **Pi Agent `pi`**) preserved across container rebuilds.
 
 
-You don't need a server to use SlopMiles: the iPhone app works by itself (see [`ios/README.md`](ios/README.md)). A server adds the web app, Garmin Connect, several devices and, if you want one, an AI coach. The coach is off on a new server. Without it, skip everything here about AI CLIs and their sign-ins. Servers from before the setting existed keep it on.
+You don't need a server to use SlopMiles: the iPhone app works by itself (see [`ios/README.md`](ios/README.md)). A server adds the web app, Garmin Connect, several devices and, if you want one, an AI coach. If you started on the iPhone, connecting moves your training to the server. The coach is off on a new server. Without it, skip everything here about AI CLIs and their sign-ins. Servers from before the setting existed keep it on.
 
 ---
 

@@ -18,6 +18,12 @@ A new install opens on **Workouts**, with no account and nothing to set up.
 - **Reminders** (Settings → Reminders) are notifications that iOS shows at the time you choose before a workout.
 - **Your data stays on the iPhone** and is part of its backups. What came from Apple Health is left out of them, and read again after you restore one.
 
+### Moving to a server and back
+
+When you connect to a server (Settings → AI Coach, or a pairing link), the app first shows what will move: your weeks, saved workouts, races, shoes with their photos, courses, run notes and corrections, and VDOT. If the server already has another plan for a week, it keeps its own, and the app says so before anything happens. Your settings move only where the server has none. The training is removed from the iPhone once the server has all of it, so if the connection breaks, just try again. Apple Health is then uploaded to the server if you had it on, unless another device already does that.
+
+**Sign Out** (or **Disconnect**) in Settings → Connection offers **Keep a Copy on This iPhone**, to go on without the server. Chats, roadmaps, what the coach remembers and runs from Garmin stay on the server. If your sign-in runs out, the app asks you to pair again. Choosing **Use Without a Server** there starts empty, and says so first.
+
 ### With a server
 
 **Workouts** opens from the stopwatch at the top of Training, and your saved workouts are kept on the server. A workout you started by itself never completes the day's planned one: it's shown on its day separately, with what you set out to do next to what you did.

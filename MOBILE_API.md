@@ -115,6 +115,7 @@ Endpoints a companion app is most likely to use:
 | Mark a workout done / adjust it | `PATCH /api/reports/:reportId/workouts/:workoutId` |
 | Effort against the plan | `GET /api/reports/:reportId/workouts/:workoutId/effort` → `{ effort: { score, confidence } \| null }`. `score` runs from 0 (much easier than planned) through 2 (as planned) to 4 (much harder) and can fall between levels; `confidence` is 0–1, and below 0.5 the answer is hard to tell. The workout's matched runs are judged together. `null` means scoring is off on the server or the workout has no matched run. `502` means the scoring service failed. |
 | Parts of a structured workout | `GET /api/reports/:reportId/workouts/:workoutId/comparison` → `{ comparison: { steps, estimated } \| null }` (see [Structured workouts](#structured-workouts)) |
+| Move training | `GET /api/export`, `POST /api/import` (see [Moving training to or from a server](#moving-training-to-or-from-a-server)) |
 | Saved workouts | `GET /api/saved-workouts`, `PUT /api/saved-workouts/:id`, `DELETE /api/saved-workouts/:id` (see [Saved and ad hoc workouts](#saved-and-ad-hoc-workouts)) |
 | Runs | `GET /api/runs`, `GET /api/runs/live` (re-reads what the phone uploaded, syncs Garmin Connect when `force=true` and Garmin is active, or demo runs). `splits` are per kilometer; `mileSplits`, when present, are per mile; show the set in the athlete's units. On Apple Health and Garmin runs, `health.laps` can hold watch laps or kilometer/mile segments; when tagged with `unit`, show the series in the athlete's units (or the other one if that is all there is). |
 | Apple Health | `GET /api/apple-health/status`, `POST /api/apple-health/sync`, `POST /api/apple-health/disable`, `DELETE /api/apple-health/data` (see [Apple Health & Garmin](#5-apple-health--garmin)) |
@@ -218,6 +219,24 @@ A run or strength workout started by itself has the template it was started from
 `400` says what's wrong. Days before today and workouts already done can't change. Days in a week that has a plan go into that plan. Other weeks get a report of their own with `generatorMode: "manual"`, an empty `reviewMarkdown` and no targets, which is deleted once nothing is left in it.
 
 Runs are normally checked off by their recordings. While none arrive (Apple Health chosen without any data, or Garmin not connected), `PATCH …/workouts/:workoutId` also takes `completed` for a run.
+
+### Moving training to or from a server
+
+`GET /api/export` returns the athlete's training, and `POST /api/import` stores what another SlopMiles exported. Pass the body on as you got it: apart from `counts`, its content follows the database and can change.
+
+```json
+{ "format": "slopmiles-training", "version": 1, "counts": { "weeks": 3, "races": 1, "shoes": 2 }, "settings": {}, "data": {} }
+```
+
+An import stores everything or, with a `400` that says why, nothing. IDs stay the same, so sending it again is safe. The answer is:
+
+- `counts`: how many of each were sent and are on the server now. Compare it with the export's before deleting anything.
+- `keptWeeks`: plan start dates of sent weeks that the server has another plan for. The server's stay.
+- `kept`: how many other items stayed in a version of the server's own. For shoes, courses, run notes and run corrections, whichever was changed last wins.
+
+Settings are only taken where the server has none of its own. `POST /api/import?check=1` gives the same answer without storing anything, to show the athlete first.
+
+Some things aren't included: runs and health data (upload them with [`POST /api/apple-health/sync`](#post-apiapple-healthsync), which gives runs the same IDs), shoe photos (`GET` and `PUT /api/shoes/:id/image`), saved workouts (their own routes), and chats, roadmaps, assessments, coach memories, sign-ins and AI settings, which stay on their server. A server without these routes answers `404`.
 
 ### The coach is optional
 

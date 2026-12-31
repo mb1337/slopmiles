@@ -124,4 +124,34 @@ struct TrainingEngineTests {
         #expect(try health.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
         #expect(try await !TrainingEngine(folder: folder).takeLostHealthData())
     }
+
+    @Test func movesTrainingToAServerAndBackWithoutLosingAny() async throws {
+        // The server runs the same code. Here it's another engine.
+        let phone = TrainingEngine(folder: folder), server = TrainingEngine(folder: folder.appending(path: "server"))
+        let mine = APIClient.onThisPhone(phone), theirs = APIClient.onThisPhone(server)
+        #expect(try await mine.exportTraining().isEmpty)
+        let today = DateFormatting.today(in: .current)
+        _ = try await mine.setTimeZone(TimeZone.current.identifier)
+        let plan = try await mine.changePlanDays([
+            .init(date: today, workout: WorkoutTemplate(title: "Easy 30", workoutType: .easy, targetDurationMinutes: 30)),
+        ])
+        let shoe = try #require(try await mine.createShoe(ShoeDraft(name: "Daily")).first)
+        let photo = Data([0xFF, 0xD8, 0xFF, 0xE0]) + Data(repeating: 7, count: 100)
+        _ = try await mine.uploadShoeImage(id: shoe.id, imageData: photo)
+
+        let check = try await theirs.importTraining(try await mine.exportTraining(), check: true)
+        #expect(check.counts["weeks"] == 1 && check.counts["shoes"] == 1 && check.keptWeeks.isEmpty)
+        #expect(try await theirs.reports().isEmpty)
+        // The second time stands for one after the connection broke.
+        for _ in 0..<2 { try await TrainingMove.copy(from: mine, to: theirs) }
+        #expect(try await theirs.reports().map(\.id) == plan.map(\.id))
+        #expect(try await theirs.shoeImageData(id: shoe.id, version: nil) == photo)
+
+        try await phone.erase()
+        #expect(try await mine.exportTraining().isEmpty)
+        #expect(try await phone.takeLostHealthData())
+        try await TrainingMove.copy(from: theirs, to: mine)
+        #expect(try await mine.reports() == plan)
+        #expect(try await mine.shoeImageData(id: shoe.id, version: nil) == photo)
+    }
 }

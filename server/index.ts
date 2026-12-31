@@ -182,6 +182,7 @@ import { isDemoDataAvailable } from './services/demoData.js';
 import { getLocalDateIso } from './services/weeklyCoach.js';
 import {
   applyTrainingSettings,
+  TRAINING_IMPORT_PATH,
   type TrainingHost,
   TrainingRequestError,
   trainingRoutes,
@@ -245,10 +246,11 @@ const SHOE_IMAGE_PATH_RE = /^\/api\/shoes\/[^/]+\/image$/;
 const SHOE_UPSERT_PATH_RE = /^\/api\/shoes(?:\/[^/]+)?$/;
 const defaultJsonParser = express.json({ limit: '2mb' });
 const shoeJsonParser = express.json({ limit: '7mb' });
-// Apple Health uploads and shoe (image) uploads parse their own larger bodies after authentication.
+// Apple Health, training and shoe (image) uploads parse their own larger bodies after authentication.
 app.use((req, res, next) => {
   if (
     req.path === APPLE_HEALTH_SYNC_PATH ||
+    req.path === TRAINING_IMPORT_PATH ||
     SHOE_IMAGE_PATH_RE.test(req.path) ||
     ((req.method === 'POST' || req.method === 'PUT') && SHOE_UPSERT_PATH_RE.test(req.path))
   ) {
@@ -890,9 +892,11 @@ for (const route of trainingRoutes(trainingHost)) {
   const bodyParser =
     route.path === APPLE_HEALTH_SYNC_PATH
       ? [express.json({ limit: '25mb' })]
-      : route.path.startsWith('/api/shoes')
-        ? [shoeJsonParser]
-        : [];
+      : route.path === TRAINING_IMPORT_PATH
+        ? [express.json({ limit: '100mb' })]
+        : route.path.startsWith('/api/shoes')
+          ? [shoeJsonParser]
+          : [];
   app[route.method](route.path, ...bodyParser, handler);
 }
 

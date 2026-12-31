@@ -73,12 +73,14 @@ nonisolated struct APIClient: Sendable {
     func sendBinary(
         _ method: Method,
         _ path: String,
+        query: [URLQueryItem] = [],
         data rawBody: Data,
         contentType: String,
         timeout: TimeInterval = 60,
         accept: String = "application/json"
     ) async throws -> Data {
-        let url = baseURL.appending(path: path)
+        var url = baseURL.appending(path: path)
+        if !query.isEmpty { url.append(queryItems: query) }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = method.rawValue
         request.setValue(accept, forHTTPHeaderField: "Accept")

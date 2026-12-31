@@ -55,6 +55,15 @@ actor TrainingEngine {
         return store?.healthIsNew ?? false
     }
 
+    /// Deletes the training on this phone, once a server has it. The next request starts empty.
+    func erase() throws {
+        // Closes the database.
+        context = nil
+        store = nil
+        problem = nil
+        try TrainingStore.erase(folder)
+    }
+
     private func call(
         _ context: JSContext, _ method: String, _ path: String, _ query: [String: String], _ body: String?
     ) throws -> Answer {
