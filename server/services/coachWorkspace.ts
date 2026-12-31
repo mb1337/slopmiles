@@ -89,6 +89,7 @@ import {
   hasSeparateStrengthAddon,
   isCompletableWorkout,
   isRunWorkoutType,
+  isValidIsoDate,
   isWorkoutCompleted,
   normalizeStrengthAddon,
   resolveWorkoutScheduledTime,
@@ -367,17 +368,6 @@ ${focus}
 - Recovery flags are signals, not diagnoses. One flagged morning is noise; several flags together or on consecutive days justify an easier day. Never diagnose illness; suggest rest or a check-up when signals and symptoms line up.
 ${snapshotSection}
 `;
-}
-
-export function isValidIsoDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const [y, m, d] = value.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  return (
-    dt.getUTCFullYear() === y &&
-    dt.getUTCMonth() === m - 1 &&
-    dt.getUTCDate() === d
-  );
 }
 
 export interface WorkoutMarkdownSections {

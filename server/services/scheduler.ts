@@ -35,10 +35,10 @@ import {
   amendWeeklyReviewReport,
   detectPreviousWeekDataChanges,
   runWeeklyReviewJob,
-  syncLiveRuns,
   type AmendReviewResult,
   type WeeklyReviewJobResult,
 } from './reviewEngine.js';
+import { syncLiveRuns } from './runSync.js';
 import { isDecisionsConfigured } from './decisions.js';
 import { scoreRunEditImpact } from './runDecisions.js';
 import { CoachUsageLimitError, formatResetTime, getActiveUsageLimit } from './usageLimits.js';

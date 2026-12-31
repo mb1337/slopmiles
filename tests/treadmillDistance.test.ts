@@ -20,7 +20,7 @@ import { DayDetailContent } from '../src/components/DayDetailPanel.js';
 const db = await import('../server/db.js');
 const { describeWorkoutAndRuns } = await import('../server/services/runDecisions.js');
 const { buildHealthCoachContextFromData } = await import('../server/services/appleHealth.js');
-const { syncMatchedRunsToReports } = await import('../server/services/reviewEngine.js');
+const { syncMatchedRunsToReports } = await import('../server/services/runSync.js');
 
 const BASE_RUN: SyncedRun = {
   id: 'run-tm-1',

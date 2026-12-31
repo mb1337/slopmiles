@@ -28,8 +28,10 @@ const analytics = await import('../server/services/healthAnalytics.js');
 const { createChatWorkspace, createWeeklyReviewWorkspace } = await import(
   '../server/services/coachWorkspace.js'
 );
-const { amendWeeklyReviewReport, detectPreviousWeekDataChanges, syncMatchedRunsToReports } =
-  await import('../server/services/reviewEngine.js');
+const { amendWeeklyReviewReport, detectPreviousWeekDataChanges } = await import(
+  '../server/services/reviewEngine.js'
+);
+const { syncMatchedRunsToReports } = await import('../server/services/runSync.js');
 
 after(() => {
   scheduler.stopWeeklyScheduler();

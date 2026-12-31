@@ -47,6 +47,7 @@ import {
   hasSeparateStrengthAddon,
   isCompletableWorkout,
   isRunWorkoutType,
+  isValidIsoDate,
   isWorkoutCompleted,
   normalizeStrengthAddon,
   resolveWorkoutScheduledTime,
@@ -114,20 +115,14 @@ import { buildTestFallbackCoachReply, isTestFallbackAllowed } from './testFallba
 import {
   type ChatWorkspaceChanges,
   createChatWorkspace,
-  isValidIsoDate,
   normalizeRoadmapDraft,
   VALID_MEMORY_CATEGORIES,
   VALID_WORKOUT_TYPES,
   workoutPatchesDiffer,
   workoutToComparablePatch,
 } from './coachWorkspace.js';
-import {
-  type AmendReviewResult,
-  type amendWeeklyReviewReport,
-  getLiveRunsWithCorrections,
-  syncLiveRuns,
-  syncMatchedRunsToReports,
-} from './reviewEngine.js';
+import type { AmendReviewResult, amendWeeklyReviewReport } from './reviewEngine.js';
+import { getLiveRunsWithCorrections, syncLiveRuns, syncMatchedRunsToReports } from './runSync.js';
 import {
   maybeTriggerAutoAmendmentForPreviousWeek,
   runChatReviewAmendment,

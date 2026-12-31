@@ -11,25 +11,17 @@ import type {
   CoachMemoriesResponse,
   CoachMemory,
   CoachMemoryCategory,
-  DataSourceMode,
   MobilePairingCodeResponse,
   MobilePairingStatusResponse,
-  RaceEvent,
-  RunNote,
   ServerMetaResponse,
   ThemeColorId,
-  ThemeMode,
-  WeeklyReportRecord,
-  SavedWorkoutsResponse,
 } from '../shared/types.js';
 import {
   closeDb,
   consumeAuthLoginCode,
   createAuthLoginCode,
-  deleteAllAppleHealthData,
   getAppleHealthStatus,
   getGarminStatus,
-  saveAppleHealthUploader,
   getAuthLoginCodeStatusById,
   createCoachChatSession,
   deleteAllUserData,
@@ -42,24 +34,12 @@ import {
   deleteApnsDeviceByToken,
   deletePushSubscriptionByEndpoint,
   deletePushSubscriptionById,
-  deleteRace,
   deleteRoadmap,
-  deleteRunCorrection,
-  deleteRunNote,
-  deleteShoe,
-  deleteWeeklyReport,
-  getAgyCliPath,
   getAppSettings,
   getAssessmentById,
-  getAthleteProfile,
   getCoachChatSessionById,
   getCoachMemoryById,
-  getCodexCliPath,
   getDataSource,
-  getDefaultWorkoutTimes,
-  getLiveRunsCache,
-  getPiCliPath,
-  getClaudeCliPath,
   saveClaudeModel,
   saveClaudeChatModel,
   saveClaudeEffort,
@@ -68,14 +48,10 @@ import {
   saveClaudeSummaryEffort,
   saveClaudeCliPath,
   getPushNotificationConfig,
-  getRaceById,
   getRoadmapById,
-  getRunCorrectionByRunId,
-  getRunNoteById,
   getScheduleConfig,
   getShoeById,
   getShoeImageMeta,
-  getSyncedRunById,
   getThemeColor,
   getThemeMode,
   getWeeklyReportById,
@@ -90,13 +66,8 @@ import {
   listPushSubscriptionSummaries,
   listRaces,
   listRoadmaps,
-  listRunCorrections,
-  listRunNotes,
   listShoesWithStats,
-  reorderShoes,
-  listSyncedRuns,
   ASSESSMENT_LIST_LIMIT,
-  REPORT_LIST_LIMIT,
   listUnread,
   listWeeklyReports,
   markRead,
@@ -110,12 +81,7 @@ import {
   saveAgyModel,
   saveAgyReasoningEffort,
   saveAiProvider,
-  saveAthleteProfile,
-  saveOnboardingCompleted,
   saveCoachMemory,
-  saveCurrentVdot,
-  getCurrentVdot,
-  listVdotHistory,
   saveCodexChatModel,
   saveAgySummaryModel,
   saveAgySummaryReasoningEffort,
@@ -128,7 +94,6 @@ import {
   saveCodexModel,
   saveCodexReasoningEffort,
   saveDataSource,
-  saveDefaultWorkoutTimes,
   saveLiveRunsCache,
   savePiChatModel,
   savePiChatThinkingLevel,
@@ -136,50 +101,20 @@ import {
   savePiModel,
   savePiThinkingLevel,
   savePushNotificationConfig,
-  saveRace,
-  listCourses,
-  getCourseById,
-  saveCourse,
-  deleteCourse,
-  deleteSavedWorkout,
-  listSavedWorkouts,
-  saveSavedWorkout,
-  saveRunCorrection,
-  saveRunNote,
-  saveScheduleConfig,
-  saveShoe,
-  saveThemeColor,
-  saveThemeMode,
-  setRunShoe,
   setShoeImageMeta,
   SUPPORTED_AI_PROVIDERS,
   setCoachChatSessionUnread,
   updateCoachChatSession,
-  updateWorkoutCompletion,
   upsertApnsDevice,
   upsertPushSubscription,
 } from './db.js';
 import { resolveDefaultChatSession } from '../shared/chatSessions.js';
 import { API_VERSION, MIN_SUPPORTED_API_VERSION } from '../shared/apiVersion.js';
-import { isDataSourceMode } from '../shared/dataSources.js';
-import {
-  buildManualRunCorrection,
-  getBaseRunValues,
-  stripRunCorrection,
-} from '../shared/runCorrections.js';
 import {
   buildMobilePairingUri,
   isLoopbackServerUrl,
   normalizeServerBaseUrl,
 } from '../shared/pairing.js';
-import {
-  AppleHealthValidationError,
-  ingestAppleHealthSync,
-  parseAppleHealthSyncRequest,
-  AppleHealthOtherDeviceError,
-  otherHealthUploader,
-  listAdHocStrength,
-} from './services/appleHealth.js';
 import {
   GarminApiError,
   GarminAuthError,
@@ -198,7 +133,6 @@ import {
   isThemeColorId,
   type PwaIconVariant,
 } from '../shared/pwaIcons.js';
-import { buildIcsForReport } from './services/icsExport.js';
 import { splitLegacyAgyModelId } from './services/agyCli.js';
 import {
   getHarnessesStatus,
@@ -238,23 +172,16 @@ import {
   getChatTurn,
   isValidChatTurnId,
 } from './services/chatTurns.js';
-import { cleanupStaleWorkspaces, isValidIsoDate } from './services/coachWorkspace.js';
-import {
-  DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE,
-  isDemoDataAvailable,
-} from './services/demoData.js';
+import { cleanupStaleWorkspaces } from './services/coachWorkspace.js';
+import { isDemoDataAvailable } from './services/demoData.js';
 import { getLocalDateIso } from './services/weeklyCoach.js';
-import { parseFinishTime } from '../shared/races.js';
-import { parseCourseFields } from '../shared/courses.js';
-import { isHealthDataSource } from '../shared/dataSources.js';
-import { adHocPlannedWorkout, MAX_SAVED_WORKOUTS, parseWorkoutTemplate } from '../shared/workoutTemplates.js';
-import { parseVdotDraft } from '../shared/vdot.js';
-import { buildFitness } from './services/fitness.js';
 import {
-  getLiveRunsWithCorrections,
-  syncLiveRuns,
-  syncMatchedRunsToReports,
-} from './services/reviewEngine.js';
+  applyTrainingSettings,
+  type TrainingHost,
+  TrainingRequestError,
+  trainingRoutes,
+} from './trainingRoutes.js';
+import { syncLiveRuns, syncMatchedRunsToReports } from './services/runSync.js';
 import {
   getSchedulerStatus,
   maybeTriggerAutoAmendmentForPreviousWeek,
@@ -268,8 +195,6 @@ import {
 } from './services/scheduler.js';
 import { scoreWorkoutEffort } from './services/runDecisions.js';
 import type { WorkoutEffortResponse } from '../shared/workoutEffort.js';
-import { compareWorkout } from './services/workoutComparison.js';
-import type { WorkoutComparisonResponse } from '../shared/workoutComparison.js';
 import {
   describePushDeviceLabel,
   sendTestPushNotification,
@@ -716,43 +641,12 @@ app.get('/api/settings', (_req, res) => {
 app.put('/api/settings', (req, res) => {
   try {
     const body = req.body ?? {};
-    if (body.schedule && typeof body.schedule === 'object') {
-      saveScheduleConfig(body.schedule);
-      refreshWeeklyScheduler();
-    }
-    if (isDataSourceMode(body.dataSource)) {
-      if (body.dataSource === 'demo' && !isDemoDataAvailable()) {
-        throw new Error(DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE);
-      }
-      if (body.dataSource !== getDataSource()) {
-        if (body.dataSource === 'apple_health' && !getAppleHealthStatus().hasData) {
-          throw new Error('Sync Apple Health from the SlopMiles iOS app first.');
-        }
-        if (body.dataSource === 'garmin') {
-          const garmin = getGarminStatus();
-          if (!garmin.connected && !garmin.hasData) {
-            throw new Error('Connect your Garmin account in Settings → Connection first.');
-          }
-        }
-        saveLiveRunsCache(null);
-        saveDataSource(body.dataSource as DataSourceMode);
-        refreshGarminSyncScheduler();
-      }
-    }
+    const updatedReports = applyTrainingSettings(body, trainingHost);
     if (
       typeof body.aiProvider === 'string' &&
       (SUPPORTED_AI_PROVIDERS as readonly string[]).includes(body.aiProvider)
     ) {
       saveAiProvider(body.aiProvider as AiProviderMode);
-    }
-    if (isThemeColorId(body.themeColor)) {
-      saveThemeColor(body.themeColor);
-    }
-    if (
-      body.themeMode &&
-      ['system', 'light', 'dark'].includes(body.themeMode)
-    ) {
-      saveThemeMode(body.themeMode as ThemeMode);
     }
     const agyModelSplit =
       typeof body.agyModel === 'string' ? splitLegacyAgyModelId(body.agyModel) : null;
@@ -804,21 +698,6 @@ app.put('/api/settings', (req, res) => {
       if (typeof val === 'string' && (!requireNonEmpty || val.trim())) {
         setter(requireNonEmpty ? val.trim() : val);
       }
-    }
-    if (body.athlete && typeof body.athlete === 'object') {
-      saveAthleteProfile(body.athlete);
-    }
-    if (typeof body.onboardingCompleted === 'boolean') {
-      saveOnboardingCompleted(body.onboardingCompleted);
-    }
-    let updatedReports: WeeklyReportRecord[] = [];
-    if (body.defaultWorkoutTimes && typeof body.defaultWorkoutTimes === 'object') {
-      const savedTimes = saveDefaultWorkoutTimes(body.defaultWorkoutTimes);
-      updatedReports = savedTimes.updatedReports;
-    }
-    if (body.notifications && typeof body.notifications === 'object') {
-      savePushNotificationConfig(body.notifications);
-      refreshWorkoutReminderScheduler();
     }
     res.json({
       settings: getAppSettings(),
@@ -924,144 +803,53 @@ app.delete('/api/harnesses/:provider', async (req, res) => {
   }
 });
 
-// Synced runs from cache (re-read from the data source only when there's no cache yet, or with force=true)
-app.get('/api/runs/live', async (req, res) => {
-  try {
-    const force = req.query.force === 'true' || req.query.force === '1';
-    const lookbackDaysOverride = req.query.days ? Number(req.query.days) : undefined;
-    const state = await syncLiveRuns({ force, lookbackDaysOverride });
-    const autoAmend = !state.fromCache
-      ? await maybeTriggerAutoAmendmentForPreviousWeek({
-          dataSource: state.source,
-          rawRecentRuns: state.runs,
-        })
-      : { triggered: false };
-    res.json({
-      ...state,
-      ...(autoAmend.triggered ? { autoAmendmentStarted: true } : {}),
-    });
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
-  }
-});
+// Runs, plans, races, shoes, courses, saved workouts and VDOT: the part of the API that the iPhone
+// app also answers by itself, without a server.
+const trainingHost: TrainingHost = {
+  newId: () => crypto.randomUUID(),
+  runsChanged: (input) => maybeTriggerAutoAmendmentForPreviousWeek(input),
+  scheduleChanged: refreshWeeklyScheduler,
+  dataSourceChanged: refreshGarminSyncScheduler,
+  remindersChanged: refreshWorkoutReminderScheduler,
+  shoePhotos: {
+    read: parseShoeImageDataUrl,
+    save: (shoeId, photo) => storeShoePhoto(shoeId, photo as Buffer),
+  },
+  shoePhotoRemoved: cancelShoeCuration,
+};
 
-// Persisted run history (all synced runs across past weeks)
-app.get('/api/runs', (req, res) => {
-  if (req.query.source === 'demo' && !isDemoDataAvailable()) {
-    res.status(400).json({ error: DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE });
-    return;
-  }
-  const sourceParam = isDataSourceMode(req.query.source) ? req.query.source : getDataSource();
-  const startDate =
-    typeof req.query.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.startDate)
-      ? req.query.startDate
-      : undefined;
-  const endDate =
-    typeof req.query.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.endDate)
-      ? req.query.endDate
-      : undefined;
-  const limitParam = req.query.limit ? Number(req.query.limit) : undefined;
-  const limit =
-    typeof limitParam === 'number' && Number.isFinite(limitParam) && limitParam > 0
-      ? Math.min(2000, Math.floor(limitParam))
-      : undefined;
+function storeShoePhoto(shoeId: string, photo: Buffer): void {
+  setShoeImageMeta(shoeId, saveShoeImageBuffer(shoeId, photo, getShoeImageMeta(shoeId)?.filename));
+  queueShoeCuration(shoeId);
+}
 
-  const runs = listSyncedRuns({
-    source: sourceParam,
-    startDate,
-    endDate,
-    limit,
-    applyCorrections: true,
-  });
-  // Include the cached sync state so the sync indicator is accurate on any page
-  const cachedLiveSync = getLiveRunsWithCorrections();
-  const liveSync = cachedLiveSync?.source === sourceParam ? cachedLiveSync : null;
-  // Strength started as a workout of its own is on no plan, so the days it was done on need it here.
-  const adHocStrength = isHealthDataSource(sourceParam)
-    ? listAdHocStrength(sourceParam, { startDate, endDate })
-    : [];
-  res.json({ source: sourceParam, runs, totalCount: runs.length, liveSync, adHocStrength });
-});
-
-// The steps of a workout started by itself next to what was run for each
-app.get('/api/runs/:runId/comparison', (req, res) => {
-  // The watch app records to Apple Health, whichever source is chosen now.
-  const run = getSyncedRunById(req.params.runId, 'apple_health');
-  const workout = run && adHocPlannedWorkout(run, run.startDate.slice(0, 10));
-  if (!run || !workout) {
-    res.status(404).json({ error: 'Run not found, or it was not started as a workout of its own' });
-    return;
-  }
-  const body: WorkoutComparisonResponse = { comparison: compareWorkout(workout, run.source, [run]) };
-  res.json(body);
-});
-
-// Apple Health (pushed by the iOS app; see MOBILE_API.md)
-app.get('/api/apple-health/status', (_req, res) => {
-  res.json({ status: getAppleHealthStatus() });
-});
-
-app.post(
-  APPLE_HEALTH_SYNC_PATH,
-  express.json({ limit: '25mb' }),
-  async (req: AuthenticatedRequest, res) => {
+for (const route of trainingRoutes(trainingHost)) {
+  const handler = async (req: AuthenticatedRequest, res: express.Response) => {
     try {
-      const parsed = parseAppleHealthSyncRequest(req.body);
-      const result = ingestAppleHealthSync(parsed, req.authSession?.id);
-      if (parsed.enable && getDataSource() !== 'apple_health') {
-        saveDataSource('apple_health');
-        saveLiveRunsCache(null);
-      }
-      const updatedReports = new Map(result.updatedReports.map((report) => [report.id, report]));
-      let autoAmendmentStarted = false;
-      if (parsed.final && getDataSource() === 'apple_health') {
-        // Rebuild the synced-runs cache from what was uploaded, match runs to plans, and amend
-        // last week's review if its runs changed.
-        const state = await syncLiveRuns({ force: true });
-        for (const report of state.updatedReports ?? []) updatedReports.set(report.id, report);
-        const autoAmend = await maybeTriggerAutoAmendmentForPreviousWeek({
-          dataSource: state.source,
-          rawRecentRuns: state.runs,
-        });
-        autoAmendmentStarted = autoAmend.triggered;
-      }
-      res.json({
-        ok: true,
-        status: getAppleHealthStatus(),
-        settings: getAppSettings(),
-        upserted: result.upserted,
-        deleted: result.deleted,
-        ...(result.rejectedWorkouts > 0 ? { rejectedWorkouts: result.rejectedWorkouts } : {}),
-        ...(updatedReports.size ? { updatedReports: [...updatedReports.values()] } : {}),
-        ...(autoAmendmentStarted ? { autoAmendmentStarted: true } : {}),
+      const result = await route.handle({
+        params: req.params as Record<string, string>,
+        query: req.query,
+        body: req.body,
+        sessionId: req.authSession?.id,
       });
+      res.status(result.status ?? 200).set(result.headers ?? {});
+      if (result.contentType) res.type(result.contentType).send(result.body);
+      else res.json(result.body);
     } catch (err) {
-      if (err instanceof AppleHealthOtherDeviceError) {
-        res.status(409).json({ error: err.message, code: err.code });
-        return;
-      }
-      const status = err instanceof AppleHealthValidationError ? 400 : 500;
-      if (status === 500) console.error('[apple-health] Sync failed:', err);
-      res.status(status).json({ error: err instanceof Error ? err.message : String(err) });
+      const known = err instanceof TrainingRequestError ? err : null;
+      res.status(known?.status ?? 500).json({
+        error: err instanceof Error ? err.message : String(err),
+        ...(known?.code ? { code: known.code } : {}),
+      });
     }
-  }
-);
-
-/**
- * Stops using Apple Health by switching to Garmin (if connected/synced) or demo data.
- */
-function disableAppleHealthSource(): void {
-  if (getDataSource() !== 'apple_health') return;
-  const garmin = getGarminStatus();
-  if (garmin.connected || garmin.hasData) {
-    saveDataSource('garmin');
-    saveLiveRunsCache(null);
-    refreshGarminSyncScheduler();
-    return;
-  }
-  if (!isDemoDataAvailable()) return;
-  saveDataSource('demo');
-  saveLiveRunsCache(null);
+  };
+  const bodyParser =
+    route.path === APPLE_HEALTH_SYNC_PATH
+      ? [express.json({ limit: '25mb' })]
+      : route.path.startsWith('/api/shoes')
+        ? [shoeJsonParser]
+        : [];
+  app[route.method](route.path, ...bodyParser, handler);
 }
 
 /**
@@ -1100,23 +888,6 @@ function sendGarminError(
       : {}),
   });
 }
-
-app.post('/api/apple-health/disable', (req: AuthenticatedRequest, res) => {
-  const deviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId.trim() : undefined;
-  const sessionId = req.authSession?.id;
-  // A device that lost its place to another one has nothing to turn off.
-  if (!(deviceId || sessionId) || !otherHealthUploader({ deviceId, sessionId })) {
-    disableAppleHealthSource();
-    saveAppleHealthUploader(null);
-  }
-  res.json({ ok: true, status: getAppleHealthStatus(), settings: getAppSettings() });
-});
-
-app.delete('/api/apple-health/data', (_req, res) => {
-  disableAppleHealthSource();
-  const deleted = deleteAllAppleHealthData();
-  res.json({ ok: true, deleted, status: getAppleHealthStatus(), settings: getAppSettings() });
-});
 
 // Garmin Connect (Personal API key, server-side activity and health sync)
 app.get('/api/garmin/status', (_req, res) => {
@@ -1193,320 +964,7 @@ app.delete('/api/garmin/data', (_req, res) => {
   res.json({ ok: true, deleted, status, settings: getAppSettings() });
 });
 
-// Synced Run Corrections (non-destructive overlays keeping the original Health data)
-app.get('/api/run-corrections', (_req, res) => {
-  res.json({ corrections: listRunCorrections() });
-});
-
-function findRawRunForCorrection(runId: string) {
-  const currentSource = getDataSource();
-  const sources: DataSourceMode[] = [
-    currentSource,
-    ...(['apple_health', 'garmin', 'demo'] as DataSourceMode[]).filter(
-      (s) => s !== currentSource
-    ),
-  ];
-  for (const source of sources) {
-    const found = getSyncedRunById(runId, source, false);
-    if (found) return stripRunCorrection(found);
-  }
-  const live = getLiveRunsCache();
-  const cached = live?.runs.find((r) => r.id === runId);
-  return cached ? stripRunCorrection(cached) : null;
-}
-
-app.put('/api/run-corrections/:runId', async (req, res) => {
-  const runId = String(req.params.runId || '').trim();
-  if (!runId) {
-    res.status(400).json({ error: 'Run ID is required.' });
-    return;
-  }
-  const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
-  if (!body) {
-    res.status(400).json({ error: 'Request body must be a JSON object.' });
-    return;
-  }
-
-  const existing = getRunCorrectionByRunId(runId);
-  const rawRun = findRawRunForCorrection(runId);
-  const original = rawRun ? getBaseRunValues(rawRun) : existing?.originalSnapshot;
-  if (!original) {
-    res.status(404).json({ error: 'Run not found' });
-    return;
-  }
-
-  const built = buildManualRunCorrection({
-    runId,
-    body,
-    original,
-    existing,
-    nowIso: new Date().toISOString(),
-  });
-  if (!built.ok) {
-    res.status(400).json({ error: built.error });
-    return;
-  }
-
-  const correction = saveRunCorrection(built.correction);
-
-  const liveSync = getLiveRunsWithCorrections();
-  const persistedRuns = listSyncedRuns({ applyCorrections: true });
-  const updatedReports = syncMatchedRunsToReports({
-    dataSource: liveSync?.source ?? getDataSource(),
-    runs: persistedRuns.length > 0 ? persistedRuns : liveSync?.runs,
-  });
-  const autoAmend = await maybeTriggerAutoAmendmentForPreviousWeek();
-  res.json({
-    ok: true,
-    correction,
-    corrections: listRunCorrections(),
-    liveSync,
-    runs: persistedRuns,
-    ...(updatedReports.length > 0 ? { updatedReports } : {}),
-    ...(autoAmend.triggered ? { autoAmendmentStarted: true } : {}),
-  });
-});
-
-app.delete('/api/run-corrections/:runId', async (req, res) => {
-  const deleted = deleteRunCorrection(req.params.runId);
-  if (!deleted) {
-    res.status(404).json({ error: 'Run correction not found' });
-    return;
-  }
-  const liveSync = getLiveRunsWithCorrections();
-  const persistedRuns = listSyncedRuns({ applyCorrections: true });
-  const updatedReports = syncMatchedRunsToReports({
-    dataSource: liveSync?.source ?? getDataSource(),
-    runs: persistedRuns.length > 0 ? persistedRuns : liveSync?.runs,
-  });
-  const autoAmend = await maybeTriggerAutoAmendmentForPreviousWeek();
-  res.json({
-    ok: true,
-    corrections: listRunCorrections(),
-    liveSync,
-    runs: persistedRuns,
-    ...(updatedReports.length > 0 ? { updatedReports } : {}),
-    ...(autoAmend.triggered ? { autoAmendmentStarted: true } : {}),
-  });
-});
-
-// Run Notes (notes attached to specific synced runs)
-app.get('/api/run-notes', (req, res) => {
-  const runId =
-    typeof req.query.runId === 'string' && req.query.runId.trim()
-      ? req.query.runId.trim()
-      : undefined;
-  res.json({ notes: listRunNotes(runId) });
-});
-
-app.post('/api/runs/:runId/notes', (req, res) => {
-  const runId = String(req.params.runId || '').trim();
-  const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
-  if (!runId) {
-    res.status(400).json({ error: 'Run ID is required.' });
-    return;
-  }
-  if (!content) {
-    res.status(400).json({ error: 'Note content is required.' });
-    return;
-  }
-  const nowIso = new Date().toISOString();
-  const note: RunNote = saveRunNote({
-    id: crypto.randomUUID(),
-    runId,
-    content,
-    source: 'manual',
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  });
-  const liveSync = getLiveRunsWithCorrections();
-  const persistedRuns = listSyncedRuns({ applyCorrections: true });
-  res.status(201).json({
-    note,
-    notes: listRunNotes(runId),
-    liveSync,
-    runs: persistedRuns,
-  });
-});
-
-app.put('/api/run-notes/:id', (req, res) => {
-  const existing = getRunNoteById(req.params.id);
-  if (!existing) {
-    res.status(404).json({ error: 'Run note not found' });
-    return;
-  }
-  const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
-  if (!content) {
-    res.status(400).json({ error: 'Note content is required.' });
-    return;
-  }
-  const updated = saveRunNote({
-    ...existing,
-    content,
-    updatedAt: new Date().toISOString(),
-  });
-  const liveSync = getLiveRunsWithCorrections();
-  const persistedRuns = listSyncedRuns({ applyCorrections: true });
-  res.json({
-    note: updated,
-    notes: listRunNotes(updated.runId),
-    liveSync,
-    runs: persistedRuns,
-  });
-});
-
-app.delete('/api/run-notes/:id', (req, res) => {
-  const existing = getRunNoteById(req.params.id);
-  if (!existing) {
-    res.status(404).json({ error: 'Run note not found' });
-    return;
-  }
-  deleteRunNote(existing.id);
-  const liveSync = getLiveRunsWithCorrections();
-  const persistedRuns = listSyncedRuns({ applyCorrections: true });
-  res.json({
-    ok: true,
-    notes: listRunNotes(existing.runId),
-    liveSync,
-    runs: persistedRuns,
-  });
-});
-
-// Shoes & Run-to-Shoe Mileage Tracking
-app.get('/api/shoes', (_req, res) => {
-  res.json({ shoes: listShoesWithStats() });
-});
-
-app.post('/api/shoes', shoeJsonParser, (req, res) => {
-  try {
-    const body = req.body ?? {};
-    const name = typeof body.name === 'string' ? body.name.trim() : '';
-
-    let pendingImageBuffer: Buffer | null = null;
-    if (typeof body.imageDataUrl === 'string' && body.imageDataUrl.trim()) {
-      pendingImageBuffer = parseShoeImageDataUrl(body.imageDataUrl);
-    }
-
-    const created = saveShoe({
-      name,
-      brand: typeof body.brand === 'string' ? body.brand : undefined,
-      initialDistanceMeters:
-        body.initialDistanceMeters !== undefined ? Number(body.initialDistanceMeters) : 0,
-      maxDistanceMeters:
-        body.maxDistanceMeters !== undefined
-          ? body.maxDistanceMeters === null || body.maxDistanceMeters === ''
-            ? null
-            : Number(body.maxDistanceMeters)
-          : undefined,
-      notes: typeof body.notes === 'string' ? body.notes : undefined,
-      accentColor: typeof body.accentColor === 'string' ? body.accentColor : undefined,
-    });
-
-    if (pendingImageBuffer) {
-      try {
-        const savedMeta = saveShoeImageBuffer(created.id, pendingImageBuffer);
-        setShoeImageMeta(created.id, savedMeta);
-        queueShoeCuration(created.id);
-      } catch (imgErr) {
-        deleteShoe(created.id);
-        throw imgErr;
-      }
-    }
-
-    const shoes = listShoesWithStats();
-    const shoe = shoes.find((s) => s.id === created.id) ?? created;
-    res.status(201).json({ shoe, shoes });
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
-  }
-});
-
-// Registered before PUT /api/shoes/:id so "order" isn't taken for a shoe ID.
-app.put('/api/shoes/order', shoeJsonParser, (req, res) => {
-  const shoeIds = (req.body ?? {}).shoeIds;
-  if (!Array.isArray(shoeIds) || shoeIds.some((id) => typeof id !== 'string')) {
-    res.status(400).json({ error: 'shoeIds must be an array of shoe IDs.' });
-    return;
-  }
-  reorderShoes(shoeIds as string[]);
-  res.json({ shoes: listShoesWithStats() });
-});
-
-app.put('/api/shoes/:id', shoeJsonParser, (req, res) => {
-  const id = String(req.params.id || '').trim();
-  const existing = getShoeById(id);
-  if (!existing) {
-    res.status(404).json({ error: 'Shoe not found' });
-    return;
-  }
-
-  try {
-    const body = req.body ?? {};
-    const name = typeof body.name === 'string' ? body.name.trim() : undefined;
-
-    let pendingImageBuffer: Buffer | null = null;
-    if (typeof body.imageDataUrl === 'string' && body.imageDataUrl.trim()) {
-      pendingImageBuffer = parseShoeImageDataUrl(body.imageDataUrl);
-    }
-
-    saveShoe({
-      id: existing.id,
-      name,
-      brand: body.brand !== undefined ? (body.brand === null ? null : String(body.brand)) : undefined,
-      initialDistanceMeters:
-        body.initialDistanceMeters !== undefined ? Number(body.initialDistanceMeters) : undefined,
-      maxDistanceMeters:
-        body.maxDistanceMeters !== undefined
-          ? body.maxDistanceMeters === null || body.maxDistanceMeters === ''
-            ? null
-            : Number(body.maxDistanceMeters)
-          : undefined,
-      retired: typeof body.retired === 'boolean' ? body.retired : undefined,
-      notes: body.notes !== undefined ? (body.notes === null ? null : String(body.notes)) : undefined,
-      accentColor:
-        body.accentColor !== undefined
-          ? body.accentColor === null
-            ? null
-            : String(body.accentColor)
-          : undefined,
-    });
-
-    if (pendingImageBuffer) {
-      const prevMeta = getShoeImageMeta(existing.id);
-      const savedMeta = saveShoeImageBuffer(existing.id, pendingImageBuffer, prevMeta?.filename);
-      setShoeImageMeta(existing.id, savedMeta);
-      queueShoeCuration(existing.id);
-    } else if (body.removeImage === true) {
-      cancelShoeCuration(existing.id);
-      setShoeImageMeta(existing.id, null);
-    }
-
-    const shoes = listShoesWithStats();
-    const shoe = shoes.find((s) => s.id === existing.id) ?? getShoeById(existing.id);
-    res.json({ shoe, shoes });
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
-  }
-});
-
-app.delete('/api/shoes/:id', (req, res) => {
-  const id = String(req.params.id || '').trim();
-  const deleted = deleteShoe(id);
-  if (!deleted) {
-    res.status(404).json({ error: 'Shoe not found' });
-    return;
-  }
-  cancelShoeCuration(id);
-  const liveSync = getLiveRunsWithCorrections();
-  const persistedRuns = listSyncedRuns({ applyCorrections: true });
-  res.json({
-    ok: true,
-    shoes: listShoesWithStats(),
-    liveSync,
-    runs: persistedRuns,
-  });
-});
-
+// Shoe photos
 app.get('/api/shoes/:id/image', (req, res) => {
   const id = String(req.params.id || '').trim();
   const meta = getShoeImageMeta(id);
@@ -1552,10 +1010,7 @@ app.put(
         res.status(400).json({ error: 'Provide an image body or imageDataUrl.' });
         return;
       }
-      const prevMeta = getShoeImageMeta(existing.id);
-      const savedMeta = saveShoeImageBuffer(existing.id, buffer, prevMeta?.filename);
-      setShoeImageMeta(existing.id, savedMeta);
-      queueShoeCuration(existing.id);
+      storeShoePhoto(existing.id, buffer);
       const shoes = listShoesWithStats();
       const shoe = shoes.find((s) => s.id === existing.id) ?? getShoeById(existing.id);
       res.json({ shoe, shoes });
@@ -1565,339 +1020,12 @@ app.put(
   }
 );
 
-app.delete('/api/shoes/:id/image', (req, res) => {
-  const id = String(req.params.id || '').trim();
-  const existing = getShoeById(id);
-  if (!existing) {
-    res.status(404).json({ error: 'Shoe not found' });
-    return;
-  }
-  cancelShoeCuration(existing.id);
-  setShoeImageMeta(existing.id, null);
-  const shoes = listShoesWithStats();
-  const shoe = shoes.find((s) => s.id === existing.id) ?? getShoeById(existing.id);
-  res.json({ ok: true, shoe, shoes });
-});
-
-// Assign or clear the shoe worn on a specific run
-app.put('/api/runs/:runId/shoe', (req, res) => {
-  const runId = String(req.params.runId || '').trim();
-  if (!runId) {
-    res.status(400).json({ error: 'Run ID is required.' });
-    return;
-  }
-  const rawShoeId = req.body?.shoeId;
-  const shoeId =
-    rawShoeId === null || rawShoeId === undefined || rawShoeId === ''
-      ? null
-      : typeof rawShoeId === 'string'
-        ? rawShoeId.trim()
-        : null;
-  try {
-    setRunShoe(runId, shoeId);
-    const liveSync = getLiveRunsWithCorrections();
-    const persistedRuns = listSyncedRuns({ applyCorrections: true });
-    res.json({
-      ok: true,
-      runId,
-      shoeId,
-      shoes: listShoesWithStats(),
-      liveSync,
-      runs: persistedRuns,
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    res.status(msg === 'Shoe not found.' ? 404 : 400).json({ error: msg });
-  }
-});
-
-app.delete('/api/runs/:runId/shoe', (req, res) => {
-  const runId = String(req.params.runId || '').trim();
-  if (!runId) {
-    res.status(400).json({ error: 'Run ID is required.' });
-    return;
-  }
-  setRunShoe(runId, null);
-  const liveSync = getLiveRunsWithCorrections();
-  const persistedRuns = listSyncedRuns({ applyCorrections: true });
-  res.json({
-    ok: true,
-    runId,
-    shoeId: null,
-    shoes: listShoesWithStats(),
-    liveSync,
-    runs: persistedRuns,
-  });
-});
-
-/**
- * Reads the result fields of a race body onto `race`. A client that leaves them out (older
- * native apps) keeps the stored result; `null` or `""` clears it. Returns an error message.
- */
-function applyRaceResult(race: RaceEvent, body: Record<string, unknown>): string | null {
-  if (body.finishTime !== undefined) {
-    const raw = typeof body.finishTime === 'string' ? body.finishTime.trim() : '';
-    race.finishTime = undefined;
-    race.finishRunId = undefined;
-    if (raw) {
-      const parsed = parseFinishTime(raw, race.distance);
-      if (!parsed.ok) return parsed.error;
-      race.finishTime = parsed.finishTime;
-      race.finishRunId =
-        typeof body.finishRunId === 'string' ? body.finishRunId.trim() || undefined : undefined;
-    }
-  } else if (race.finishTime) {
-    const parsed = parseFinishTime(race.finishTime, race.distance);
-    if (!parsed.ok) return parsed.error;
-  }
-  const todayIso = getLocalDateIso(new Date(), getScheduleConfig().timezone);
-  if (race.finishTime && race.date > todayIso) {
-    return "A race that hasn't been run yet can't have a finish time.";
-  }
-  return null;
-}
-
-// Fitness trends, predicted race times, and what they say about each race
-app.get('/api/fitness', (_req, res) => {
-  res.json(buildFitness());
-});
-
-// Race Calendar CRUD
-app.get('/api/races', (_req, res) => {
-  res.json({ races: listRaces() });
-});
-
-app.post('/api/races', (req, res) => {
-  const body = req.body ?? {};
-  const date = typeof body.date === 'string' ? body.date.trim() : '';
-  const distance = typeof body.distance === 'string' ? body.distance.trim() : '';
-  if (!isValidIsoDate(date)) {
-    res.status(400).json({ error: 'Valid race date (YYYY-MM-DD) is required.' });
-    return;
-  }
-  if (!distance) {
-    res.status(400).json({ error: 'Race distance is required.' });
-    return;
-  }
-
-  const race: RaceEvent = {
-    id: crypto.randomUUID(),
-    name: (typeof body.name === 'string' && body.name.trim()) || distance,
-    date,
-    distance,
-    goalTime: typeof body.goalTime === 'string' ? body.goalTime.trim() || undefined : undefined,
-    notes: typeof body.notes === 'string' ? body.notes.trim() || undefined : undefined,
-    createdAt: new Date().toISOString(),
-  };
-  const resultError = applyRaceResult(race, body);
-  if (resultError) {
-    res.status(400).json({ error: resultError });
-    return;
-  }
-  saveRace(race);
-  res.status(201).json({ race, races: listRaces() });
-});
-
-app.put('/api/races/:id', (req, res) => {
-  const existing = getRaceById(req.params.id);
-  if (!existing) {
-    res.status(404).json({ error: 'Race not found' });
-    return;
-  }
-  const body = req.body ?? {};
-  const date = typeof body.date === 'string' ? body.date.trim() : existing.date;
-  const distance = typeof body.distance === 'string' ? body.distance.trim() : existing.distance;
-  if (!isValidIsoDate(date)) {
-    res.status(400).json({ error: 'Valid race date (YYYY-MM-DD) is required.' });
-    return;
-  }
-  if (!distance) {
-    res.status(400).json({ error: 'Race distance is required.' });
-    return;
-  }
-
-  const updated: RaceEvent = {
-    ...existing,
-    name:
-      body.name !== undefined
-        ? (typeof body.name === 'string' && body.name.trim()) || distance
-        : existing.name,
-    date,
-    distance,
-    goalTime:
-      body.goalTime !== undefined
-        ? body.goalTime === null
-          ? undefined
-          : String(body.goalTime).trim() || undefined
-        : existing.goalTime,
-    notes:
-      body.notes !== undefined
-        ? body.notes === null
-          ? undefined
-          : String(body.notes).trim() || undefined
-        : existing.notes,
-  };
-  const resultError = applyRaceResult(updated, body);
-  if (resultError) {
-    res.status(400).json({ error: resultError });
-    return;
-  }
-  saveRace(updated);
-  res.json({ race: updated, races: listRaces() });
-});
-
-app.delete('/api/races/:id', (req, res) => {
-  const deleted = deleteRace(req.params.id);
-  if (!deleted) {
-    res.status(404).json({ error: 'Race not found' });
-    return;
-  }
-  res.json({ ok: true, races: listRaces() });
-});
-
-// Measured courses the coach can plan workouts on
-app.get('/api/courses', (_req, res) => {
-  res.json({ courses: listCourses() });
-});
-
-app.post('/api/courses', (req, res) => {
-  const parsed = parseCourseFields(req.body ?? {});
-  if (!parsed.ok) {
-    res.status(400).json({ error: parsed.error });
-    return;
-  }
-  const nowIso = new Date().toISOString();
-  const course = saveCourse({
-    id: crypto.randomUUID(),
-    ...parsed.course,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  });
-  res.status(201).json({ course, courses: listCourses() });
-});
-
-app.put('/api/courses/:id', (req, res) => {
-  const existing = getCourseById(req.params.id);
-  if (!existing) {
-    res.status(404).json({ error: 'Course not found' });
-    return;
-  }
-  if (typeof req.body?.track === 'boolean' && req.body.track !== Boolean(existing.track)) {
-    res.status(400).json({
-      error: existing.track
-        ? 'A track cannot be changed into a course.'
-        : 'A course cannot be changed into a track.',
-    });
-    return;
-  }
-  // Fields left out keep their value. A course doesn't turn into a track, or a track into a course.
-  const parsed = parseCourseFields({ ...existing, ...(req.body ?? {}), track: existing.track });
-  if (!parsed.ok) {
-    res.status(400).json({ error: parsed.error });
-    return;
-  }
-  const course = saveCourse({
-    id: existing.id,
-    ...parsed.course,
-    createdAt: existing.createdAt,
-    updatedAt: new Date().toISOString(),
-  });
-  res.json({ course, courses: listCourses() });
-});
-
-app.delete('/api/courses/:id', (req, res) => {
-  if (!deleteCourse(req.params.id)) {
-    res.status(404).json({ error: 'Course not found' });
-    return;
-  }
-  res.json({ ok: true, courses: listCourses() });
-});
-
-// Workouts the athlete saved to start again
-app.get('/api/saved-workouts', (_req, res) => {
-  const body: SavedWorkoutsResponse = { workouts: listSavedWorkouts() };
-  res.json(body);
-});
-
-// The client makes the ID, so sending the same workout twice saves it once.
-app.put('/api/saved-workouts/:id', (req, res) => {
-  const { id } = req.params;
-  if (id.length > 100) {
-    res.status(400).json({ error: 'The workout ID is too long.' });
-    return;
-  }
-  const parsed = parseWorkoutTemplate(req.body?.workout);
-  if (!parsed.ok) {
-    res.status(400).json({ error: parsed.error });
-    return;
-  }
-  const existing = listSavedWorkouts();
-  if (existing.length >= MAX_SAVED_WORKOUTS && !existing.some((saved) => saved.id === id)) {
-    res.status(400).json({ error: `You can save up to ${MAX_SAVED_WORKOUTS} workouts.` });
-    return;
-  }
-  const nowIso = new Date().toISOString();
-  const lastUsed = typeof req.body.lastUsedAt === 'string' ? Date.parse(req.body.lastUsedAt) : NaN;
-  saveSavedWorkout({
-    id,
-    workout: parsed.workout,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-    ...(Number.isFinite(lastUsed) ? { lastUsedAt: new Date(lastUsed).toISOString() } : {}),
-  });
-  const body: SavedWorkoutsResponse = { workouts: listSavedWorkouts() };
-  res.json(body);
-});
-
-// Deleting one that is already gone is fine, so a client can retry.
-app.delete('/api/saved-workouts/:id', (req, res) => {
-  deleteSavedWorkout(req.params.id);
-  const body: SavedWorkoutsResponse = { workouts: listSavedWorkouts() };
-  res.json(body);
-});
-
-// Reports & Coaching Plans
-// What the coach wrote that hasn't been seen yet, for the clients' dots.
-app.get('/api/unread', (_req, res) => {
-  res.json(listUnread());
-});
-
-app.post('/api/reports/:id/read', (req, res) => {
-  if (!markRead('weekly_reports', req.params.id)) {
-    res.status(404).json({ error: 'Report not found' });
-    return;
-  }
-  res.json(listUnread());
-});
-
 app.post('/api/assessments/:id/read', (req, res) => {
   if (!markRead('assessments', req.params.id)) {
     res.status(404).json({ error: 'Assessment not found' });
     return;
   }
   res.json(listUnread());
-});
-
-app.get('/api/reports', (_req, res) => {
-  res.json({ reports: listWeeklyReports(REPORT_LIST_LIMIT) });
-});
-
-app.get('/api/reports/:id', (req, res) => {
-  const report = getWeeklyReportById(req.params.id);
-  if (!report) {
-    res.status(404).json({ error: 'Report not found' });
-    return;
-  }
-  res.json({ report });
-});
-
-app.delete('/api/reports/:id', (req, res) => {
-  const deleted = deleteWeeklyReport(req.params.id);
-  if (!deleted) {
-    res.status(404).json({ error: 'Report not found' });
-    return;
-  }
-  res.json({ ok: true });
 });
 
 // Athlete answers to the coach's follow-up questions on a weekly review. By default the
@@ -2025,39 +1153,6 @@ app.delete('/api/roadmaps/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-// Toggle workout / strength completion / notes / scheduled time
-app.patch('/api/reports/:reportId/workouts/:workoutId', (req, res) => {
-  const { reportId, workoutId } = req.params;
-  const hasCompleted = typeof req.body?.completed === 'boolean';
-  const hasStrengthCompleted = typeof req.body?.strengthCompleted === 'boolean';
-  const hasAthleteNotes = typeof req.body?.athleteNotes === 'string';
-  const hasScheduledTime =
-    req.body?.scheduledTime === null || typeof req.body?.scheduledTime === 'string';
-
-  if (!hasCompleted && !hasStrengthCompleted && !hasAthleteNotes && !hasScheduledTime) {
-    res
-      .status(400)
-      .json({ error: 'Provide completed, strengthCompleted, athleteNotes, or scheduledTime.' });
-    return;
-  }
-
-  try {
-    const updated = updateWorkoutCompletion(reportId, workoutId, {
-      ...(hasCompleted ? { completed: req.body.completed } : {}),
-      ...(hasStrengthCompleted ? { strengthCompleted: req.body.strengthCompleted } : {}),
-      ...(hasAthleteNotes ? { athleteNotes: req.body.athleteNotes } : {}),
-      ...(hasScheduledTime ? { scheduledTime: req.body.scheduledTime } : {}),
-    });
-    if (!updated) {
-      res.status(404).json({ error: 'Report or workout not found' });
-      return;
-    }
-    res.json({ report: updated });
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
-  }
-});
-
 // How hard a workout's matched runs were compared with its plan
 app.get('/api/reports/:reportId/workouts/:workoutId/effort', async (req, res) => {
   const report = getWeeklyReportById(req.params.reportId);
@@ -2074,39 +1169,6 @@ app.get('/api/reports/:reportId/workouts/:workoutId/effort', async (req, res) =>
     console.warn('[decisions] Could not score workout effort:', message);
     res.status(502).json({ error: message });
   }
-});
-
-// A structured workout's planned steps next to what was run for each
-app.get('/api/reports/:reportId/workouts/:workoutId/comparison', (req, res) => {
-  const report = getWeeklyReportById(req.params.reportId);
-  const workout = report?.analysis.plan.find((w) => w.id === req.params.workoutId);
-  if (!report || !workout) {
-    res.status(404).json({ error: 'Report or workout not found' });
-    return;
-  }
-  const body: WorkoutComparisonResponse = { comparison: compareWorkout(workout, report.dataSource) };
-  res.json(body);
-});
-
-app.get('/api/reports/:id/export.ics', (req, res) => {
-  const report = getWeeklyReportById(req.params.id);
-  if (!report) {
-    res.status(404).send('Report not found');
-    return;
-  }
-  res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
-  res.setHeader(
-    'Content-Disposition',
-    `attachment; filename="slopmiles-plan-${report.planStartDate}.ics"`
-  );
-  res.send(
-    buildIcsForReport(
-      report,
-      getDefaultWorkoutTimes(),
-      getAthleteProfile().units,
-      getScheduleConfig().timezone || 'UTC'
-    )
-  );
 });
 
 // Coach Chat & Memories
@@ -2351,38 +1413,6 @@ app.delete('/api/coach/memories/:id', (req, res) => {
     return;
   }
   res.json({ ok: true, ...coachMemoryLists() });
-});
-
-// Current VDOT (the coach can also set this on its own from chat, reviews, and assessments)
-app.get('/api/vdot', (_req, res) => {
-  res.json({ currentVdot: getCurrentVdot(), history: listVdotHistory() });
-});
-
-app.put('/api/vdot', (req, res) => {
-  const body = req.body ?? {};
-  const todayIso = getLocalDateIso(new Date(), getScheduleConfig().timezone);
-  const parsed = parseVdotDraft(
-    {
-      value: typeof body.value === 'number' ? body.value : Number(body.value),
-      source: body.source ?? 'manual',
-      detail: typeof body.detail === 'string' && body.detail.trim() ? body.detail : 'Entered by hand',
-      effortDate:
-        typeof body.effortDate === 'string' && body.effortDate.trim() ? body.effortDate : todayIso,
-      ...(typeof body.runId === 'string' ? { runId: body.runId } : {}),
-    },
-    { todayIso }
-  );
-  if (!parsed.ok || !parsed.draft) {
-    res.status(400).json({ error: parsed.ok ? 'VDOT value is required.' : `Invalid VDOT: ${parsed.error}` });
-    return;
-  }
-  const currentVdot = saveCurrentVdot(parsed.draft, { setBy: 'athlete' });
-  res.json({ currentVdot, history: listVdotHistory() });
-});
-
-app.delete('/api/vdot', (_req, res) => {
-  saveCurrentVdot(null, { setBy: 'athlete' });
-  res.json({ currentVdot: null, history: listVdotHistory() });
 });
 
 // Scheduler status
