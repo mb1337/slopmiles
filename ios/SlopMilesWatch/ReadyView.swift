@@ -48,6 +48,7 @@ struct ReadyView: View {
                 .lineLimit(1).minimumScaleFactor(0.7)
             }
             if needsGPS, location.isDenied { GPSStatus() }
+            if needsGPS { RouteWarning(isShort: true) }
             if run.upcoming?.strength == nil { ShoeLink() }
             Button { Task { await run.start() } } label: {
                 Label("Start", systemImage: "play.fill").frame(maxWidth: .infinity)

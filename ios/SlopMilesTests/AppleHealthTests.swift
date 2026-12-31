@@ -580,6 +580,8 @@ private actor MockHealthReader: HealthDataReading {
 
     func route(forWorkout id: UUID) async -> RunRoute? { nil }
 
+    func canReadRoutes() async -> Bool { true }
+
     func syncWorkouts(
         since anchorData: Data?,
         batchSize: Int,

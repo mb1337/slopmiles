@@ -493,6 +493,20 @@ final class HealthSyncController {
         return route
     }
 
+    /// Why an outdoor run from Apple Health has no map.
+    enum MissingRoute {
+        /// Health has routes, only not for this run.
+        case notInHealth
+        /// Reading routes seems to be off. Health doesn't tell, so there may just not be any.
+        case maybeNotAllowed
+    }
+
+    /// After `route(for:)` found none. Nil for runs that don't have one anyway.
+    func missingRoute(for run: SyncedRun) async -> MissingRoute? {
+        guard isAvailable, run.source == "apple_health", !run.isTreadmillRun() else { return nil }
+        return await reader.canReadRoutes() ? .notInHealth : .maybeNotAllowed
+    }
+
     /// iOS shows its permission sheet only the first time.
     private func requestRouteAccess() async {
         let access = routeAccess ?? Task { [reader] in try await reader.requestRouteAuthorization() }

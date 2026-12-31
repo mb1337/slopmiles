@@ -15,6 +15,7 @@ nonisolated protocol HealthDataReading: Sendable {
     func dailyMetrics(from: Date, to: Date) async -> [HealthDailyUpload]
     func characteristics() async -> HealthCharacteristicsUpload?
     func route(forWorkout id: UUID) async -> RunRoute?
+    func canReadRoutes() async -> Bool
 }
 
 /// Reads Apple Health and turns it into the server's upload shapes (`AppleHealthSyncRequest`).
@@ -343,6 +344,19 @@ nonisolated struct HealthKitReader: HealthDataReading, Sendable {
             }
         }
         return locations
+    }
+
+    /// Health doesn't say whether an app may read routes, but one that another app saved gives it away: without
+    /// access an app only gets its own.
+    @concurrent
+    func canReadRoutes() async -> Bool {
+        guard let bundleID = Bundle.main.bundleIdentifier,
+              let sources = try? await HKSourceQueryDescriptor(predicate: .workoutRoute()).result(for: store) else { return false }
+        // The watch app's too.
+        let own = Set(sources.filter { $0.bundleIdentifier.hasPrefix(bundleID) })
+        let others = own.isEmpty ? nil : NSCompoundPredicate(notPredicateWithSubpredicate: HKQuery.predicateForObjects(from: own))
+        let routes = HKSampleQueryDescriptor(predicates: [.workoutRoute(others)], sortDescriptors: [], limit: 1)
+        return (try? await routes.result(for: store))?.isEmpty == false
     }
 
     /// The route of one workout, to draw on this phone. Nil when Health has no such workout, it

@@ -40,6 +40,8 @@ nonisolated enum StartAnswer: Codable, Sendable {
         var heartRate: Double?
         /// Nil for a workout that needs none.
         var gps: GPS?
+        /// Health won't save the route. Nil from a watch app that doesn't say.
+        var isRouteOff: Bool?
         /// "Road", or the track or course it's on.
         var place: String?
         /// It's a run, which can be tagged with a shoe. Nil from a watch app that doesn't know shoes.

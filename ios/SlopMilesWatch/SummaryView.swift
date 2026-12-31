@@ -13,6 +13,10 @@ struct SummaryView: View {
                 if let strength = run.strength { totals(strength) } else { totals(engine) }
                 Label(run.isSaved ? "Saved to Health" : "Not saved", systemImage: run.isSaved ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .font(.footnote).foregroundStyle(run.isSaved ? .green : .orange)
+                if run.isRouteKept {
+                    Text("Health couldn't save the route, so it's kept on this watch. Turn on Workout Routes in Settings → Health → Apps → SlopMiles in the next few days, then open SlopMiles here to add it.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if !run.isSaved {
                     if let error = run.error { Text(error).font(.footnote).foregroundStyle(.secondary) }
                     Button("Try Again") { Task { await run.saveToHealth() } }

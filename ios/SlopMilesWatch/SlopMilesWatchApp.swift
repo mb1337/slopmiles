@@ -40,8 +40,17 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate {
 
 struct RootView: View {
     @Environment(RunSession.self) private var run
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
+        content
+            .onChange(of: scenePhase, initial: true) { _, scene in
+                if scene == .active { Task { await run.checkRoutes() } }
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         switch run.phase {
         case .idle: StartView()
         case .starting: ProgressView("Starting…")

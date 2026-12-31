@@ -58,6 +58,7 @@ struct StartView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Easy Run")
                                 GPSStatus()
+                                RouteWarning()
                             }
                         } icon: { Image(systemName: "figure.run") }
                     }
@@ -127,6 +128,23 @@ struct GPSStatus: View {
             : location.isReady ? "GPS ready" : "Finding GPS…")
             .font(.footnote)
             .foregroundStyle(location.isDenied ? .orange : location.isReady ? .green : .secondary)
+    }
+}
+
+/// Says so when Health won't save the route. Without GPS there is none, which `GPSStatus` says.
+struct RouteWarning: View {
+    /// One line, where the Start button has to stay in view.
+    var isShort = false
+    @Environment(RunSession.self) private var run
+    @Environment(LocationFeed.self) private var location
+
+    var body: some View {
+        if run.isRouteOff, !location.isDenied {
+            Text(isShort ? "Health can't save your route"
+                : "Health can't save your route. Turn on Workout Routes in Settings → Health → Apps → SlopMiles.")
+                .font(.footnote).foregroundStyle(.orange)
+                .lineLimit(isShort ? 1 : nil).minimumScaleFactor(isShort ? 0.7 : 1)
+        }
     }
 }
 
@@ -258,7 +276,13 @@ struct PlanView: View {
             .handGestureShortcut(.primaryAction)
 
             PlanNote(plan: .run(plan))
-            if place != .treadmill { GPSStatus().listRowBackground(Color.clear) }
+            if place != .treadmill {
+                VStack(alignment: .leading, spacing: 4) {
+                    GPSStatus()
+                    RouteWarning()
+                }
+                .listRowBackground(Color.clear)
+            }
 
             if plan.isTrack, track == nil, place != .road {
                 Text(tracks.tracks.isEmpty

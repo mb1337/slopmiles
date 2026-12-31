@@ -32,15 +32,17 @@ final class RouteScrub {
 
 /// The run's GPS route on a map with its elevation, above its segments, laps and splits, which can be tapped to
 /// highlight that part of both. There's no map or graph for runs without a route in this device's
-/// Apple Health, such as treadmill and demo runs.
+/// Apple Health, such as treadmill and demo runs. An outdoor run says why.
 struct RunRouteSection: View {
     let run: SyncedRun
 
     @Environment(AppSession.self) private var session
     @Environment(\.units) private var units
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(RouteMetric.storageKey) private var metric: RouteMetric = .pace
     @State private var route: RunRoute?
+    @State private var missing: HealthSyncController.MissingRoute?
     @State private var selection: BreakdownSelection?
     @State private var showingFullMap = false
     @State private var scrub = RouteScrub()
@@ -104,15 +106,31 @@ struct RunRouteSection: View {
                     ElevationGraph(route: route, shading: shading, scrub: scrub, highlight: elevationPart)
                         .transition(.opacity)
                 }
+            } else if let missing {
+                Label {
+                    Text(explanation(of: missing))
+                } icon: {
+                    Image(systemName: "map")
+                }
+                .bodyFont(13)
+                .foregroundStyle(SlopTheme.muted)
+                .transition(.opacity)
             }
             RunBreakdownView(run: run, route: route, selection: $selection)
         }
-        // Keyed by the last sync too: Health can save the route a little after the workout.
-        .task(id: Request(runID: run.id, syncedAt: session.health.lastSyncedAt, isEnabled: session.health.isEnabled)) {
+        // Keyed by the last sync too: Health can save the route a little after the workout. And by coming
+        // back to the app, maybe from allowing it to read routes.
+        .task(id: Request(
+            runID: run.id, syncedAt: session.health.lastSyncedAt, isEnabled: session.health.isEnabled,
+            isInBackground: scenePhase == .background
+        )) {
+            guard scenePhase != .background else { return }
             let latest = await session.health.route(for: run)
+            let missing = latest == nil ? await session.health.missingRoute(for: run) : nil
             guard !Task.isCancelled else { return }
             withAnimation(AccordionReveal.animation) {
                 route = latest
+                self.missing = missing
                 if latest == nil { selection = nil }
             }
         }
@@ -128,10 +146,20 @@ struct RunRouteSection: View {
         ].compactMap(\.self).joined(separator: " · ")
     }
 
+    private func explanation(of missing: HealthSyncController.MissingRoute) -> String {
+        let device = UIDevice.current.model
+        return switch missing {
+        case .notInHealth: String(localized: "No map: Apple Health on this \(device) has no route for this run.")
+        case .maybeNotAllowed:
+            String(localized: "No map: SlopMiles found no routes in Apple Health on this \(device). It may not be allowed to read them. Check its access to Workout Routes in Settings → Privacy & Security → Health → SlopMiles.")
+        }
+    }
+
     private struct Request: Equatable {
         var runID: String
         var syncedAt: Date?
         var isEnabled: Bool
+        var isInBackground: Bool
     }
 }
 

@@ -74,6 +74,10 @@ final class RunSession: NSObject {
     private(set) var isPaused = false
     /// The run was saved to Health. False on the summary when that failed.
     private(set) var isSaved = false
+    /// Health isn't allowed to save routes.
+    private(set) var isRouteOff = false
+    /// The route of the workout on the summary waits on the watch until Health may save it.
+    private(set) var isRouteKept = false
     var error: String?
     private(set) var errorTitle = ""
     /// The watch ended the recording by itself, so all that's left is to save it.
@@ -98,6 +102,7 @@ final class RunSession: NSObject {
     /// The athlete is ending or deleting the run.
     @ObservationIgnored private var isEnding = false
     @ObservationIgnored private var hasAddedDetails = false
+    @ObservationIgnored private var isRouteMissing = false
     /// What's ready is only what the iPhone most likely means. It hasn't said yet.
     @ObservationIgnored private var isGuess = false
     @ObservationIgnored private let mirror = PhoneMirror()
@@ -190,6 +195,7 @@ final class RunSession: NSObject {
         return .init(
             heartRate: readyHeartRate,
             gps: needsGPS ? location.isDenied ? .denied : location.isReady ? .ready : .finding : nil,
+            isRouteOff: needsGPS && isRouteOff,
             place: upcoming?.place,
             takesShoe: upcoming?.strength == nil,
             shoe: shoe
@@ -206,6 +212,7 @@ final class RunSession: NSObject {
         do {
             let isIndoor = upcoming.strength != nil || upcoming.surface == .treadmill
             try await requestAuthorization(needsRoute: !isIndoor)
+            checkRouteAccess()
             let configuration = HKWorkoutConfiguration()
             configuration.activityType = upcoming.strength.map { ($0.structure.activity ?? .traditional).healthActivity } ?? .running
             configuration.locationType = isIndoor ? .indoor : .outdoor
@@ -305,6 +312,8 @@ final class RunSession: NSObject {
             isPaused = false
             isSaved = false
             hasAddedDetails = false
+            isRouteMissing = false
+            isRouteKept = false
             (hasStopped, asksToSave, isEnding) = (false, false, false)
 
             clock = RunClock(start: start)
@@ -339,6 +348,18 @@ final class RunSession: NSObject {
         guard store.authorizationStatus(for: .workoutType()) == .sharingAuthorized else {
             throw RunError.notAllowed
         }
+    }
+
+    private func checkRouteAccess() {
+        isRouteOff = store.authorizationStatus(for: HKSeriesType.workoutRoute()) == .sharingDenied
+    }
+
+    /// The athlete may have been in Settings to let Health save routes, which adds the ones kept until then.
+    func checkRoutes() async {
+        checkRouteAccess()
+        guard phase == .idle || phase == .summary else { return }
+        await KeptRoutes.addToHealth(store)
+        if phase == .summary, isRouteKept { isRouteKept = KeptRoutes.has(forWorkoutAt: clock.start) }
     }
 
     private func attach(_ session: HKWorkoutSession) {
@@ -402,6 +423,8 @@ final class RunSession: NSObject {
                     error = String(localized: "SlopMiles stopped during your last run (\(RunFormat.clock(journal.engine.now.seconds)), \(distance.value) \(distance.unit)). Check the Fitness app to see if it was saved.")
                 }
             }
+            // Saved without its route, and stopped before that could be put aside.
+            if let journal = RunJournal.load(), journal.isRouteMissing == true { RouteLog.keep(forWorkoutAt: journal.clock.start) }
             RunJournal.delete()
             return
         }
@@ -414,6 +437,7 @@ final class RunSession: NSObject {
             watcher = journal.watcher
             savedBelt = journal.savedBelt
             hasAddedDetails = journal.hasAddedDetails
+            isRouteMissing = journal.isRouteMissing ?? false
             looksForTrack = journal.looksForTrack ?? false
             shoe = journal.shoe
         } else {
@@ -501,7 +525,7 @@ final class RunSession: NSObject {
     private func writeJournal() {
         RunJournal(
             engine: engine, strength: strength, clock: clock, watcher: watcher, savedBelt: savedBelt,
-            hasAddedDetails: hasAddedDetails, looksForTrack: looksForTrack, shoe: shoe
+            hasAddedDetails: hasAddedDetails, isRouteMissing: isRouteMissing, looksForTrack: looksForTrack, shoe: shoe
         ).save()
     }
 
@@ -739,11 +763,17 @@ final class RunSession: NSObject {
                 PhoneLink.shared.markDone(plan.id)
             }
             close()
+            if isRouteMissing {
+                RouteLog.keep(forWorkoutAt: clock.start)
+                isRouteKept = KeptRoutes.has(forWorkoutAt: clock.start)
+            }
             RunJournal.delete()
         } catch {
             self.error = error.localizedDescription
         }
         phase = .summary
+        // Health may have been allowed to save it since.
+        if isRouteKept { await checkRoutes() }
     }
 
     func discard() async {
@@ -842,10 +872,16 @@ final class RunSession: NSObject {
         }
 
         let route = RouteLog.load().filter { $0.timestamp <= end }
-        if !route.isEmpty, let series = builder.seriesBuilder(for: .workoutRoute()) as? HKWorkoutRouteBuilder {
-            for start in stride(from: 0, to: route.count, by: 500) {
-                try? await series.insertRouteData(Array(route[start..<min(start + 500, route.count)]))
-            }
+        guard !route.isEmpty else { return }
+        // It can be allowed later, so what Health won't take now isn't lost.
+        isRouteMissing = true
+        guard store.authorizationStatus(for: HKSeriesType.workoutRoute()) == .sharingAuthorized,
+              let series = builder.seriesBuilder(for: .workoutRoute()) as? HKWorkoutRouteBuilder else { return }
+        do {
+            try await series.insert(route)
+            isRouteMissing = false
+        } catch {
+            Self.log.error("Couldn't add the route: \(error)")
         }
     }
 

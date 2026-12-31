@@ -142,6 +142,10 @@ struct WatchStartScreen: View {
                 Text("Location is off, so there's no route. Turn it on for SlopMiles in the watch's Settings.")
                     .bodyFont(17).foregroundStyle(.orange)
             }
+            if starter.readiness.isRouteOff == true, starter.readiness.gps != .denied {
+                Text("Health can't save your route. On your watch, turn on Workout Routes in Settings → Health → Apps → SlopMiles.")
+                    .bodyFont(17).foregroundStyle(.orange)
+            }
         }
     }
 
