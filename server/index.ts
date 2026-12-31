@@ -182,11 +182,11 @@ import { isDemoDataAvailable } from './services/demoData.js';
 import { getLocalDateIso } from './services/weeklyCoach.js';
 import {
   applyTrainingSettings,
-  TRAINING_IMPORT_PATH,
   type TrainingHost,
   TrainingRequestError,
   trainingRoutes,
 } from './trainingRoutes.js';
+import { processDeltaSync, readSyncBlob, storeSyncBlob, SyncRequestError } from './services/sync.js';
 import { syncLiveRuns, syncMatchedRunsToReports } from './services/runSync.js';
 import {
   getSchedulerStatus,
@@ -242,15 +242,19 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', resolveTrustProxySetting());
 const APPLE_HEALTH_SYNC_PATH = '/api/apple-health/sync';
+const DELTA_SYNC_PATH = '/api/sync';
+const BLOB_PATH_RE = /^\/api\/blobs\/[a-fA-F0-9]{64}$/;
 const SHOE_IMAGE_PATH_RE = /^\/api\/shoes\/[^/]+\/image$/;
 const SHOE_UPSERT_PATH_RE = /^\/api\/shoes(?:\/[^/]+)?$/;
 const defaultJsonParser = express.json({ limit: '2mb' });
 const shoeJsonParser = express.json({ limit: '7mb' });
-// Apple Health, training and shoe (image) uploads parse their own larger bodies after authentication.
+const syncJsonParser = express.json({ limit: '50mb' });
+// Apple Health, delta sync, blob, and shoe (image) uploads parse their own larger/raw bodies after authentication.
 app.use((req, res, next) => {
   if (
     req.path === APPLE_HEALTH_SYNC_PATH ||
-    req.path === TRAINING_IMPORT_PATH ||
+    req.path === DELTA_SYNC_PATH ||
+    BLOB_PATH_RE.test(req.path) ||
     SHOE_IMAGE_PATH_RE.test(req.path) ||
     ((req.method === 'POST' || req.method === 'PUT') && SHOE_UPSERT_PATH_RE.test(req.path))
   ) {
@@ -899,13 +903,66 @@ for (const route of trainingRoutes(trainingHost)) {
   const bodyParser =
     route.path === APPLE_HEALTH_SYNC_PATH
       ? [express.json({ limit: '25mb' })]
-      : route.path === TRAINING_IMPORT_PATH
-        ? [express.json({ limit: '100mb' })]
-        : route.path.startsWith('/api/shoes')
-          ? [shoeJsonParser]
-          : [];
+      : route.path.startsWith('/api/shoes')
+        ? [shoeJsonParser]
+        : [];
   app[route.method](route.path, ...bodyParser, handler);
 }
+
+// Unified local-first delta sync (`/api/sync`) and content-addressed blobs (`/api/blobs/:hash`).
+app.post(DELTA_SYNC_PATH, syncJsonParser, (req, res) => {
+  try {
+    const result = processDeltaSync(req.body);
+    if (!req.body?.check) {
+      refreshGarminSyncScheduler();
+      refreshWeeklyScheduler();
+      refreshWorkoutReminderScheduler();
+    }
+    res.json(result);
+  } catch (err) {
+    if (err instanceof SyncRequestError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.get('/api/blobs/:hash', (req, res) => {
+  const hash = String(req.params.hash || '').trim().toLowerCase();
+  const blob = readSyncBlob(hash);
+  if (!blob) {
+    res.status(404).json({ error: 'Blob not found' });
+    return;
+  }
+  res.setHeader('Content-Type', blob.mime);
+  res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+  res.send(blob.buffer);
+});
+
+app.put(
+  '/api/blobs/:hash',
+  express.raw({ type: ['image/*', 'application/octet-stream'], limit: MAX_SHOE_IMAGE_BYTES }),
+  (req, res) => {
+    const hash = String(req.params.hash || '').trim().toLowerCase();
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+      res.status(400).json({ error: 'Binary image body is required.' });
+      return;
+    }
+    try {
+      const saved = storeSyncBlob(hash, req.body, {
+        onShoeImageLinked: (shoeId) => queueShoeCuration(shoeId),
+      });
+      res.json({ ok: true, ...saved });
+    } catch (err) {
+      if (err instanceof SyncRequestError) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+);
 
 /**
  * Stops using Garmin by switching to demo data, or in production to Apple Health, where a new

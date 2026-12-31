@@ -2,11 +2,11 @@
 
 Build a run or strength workout on your iPhone and start it on Apple Watch. That's all you need: no account, server or AI. Add more if you want it:
 
-1. **The iPhone app alone**: single workouts, saved workouts, weeks you plan yourself, and your runs, shoes and races. See [`ios/README.md`](ios/README.md).
-2. **Your own server**: the web app, Garmin Connect, and SlopMiles on several devices. See [DEPLOY.md](./DEPLOY.md).
+1. **The iPhone & iPad app alone**: single workouts, saved workouts, weeks you plan yourself, and your runs, shoes and races — stored locally in native SQLite and synced between your iPhone and iPad via private iCloud (`CKSyncEngine`). See [`ios/README.md`](ios/README.md).
+2. **Your own server**: the web app, Garmin Connect, offline-first delta sync across devices, and optional AI coaching. See [DEPLOY.md](./DEPLOY.md).
 3. **An AI coach on that server**, off until you turn it on: it reviews your weeks, plans the next ones and answers questions, using a local AI CLI (**Antigravity CLI (`agy`)**, **OpenAI Codex CLI (`codex`)**, **Claude Code (`claude`)**, or **Pi Agent (`pi`)**).
 
-You can start on the iPhone and connect a server later: the app moves your training there, and can take a copy back when you disconnect.
+You can start on iPhone and iPad with iCloud and connect a server later: the app syncs your local database with the server without erasing local storage, and keeps everything locally if you ever disconnect.
 
 ## Features
 

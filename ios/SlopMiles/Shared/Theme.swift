@@ -185,6 +185,8 @@ extension ThemeColorID {
     /// Puts this color's icon on the Home Screen. iOS tells the user when it changes. If it can't
     /// change now, the next time the app comes to the front tries again.
     func useAppIcon() async {
+        // Alternate-icon XPC deadlocks LaunchServices on headless simulator test hosts.
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         let app = UIApplication.shared
         guard app.supportsAlternateIcons, app.alternateIconName != appIconName else { return }
         try? await app.setAlternateIconName(appIconName)

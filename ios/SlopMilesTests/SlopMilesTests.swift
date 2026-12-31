@@ -7,7 +7,7 @@ import UIKit
 struct APIContractTests {
     @Test func decodesServerMeta() throws {
         let json = """
-        {"app":"slopmiles","apiVersion":3,"minSupportedApiVersion":3,"authRequired":true,
+        {"app":"slopmiles","apiVersion":4,"minSupportedApiVersion":3,"authRequired":true,
          "authMethods":["cookie","bearer"],"serverTime":"2026-12-12T15:04:05.000Z"}
         """
         let meta = try JSONDecoder().decode(ServerMeta.self, from: Data(json.utf8))

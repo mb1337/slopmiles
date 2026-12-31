@@ -28,13 +28,15 @@ nonisolated struct RacePrediction: Decodable, Sendable, Hashable, Identifiable {
 }
 
 /// One change to the athlete's VDOT. `value` is nil when the athlete cleared it.
-nonisolated struct VdotHistoryEntry: Decodable, Sendable, Hashable, Identifiable {
+nonisolated struct VdotHistoryEntry: Codable, Sendable, Hashable, Identifiable {
     var id: String
     var recordedAt: String
     var setBy: String
     var value: Double?
+    var source: String?
     var detail: String?
     var effortDate: String?
+    var runId: String?
 }
 
 /// Predictions and suggestions for one race.

@@ -1,6 +1,6 @@
 # SlopMiles for iOS and iPadOS
 
-A native SwiftUI app for iPhone, iPad and Apple Watch. On its own it builds workouts, starts them on your watch, plans your weeks if you want, and keeps your run history, shoes and races. Connected to a self-hosted SlopMiles server, it adds an AI coach, the web app, Garmin and more than one device. It talks to the same `/api` routes as the web app with a bearer token, following the contract in [`MOBILE_API.md`](../MOBILE_API.md). Without a server, the app runs the same training code itself (see [The engine on the phone](#the-engine-on-the-phone)).
+A native SwiftUI app for iPhone, iPad and Apple Watch. On its own it stores everything in a local App Group SQLite database (`slopmiles.db` + backup-excluded `health_cache.db`), builds workouts, starts them on Apple Watch, plans your weeks, tracks your runs, shoes, courses and races, and syncs between your iPhone and iPad via your private iCloud database (`CKSyncEngine`). Connected to a self-hosted SlopMiles server, it switches cleanly to server delta sync (`POST /api/sync`) while staying fully offline-capable, adding an AI coach, the web app, and Garmin Connect.
 
 ## Features
 
@@ -16,13 +16,13 @@ A new install opens on **Workouts**, with no account and nothing to set up.
 - **Apple Health**: turn on **Use Apple Health** in Settings → Health & Watch, and your runs and strength workouts show up with their stats, splits and maps, and check off what you planned. Until runs come in, you check them off by hand.
 - **Races**, VDOT and fitness trends, your **shoe rotation** and your **tracks and courses** work as they do with a server, and so do the widgets and the watch app.
 - **Reminders** (Settings → Reminders) are notifications that iOS shows at the time you choose before a workout.
-- **Your data stays on the iPhone** and is part of its backups. What came from Apple Health is left out of them, and read again after you restore one.
+- **Local-first storage & iCloud sync**: your plans, saved workouts, shoes (with content-addressed photos), courses, races, VDOT, and run overlays live in a native SQLite database inside the shared App Group container (`slopmiles.db`, backed up by iOS) and sync between iPhone and iPad via Apple's private CloudKit (`CKSyncEngine`). Lightweight activity and daily-metric summaries sync from iPhone to iPad via `TelemetryZone`, while GPS routes and raw 1 Hz time series stay strictly in Apple Health (and out of iOS backups in `health/health_cache.db`).
 
-### Moving to a server and back
+### Connecting a server and disconnecting
 
-When you connect to a server (Settings → AI Coach, or a pairing link), the app first shows what will move: your weeks, saved workouts, races, shoes with their photos, courses, run notes and corrections, and VDOT. If the server already has another plan for a week, it keeps its own, and the app says so before anything happens. Your settings move only where the server has none. The training is removed from the iPhone once the server has all of it, so if the connection breaks, just try again. Apple Health is then uploaded to the server if you had it on, unless another device already does that.
+When you connect to a server (Settings → AI Coach, or a pairing link), the app runs a dry-run sync check (`POST /api/sync` with `check: true`) to preview your local data and any date conflicts with coach plans on the server. Confirming merges your training with the server and switches sync exclusively from iCloud to the server — **keeping your local SQLite database intact for offline access**, and posting a notice in iCloud so an iPad can prompt you to pair with the same server instead of diverging.
 
-**Sign Out** (or **Disconnect**) in Settings → Connection offers **Keep a Copy on This iPhone**, to go on without the server. Chats, roadmaps, what the coach remembers and runs from Garmin stay on the server. If your sign-in runs out, the app asks you to pair again. Choosing **Use Without a Server** there starts empty, and says so first.
+**Disconnect** in Settings → Connection lets you **Keep Training on This Device** (instant, switches cleanly back to local SQLite + iCloud sync with no export/import round-trip) or **Disconnect & Clear This Device**.
 
 ### With a server
 
@@ -91,17 +91,20 @@ AI CLI binary paths stay in the web app.
 
 The web app uses Fredoka, Plus Jakarta Sans, and JetBrains Mono. The app uses their system fallbacks instead (SF Pro Rounded, SF Pro, and SF Mono), so no font files are bundled.
 
-## The engine on the phone
+## Local-first SQLite & Sync Architecture
 
-Without a server, `APIClient` sends its requests to `TrainingEngine` instead of the network. It runs `SlopMiles/Engine/engine.js` in JavaScriptCore, off the main thread, on a SQLite database in Application Support. That script is the server's own training API (`server/trainingRoutes.ts` and `server/db.ts`), so plans, matching, fitness and VDOT follow the same rules in both places. Requests that need a server (the coach, Garmin, push, sign-in) get a 404.
+The iOS app uses a zero-dependency native Swift SQLite layer (`SlopMilesShared/SQLiteConnection.swift`, `SlopMiles/Storage/LocalDatabase.swift`, `LocalTrainingStore.swift`, `LocalHealthAnalytics.swift`) directly inside the shared App Group container so the app, Widgets (`WidgetDatabaseReader`), Siri Intents, and background HealthKit delivery share one always-local store:
 
-The script is generated and committed. After changing the training API, the database or anything they use, run `npm run engine:ios` in the repository's root. `npm test` fails while it's out of date.
+- `slopmiles.db` (backed up): normalized Tier 1 tables (`planned_workouts`, `saved_workouts`, `recent_workouts`, `shoes`, `courses`, `races`, `vdot_entries`, `run_shoes`, `run_notes`, `run_corrections`, `athlete_settings`), cached Tier 3 coach artifacts (`weekly_reviews`, `assessments`, `roadmaps`, `coach_memories`, chats), and sync metadata (`pending_tombstones`, `cloudkit_record_meta`, `sync_meta`).
+- `health/health_cache.db` (excluded from backup): lightweight `activities`, optional `activity_series`, normalized `daily_metrics`, and derived `workout_matches`.
+- `blobs/<sha256>.jpg`: content-addressed shoe photo cache synced via CloudKit `CKAsset` or server `/api/blobs/:hash`.
+- `SyncCoordinator` enforces one active sync transport at a time: `.icloud` (`CloudKitSyncBackend` over `CKSyncEngine`) when standalone, or `.server(URL)` (`ServerSyncBackend` over `POST /api/sync`) when paired.
 
 ## Requirements
 
 - Xcode 27.2 or later (Swift 6.4, iOS 27 SDK)
 - iOS or iPadOS 26.0 or later, and watchOS 26.0 or later for the watch app
-- A SlopMiles server with `API_VERSION` 3
+- A SlopMiles server with `API_VERSION` 4 for delta sync (v3 servers still work with legacy REST routes)
 
 ## Build and run
 
@@ -170,7 +173,8 @@ If the token is revoked (in the web app's **Settings → Connection** or with `n
 | Folder | Contents |
 | --- | --- |
 | `SlopMiles/App` | App entry and `AppDelegate` (APNs token, notification taps), `AppModel` (discovery, pairing, sign-out), `AppSession` (signed-in data), `MainTabView` and `AppSidebar` (tabs, and iPad's sidebar and menu bar commands), `CoachStore` (chat), `PushStore` (this server's notifications), `WidgetSync` (publishes the widget snapshots), `TrainingMove` (copies training between this phone and a server) |
-| `SlopMiles/Engine` | `TrainingEngine`, `TrainingStore`, and bundled `engine.js` (runs `server/trainingRoutes.ts` and `server/db.ts` in JavaScriptCore on local SQLite when no server is connected) |
+| `SlopMiles/Storage` | `LocalDatabase` (App Group SQLite + backup-excluded `health_cache.db` + SHA-256 `blobs/`), `LocalTrainingStore` (native Swift domain repository), `LocalHealthAnalytics` (VDOT, TRIMP, HR zones, splits) |
+| `SlopMiles/Sync` | `SyncCoordinator` (mutually exclusive iCloud vs Server transport), `CloudKitSyncBackend` (`CKSyncEngine` with `TrainingZone` + `TelemetryZone`), `ServerSyncBackend` (`POST /api/sync` + `/api/blobs/:hash`), `SyncModels` |
 | `SlopMiles/Notifications` | `PushRegistrar` (permission, device token, tapped-notification routes) and APNs environment detection |
 | `SlopMiles/Networking` | `APIClient` (one method per endpoint), `APIError`, Keychain storage |
 | `SlopMiles/Models` | `Codable` mirrors of the types in `shared/types.ts` that the app uses |

@@ -214,7 +214,11 @@ nonisolated final class StubServer: @unchecked Sendable {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubProtocol.self]
         let client = APIClient(baseURL: url, token: "test", session: URLSession(configuration: configuration))
-        return (AppSession(client: client, onAuthLost: {}), server)
+        let dbFolder = FileManager.default.temporaryDirectory.appendingPathComponent("slopmiles-session-\(UUID().uuidString)", isDirectory: true)
+        let db = LocalDatabase(folder: dbFolder)
+        let store = LocalTrainingStore(db: db)
+        let sync = SyncCoordinator(store: store)
+        return (AppSession(client: client, localStore: store, sync: sync, onAuthLost: {}), server)
     }
 
     init(host: String) { Self.lock.withLock { Self.servers[host] = self } }

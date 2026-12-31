@@ -93,6 +93,8 @@ final class AppSession {
 
     /// The athlete's own workouts, to start any day.
     let library: WorkoutLibrary
+    let localStore: LocalTrainingStore
+    let sync: SyncCoordinator
     let coach: CoachStore
     /// Apple Health uploads from this phone.
     let health: HealthSyncController
@@ -111,13 +113,17 @@ final class AppSession {
     init(
         client: APIClient,
         library: WorkoutLibrary? = nil,
+        localStore: LocalTrainingStore = .shared,
+        sync: SyncCoordinator = .shared,
         health: HealthSyncController? = nil,
         watch: WatchWorkoutController? = nil,
         onAuthLost: @escaping () -> Void
     ) {
         self.client = client
+        self.localStore = localStore
+        self.sync = sync
         self.onAuthLost = onAuthLost
-        self.library = library ?? WorkoutLibrary(file: .temporaryDirectory.appending(path: "\(UUID().uuidString).json"))
+        self.library = library ?? WorkoutLibrary(db: localStore.db)
         self.coach = CoachStore()
         self.health = health ?? HealthSyncController(serverURL: client.baseURL)
         self.watch = watch ?? WatchWorkoutController(serverURL: client.baseURL)
@@ -126,7 +132,10 @@ final class AppSession {
         self.health.session = self
         push.session = self
         self.library.onChange = { [weak self] in self?.updateWatch() }
-        // Without a server, the phone's own file is the only place for them.
+        self.sync.onDidApplyRemoteChanges = { [weak self] in
+            await self?.reloadFromLocalStore()
+        }
+        // Without a server, local SQLite + CloudKit is the sole store.
         if isLocal {
             self.library.disconnect()
             return
@@ -138,8 +147,8 @@ final class AppSession {
         ))
     }
 
-    /// No server: training is kept on this phone.
-    var isLocal: Bool { client.engine != nil }
+    /// No server: training is kept in local SQLite and synced via iCloud CloudKit.
+    var isLocal: Bool { client.localStore != nil }
 
     /// Whether an AI coach writes plans and reviews. Servers from before it could be turned off have one.
     var hasCoach: Bool {
@@ -247,9 +256,9 @@ final class AppSession {
         ))
     }
 
-    /// Checks whether local health data started empty (e.g. after backup restore) before starting HealthKit sync.
+    /// Checks whether local health cache started empty (e.g. after backup restore) before starting HealthKit sync.
     func startHealth() async {
-        if let engine = client.engine, (try? await engine.takeLostHealthData()) == true {
+        if let store = client.localStore, (try? await store.db.takeHealthStartedEmpty()) == true {
             health.forgetProgress()
         }
         health.start()
@@ -312,7 +321,15 @@ final class AppSession {
     func refreshAll(includeRunsAndReports: Bool = true) async {
         refreshCount += 1
         defer { refreshCount -= 1 }
-        if isLocal { await preparePhone() }
+        if isLocal {
+            await preparePhone()
+            _ = await sync.syncNow()
+        } else {
+            // Instant offline-first hydration from local App Group SQLite before network calls complete.
+            if !hasLoadedReports { await reloadFromLocalStore() }
+            _ = await sync.syncNow()
+        }
+        await library.reloadFromDatabase()
         library.sync()
         async let meta: Void = checkCompatibility()
         async let settings: Void = loadSettings()
@@ -332,24 +349,70 @@ final class AppSession {
         rebuildTrainingWeeks()
     }
 
+    /// Reloads UI state directly from local SQLite (used on offline startup and after iCloud/Server delta sync).
+    func reloadFromLocalStore() async {
+        do {
+            let localSettings = try await localStore.loadSettings(isServerConnected: !isLocal)
+            if settings == nil || isLocal { apply(localSettings) }
+            let localReports = try await localStore.loadReports()
+            if !localReports.isEmpty || isLocal {
+                reports = localReports
+                hasLoadedReports = true
+            }
+            let localRuns = try await localStore.loadRuns()
+            if !localRuns.runs.isEmpty || isLocal {
+                runs = localRuns.runs
+                adHocStrength = localRuns.adHocStrength ?? []
+                hasLoadedRuns = true
+            }
+            let localRaces = try await localStore.loadRaces()
+            if !localRaces.isEmpty || isLocal {
+                races = localRaces
+                hasLoadedRaces = true
+            }
+            let localShoes = try await localStore.loadShoes()
+            if !localShoes.isEmpty || isLocal {
+                hasLoadedShoes = true
+                shoes = localShoes
+            }
+            let localCourses = try await localStore.loadCourses()
+            if !localCourses.isEmpty || isLocal {
+                courses = localCourses
+            }
+            let localRoadmaps = try await localStore.loadRoadmapsAndAssessments()
+            if !localRoadmaps.roadmaps.isEmpty || !localRoadmaps.assessments.isEmpty {
+                roadmaps = localRoadmaps.roadmaps
+                roadmapAssessments = localRoadmaps.assessments
+                hasLoadedRoadmaps = true
+            }
+            if let localFitness = try? await localStore.loadFitness() {
+                fitness = localFitness
+                publishFitnessSnapshot()
+            }
+            await library.reloadFromDatabase()
+            rebuildTrainingWeeks()
+        } catch {
+            // Non-fatal: server refresh or local error handling will surface issues if needed.
+        }
+    }
+
     /// Without a server, days follow the phone's time zone, and the app starts with its region's units.
     private func preparePhone() async {
         do {
-            guard let engine = client.engine else { return }
-            if try await engine.takeLostHealthData() { health.forgetProgress() }
+            guard let store = client.localStore else { return }
+            if try await store.db.takeHealthStartedEmpty() { health.forgetProgress() }
             var current = try await client.settings()
             if current.schedule.timezone != TimeZone.current.identifier {
                 current = try await client.setTimeZone(TimeZone.current.identifier)
             }
             if !current.onboardingCompleted {
-                // A new database, which has nothing of the athlete's yet.
                 var athlete = current.athlete
                 athlete.units = Locale.current.measurementSystem == .metric ? .km : .mi
                 _ = try await client.updateAppearance(.init(themeColor: theme))
                 current = try await client.updateSettings(SettingsPatch(athlete: athlete, onboardingCompleted: true)).settings
             }
             apply(current)
-            localProblem = await engine.problem
+            localProblem = await store.db.problem
         } catch {
             localProblem = error.localizedDescription
         }
@@ -739,17 +802,17 @@ final class AppSession {
         guard let status = try? await call({ try await $0.schedulerStatus() }) else { return }
         generationJob = status.isRunningNow ? status.activeJob : nil
         usageLimitRetryAt = status.usageLimitRetryAt
-        if status.isRunningNow { watchGeneration() }
+        if status.isRunningNow { watchGeneration(initialJob: status.activeJob) }
     }
 
     /// Polls the scheduler while the server's AI coach amends or generates a plan, then reloads.
-    func watchGeneration() {
+    func watchGeneration(initialJob: ActiveGenerationJob? = nil) {
         guard generationWatcher == nil else { return }
         generationWatcher = Task { [weak self] in
             // Once cancelled, `generationWatcher` is already nil or a newer watcher.
             defer { if !Task.isCancelled { self?.generationWatcher = nil } }
             let started = Date.now
-            var watchedJob: ActiveGenerationJob?
+            var watchedJob: ActiveGenerationJob? = initialJob
             var finished: CompletedGenerationJob?
             // Give the job up to a minute to show up, then follow it for at most 20 minutes.
             while !Task.isCancelled, Date.now.timeIntervalSince(started) < 20 * 60 {

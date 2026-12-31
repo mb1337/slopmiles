@@ -32,7 +32,6 @@ import {
 } from '../shared/workoutTemplates.js';
 import { getLocalDateIso, isValidIsoDate } from '../shared/workoutUtils.js';
 import {
-  checkTrainingImport,
   deleteAllAppleHealthData,
   deleteCourse,
   deleteRace,
@@ -41,7 +40,6 @@ import {
   deleteSavedWorkout,
   deleteShoe,
   deleteWeeklyReport,
-  exportTraining,
   getAppleHealthStatus,
   getAppSettings,
   getAthleteProfile,
@@ -58,7 +56,6 @@ import {
   getShoeById,
   getSyncedRunById,
   getWeeklyReportById,
-  importTraining,
   listCourses,
   listRaces,
   listRunCorrections,
@@ -91,7 +88,6 @@ import {
   saveThemeMode,
   setRunShoe,
   setShoeImageMeta,
-  TrainingImportError,
   updateWorkoutCompletion,
 } from './db.js';
 import {
@@ -156,9 +152,6 @@ export interface TrainingRoute {
   path: string;
   handle(req: TrainingRequest): TrainingResponse | Promise<TrainingResponse>;
 }
-
-/** Takes a large body. */
-export const TRAINING_IMPORT_PATH = '/api/import';
 
 /** A request that can't be done, with the status and message to answer. */
 export class TrainingRequestError extends Error {
@@ -829,26 +822,6 @@ export function trainingRoutes(host: TrainingHost): TrainingRoute[] {
   del('/api/reports/:id', ({ params }) => {
     if (!deleteWeeklyReport(params.id)) throw missing('Report not found');
     return { body: { ok: true } };
-  });
-
-  // Moving training between the iPhone app and a server. The app passes one's answer on to the other.
-  get('/api/export', () => ({ body: exportTraining() }));
-
-  // `?check=1` says what would happen, and changes nothing.
-  post(TRAINING_IMPORT_PATH, ({ query, body }) => {
-    try {
-      if (query.check === '1') return { body: checkTrainingImport(body) };
-      const result = importTraining(body);
-      host.dataSourceChanged?.();
-      host.scheduleChanged?.();
-      host.remindersChanged?.();
-      // Runs may be here already.
-      syncMatchedRunsToReports({ reportLimit: -1 });
-      return { body: result };
-    } catch (err) {
-      if (err instanceof TrainingImportError) throw bad(err.message);
-      throw err;
-    }
   });
 
   // Plan by hand: put workouts on days, move and clear them (shared/planEditing.ts)

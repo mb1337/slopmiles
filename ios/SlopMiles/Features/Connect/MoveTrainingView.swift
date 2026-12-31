@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Between signing in to a server and using it: what moves there from this phone.
+/// Shown between pairing with a server and activating server sync when this device already has
+/// local training data in SQLite.
 struct MoveTrainingView: View {
     let move: AppModel.PendingMove
 
@@ -11,9 +12,9 @@ struct MoveTrainingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Move your training to \(move.host)?")
+                Text("Sync your training with \(move.host)?")
                     .displayFont(20)
-                Text("The server keeps it from now on, for this \(UIDevice.current.model) and the web app. It's removed from this \(UIDevice.current.model) once the server has all of it. When you disconnect, you can take a copy back.")
+                Text("Your training stays stored locally on this \(UIDevice.current.model) for offline access and syncs with the server for the AI coach, web app, and your other devices. iCloud sync pauses while connected to a server.")
                     .bodyFont(14)
                     .foregroundStyle(SlopTheme.secondary)
             }
@@ -25,7 +26,7 @@ struct MoveTrainingView: View {
                         .bodyFont(14, weight: .semibold)
                         .foregroundStyle(SlopTheme.ink)
                 }
-                Text("Runs come from Apple Health again, if it's on.")
+                Text("Apple Health runs upload automatically if Health sync is enabled.")
                     .bodyFont(12)
                     .foregroundStyle(SlopTheme.muted)
             }
@@ -55,7 +56,7 @@ struct MoveTrainingView: View {
                 } label: {
                     HStack(spacing: 6) {
                         if model.isMoving { ProgressView().tint(.white) }
-                        Text(model.isMoving ? "Moving…" : "Move and Connect")
+                        Text(model.isMoving ? "Syncing…" : "Sync and Connect")
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -69,31 +70,36 @@ struct MoveTrainingView: View {
     }
 
     private var items: [String] {
-        func count(_ kind: String) -> Int { move.result.counts[kind] ?? 0 }
-        let weeks = max(0, count("weeks") - move.result.keptWeeks.count), races = count("races"), shoes = count("shoes"), courses = count("courses")
-        let notes = count("runNotes") + count("runCorrections"), saved = move.savedWorkouts
-        return [
-            weeks == 0 ? nil : weeks == 1 ? String(localized: "1 planned week") : String(localized: "\(weeks) planned weeks"),
-            saved == 0 ? nil : saved == 1 ? String(localized: "1 saved workout") : String(localized: "\(saved) saved workouts"),
-            races == 0 ? nil : races == 1 ? String(localized: "1 race") : String(localized: "\(races) races"),
-            shoes == 0 ? nil : shoes == 1 ? String(localized: "1 pair of shoes") : String(localized: "\(shoes) pairs of shoes"),
-            courses == 0 ? nil : courses == 1 ? String(localized: "1 track or course") : String(localized: "\(courses) tracks and courses"),
-            notes == 0 ? nil : notes == 1 ? String(localized: "1 run note or correction") : String(localized: "\(notes) run notes and corrections"),
-            count("vdot") == 0 ? nil : String(localized: "Your VDOT"),
+        [
+            move.plannedWorkouts == 0 ? nil : move.plannedWorkouts == 1
+                ? String(localized: "1 planned workout")
+                : String(localized: "\(move.plannedWorkouts) planned workouts"),
+            move.savedWorkouts == 0 ? nil : move.savedWorkouts == 1
+                ? String(localized: "1 saved workout")
+                : String(localized: "\(move.savedWorkouts) saved workouts"),
+            move.races == 0 ? nil : move.races == 1
+                ? String(localized: "1 race")
+                : String(localized: "\(move.races) races"),
+            move.shoes == 0 ? nil : move.shoes == 1
+                ? String(localized: "1 pair of shoes")
+                : String(localized: "\(move.shoes) pairs of shoes"),
+            move.courses == 0 ? nil : move.courses == 1
+                ? String(localized: "1 track or course")
+                : String(localized: "\(move.courses) tracks and courses"),
+            move.notesAndCorrections == 0 ? nil : move.notesAndCorrections == 1
+                ? String(localized: "1 run note or correction")
+                : String(localized: "\(move.notesAndCorrections) run notes and corrections"),
+            !move.hasVdot ? nil : String(localized: "Your VDOT"),
         ].compactMap(\.self)
     }
 
     private var notices: [String] {
-        let weeks = move.result.keptWeeks
-        let others = move.result.kept.values.reduce(0, +)
-        let days = weeks.map(DateFormatting.monthDay).formatted(.list(type: .and))
+        let planConflicts = move.conflicts.filter { $0.entityType == .plannedWorkout }
+        let dates = planConflicts.compactMap(\.date).sorted().map(DateFormatting.monthDay).formatted(.list(type: .and))
         return [
-            weeks.isEmpty ? nil : weeks.count == 1
-                ? String(localized: "The server already has another plan for the week of \(days). It keeps that one, and the one on this \(UIDevice.current.model) is removed.")
-                : String(localized: "The server already has other plans for the weeks of \(days). It keeps those, and the ones on this \(UIDevice.current.model) are removed."),
-            others == 0 ? nil : others == 1
-                ? String(localized: "One other item is different on the server, which keeps its own version.")
-                : String(localized: "\(others) other items are different on the server, which keeps its own versions."),
+            planConflicts.isEmpty ? nil : planConflicts.count == 1
+                ? String(localized: "The server already has a coach-planned workout on \(dates), which will be kept.")
+                : String(localized: "The server already has coach-planned workouts on \(dates), which will be kept."),
         ].compactMap(\.self)
     }
 }

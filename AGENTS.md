@@ -7,7 +7,7 @@
 
 ## Native Client API Compatibility
 - A native companion app consumes `/api` with `Authorization: Bearer <token>` (contract: `MOBILE_API.md`). Keep every `/api` route working for bearer-authenticated requests; never make one depend on cookies, `Origin`, or browser-only headers.
-- The iPhone app without a server runs `server/trainingRoutes.ts` and `server/db.ts` itself, in JavaScriptCore. After changing them or anything they use, run `npm run engine:ios` and commit `ios/SlopMiles/Engine/engine.js`. Keep Node modules, the coach and Garmin out of them: `server/trainingRoutes.ts` calls those through `TrainingHost`.
+- The iOS app (`ios/SlopMiles`) is local-first: it keeps its own native Swift SQLite database (`ios/SlopMilesShared/SQLiteConnection.swift`, `ios/SlopMiles/Storage/LocalDatabase.swift`, `LocalTrainingStore.swift`) inside the App Group container (`slopmiles.db` backed up + `health/health_cache.db` excluded from backup + content-addressed `blobs/`). Without a server it syncs iPhone ↔ iPad via CloudKit (`CKSyncEngine`); when paired with a server it switches mutually exclusively to server delta sync (`POST /api/sync` + `/api/blobs/:hash`, contract in `shared/sync.ts`).
 - When a change to an `/api` response shape or endpoint would break an older native client (renamed/removed fields, changed semantics), bump `API_VERSION` in `shared/apiVersion.ts` and update `MOBILE_API.md`. Additive changes need no bump.
 
 ## Hit Every Surface

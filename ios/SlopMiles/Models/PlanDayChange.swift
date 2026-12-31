@@ -8,11 +8,11 @@ nonisolated struct PlanDayChange: Encodable, Sendable, Hashable {
     }
 
     var date: String
-    private var clears = false
-    private var from: String?
-    private var workout = Part.keep
-    private var strength = Part.keep
-    private var editing: String?
+    var clears = false
+    var from: String?
+    var workout = Part.keep
+    var strength = Part.keep
+    var editing: String?
 
     /// Leaves nothing on the day.
     static func clear(_ date: String) -> PlanDayChange {

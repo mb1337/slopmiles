@@ -152,6 +152,8 @@ export interface Shoe {
   retiredAt?: string;
   hasImage: boolean;
   imageUpdatedAt?: string;
+  /** SHA-256 hex digest of the stored image file for content-addressed blob sync (`/api/blobs/:hash`). */
+  imageHash?: string;
   notes?: string;
   /** The shoe's most distinctive color as `#rrggbb`, picked from its photo or by the athlete. */
   accentColor?: string;
@@ -784,6 +786,7 @@ export interface RaceEvent {
   finishRunId?: string;
   notes?: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 /** What the current VDOT and the logged runs say about one race. */

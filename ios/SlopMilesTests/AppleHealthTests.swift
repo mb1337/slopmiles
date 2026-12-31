@@ -666,7 +666,7 @@ private actor MockHealthServer {
         case ("GET", "/api/scheduler/status"):
             return (200, #"{"cronExpression":"0 18 * * 0","enabled":true,"isRunningNow":false,"recentLogs":[]}"#)
         case ("GET", "/api/meta"):
-            return (200, #"{"app":"slopmiles","apiVersion":3,"minSupportedApiVersion":3,"authRequired":false,"authMethods":[],"serverTime":"2026-12-12T00:00:00Z"}"#)
+            return (200, #"{"app":"slopmiles","apiVersion":4,"minSupportedApiVersion":3,"authRequired":false,"authMethods":[],"serverTime":"2026-12-12T00:00:00Z"}"#)
         case ("GET", "/api/coach/chat"):
             return (200, #"{"activeSessionId":"s1","messages":[],"sessions":[],"memories":[]}"#)
         case ("GET", "/api/settings"):

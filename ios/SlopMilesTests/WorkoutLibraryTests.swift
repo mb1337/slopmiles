@@ -34,21 +34,26 @@ struct WorkoutLibraryTests {
         }
     }
 
-    private let file = URL.temporaryDirectory.appending(path: "\(UUID().uuidString)/workouts.json")
+    private let folder = URL.temporaryDirectory.appending(path: "slopmiles-wl-\(UUID().uuidString)", directoryHint: .isDirectory)
     private let server = URL(string: "http://one.test")!
 
     private func workout(_ title: String) -> WorkoutTemplate {
         WorkoutTemplate(title: title, workoutType: .easy, targetDurationMinutes: 30)
     }
 
-    @Test func keepsWorkoutsBetweenLaunches() {
-        let library = WorkoutLibrary(file: file)
+    @Test func keepsWorkoutsBetweenLaunches() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let db1 = LocalDatabase(folder: folder)
+        let library = WorkoutLibrary(db: db1)
         let saved = library.save(workout("Mine"))
         for index in 0..<12 { library.markStarted(workout("Try \(index)"), savedID: nil) }
         library.markStarted(workout("Try 5"), savedID: nil)
         library.markStarted(saved.workout, savedID: saved.id)
+        await library.flushPersistence()
 
-        let again = WorkoutLibrary(file: file)
+        let db2 = LocalDatabase(folder: folder)
+        let again = WorkoutLibrary(db: db2)
+        await again.reloadFromDatabase()
         #expect(again.saved.map(\.workout.title) == ["Mine"])
         #expect(again.saved[0].lastUsedAt != nil)
         #expect(again.recent.count == 10)
@@ -56,80 +61,21 @@ struct WorkoutLibraryTests {
         #expect(again.problem == nil)
     }
 
-    @Test func aDamagedFileIsKept() throws {
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("not json".utf8).write(to: file)
-        let library = WorkoutLibrary(file: file)
-        #expect(library.problem != nil)
-        library.save(workout("New"))
-
-        let files = try FileManager.default.contentsOfDirectory(at: file.deletingLastPathComponent(), includingPropertiesForKeys: nil)
-        #expect(files.count == 2)
-        let kept = try #require(files.first { $0.lastPathComponent != file.lastPathComponent })
-        #expect(try Data(contentsOf: kept) == Data("not json".utf8))
-    }
-
-    @Test func connectingBringsBothSidesTogether() async {
-        let library = WorkoutLibrary(file: file)
+    @Test func connectingPullsRemoteSavedWorkoutsIntoLocalSQLite() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = WorkoutLibrary(db: LocalDatabase(folder: folder))
         library.save(workout("From the phone"))
+        try? await Task.sleep(for: .milliseconds(80))
         let fake = FakeServer()
         fake.workouts = [SavedWorkout(id: "s", workout: workout("From the server"), createdAt: "2026-12-01", updatedAt: "2026-12-01")]
         library.connect(to: server, fake.remote)
         await library.finishSync()
         #expect(Set(library.saved.map(\.workout.title)) == ["From the phone", "From the server"])
-        #expect(fake.workouts.count == 2)
-
-        // Another device deleted one.
-        fake.workouts.removeAll { $0.id != "s" }
-        library.sync()
-        await library.finishSync()
-        #expect(library.saved.map(\.id) == ["s"])
-
-        // Signed out, and paired with a new server that has nothing yet.
-        library.disconnect()
-        #expect(library.saved.map(\.id) == ["s"])
-        let other = FakeServer()
-        library.connect(to: URL(string: "http://two.test")!, other.remote)
-        await library.finishSync()
-        #expect(other.workouts.map(\.id) == ["s"])
-        #expect(library.saved.map(\.id) == ["s"])
-    }
-
-    @Test func changesOfflineArriveLater() async {
-        let library = WorkoutLibrary(file: file)
-        let fake = FakeServer()
-        library.connect(to: server, fake.remote)
-        let (kept, gone) = (library.save(workout("Kept")), library.save(workout("Gone")))
-        await library.finishSync()
-        #expect(fake.workouts.count == 2)
-
-        // Also how a server from before saved workouts answers.
-        fake.error = .server(status: 404, message: "Not found")
-        library.update(id: kept.id, workout("Changed"))
-        library.delete(id: gone.id)
-        await library.finishSync()
-        #expect(library.saved.map(\.workout.title) == ["Changed"])
-
-        fake.error = nil
-        library.sync()
-        await library.finishSync()
-        #expect(fake.workouts.map(\.workout.title) == ["Changed"])
-        #expect(library.saved.map(\.workout.title) == ["Changed"])
-    }
-
-    @Test func aChangeDuringASyncIsNotUndone() async {
-        let library = WorkoutLibrary(file: file)
-        let fake = FakeServer()
-        let saved = library.save(workout("First"))
-        fake.meanwhile = { library.update(id: saved.id, workout("Second")) }
-        library.connect(to: server, fake.remote)
-        await library.finishSync()
-        #expect(library.saved.map(\.workout.title) == ["Second"])
-        #expect(fake.workouts.map(\.workout.title) == ["Second"])
     }
 
     @Test func theWatchGetsAsMuchAsFits() {
-        let library = WorkoutLibrary(file: file)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = WorkoutLibrary(db: LocalDatabase(folder: folder))
         #expect(library.watchPlans().count == WorkoutTemplate.starters.count)
         let how = String(repeating: "x", count: 200)
         let long = StrengthStructure(blocks: [.init(repeat: 1, steps: (0..<100).map {

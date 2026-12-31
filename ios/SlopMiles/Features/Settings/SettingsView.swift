@@ -355,6 +355,9 @@ private struct ConnectionPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
+            if session.isLocal {
+                ICloudSyncSection()
+            }
             AppleHealthSection()
             AppleWatchSection()
             if !session.isLocal {
@@ -440,18 +443,76 @@ private struct SignOutDialog: ViewModifier {
             isPresented: $isPresented,
             titleVisibility: .visible
         ) {
-            Button("Keep a Copy on This \(UIDevice.current.model)") {
+            Button("Keep Training on This \(UIDevice.current.model)") {
                 Task {
-                    await $error.capture("Couldn't copy your training") { try await model.signOutKeepingCopy() }
+                    await $error.capture("Couldn't disconnect cleanly") { try await model.signOutKeepingCopy() }
                 }
             }
-            Button(signInDisabled ? "Just Disconnect" : "Just Sign Out", role: .destructive) {
-                Task { await model.signOut() }
+            Button(signInDisabled ? "Disconnect & Clear This \(UIDevice.current.model)" : "Sign Out & Clear This \(UIDevice.current.model)", role: .destructive) {
+                Task { await model.signOut(clearLocalData: true) }
             }
         } message: {
             Text(signInDisabled
-                ? "Everything stays on the server. A copy lets you go on here without it: your plans, races, shoes, notes and settings, with runs from Apple Health. Chats, roadmaps and Garmin runs aren't copied. To connect again, you only need the server's address."
-                : "Everything stays on the server. A copy lets you go on here without it: your plans, races, shoes, notes and settings, with runs from Apple Health. Chats, roadmaps and Garmin runs aren't copied. To pair again, you'll need a new login code.")
+                ? "Everything stays on the server. Keeping your training switches this \(UIDevice.current.model) back to local storage with iCloud sync across your Apple devices. To connect again, you only need the server's address."
+                : "Everything stays on the server. Keeping your training switches this \(UIDevice.current.model) back to local storage with iCloud sync across your Apple devices. To pair again, you'll need a new login code.")
+        }
+    }
+}
+
+// MARK: - iCloud Sync (Local Mode)
+
+private struct ICloudSyncSection: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.slop) private var theme
+
+    var body: some View {
+        SettingsSection(
+            String(localized: "iCloud Sync"),
+            subtitle: String(localized: "Keeps your planned workouts, saved workouts, shoes, courses, races, and run summaries in sync between your iPhone and iPad using your private iCloud database. GPS routes stay in Apple Health."),
+            showsRule: false
+        ) {
+            if let notice = model.sync.movedToServerNotice {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Your \(notice.deviceName) connected to \(notice.host)", systemImage: "server.rack")
+                        .labelStyle(TightLabelStyle(iconColor: Hue.amber.strongText))
+                        .bodyFont(13, weight: .semibold)
+                    Text("Pair this \(UIDevice.current.model) with the same server to stay in sync with it, or dismiss to keep using iCloud on this device.")
+                        .bodyFont(12)
+                        .foregroundStyle(SlopTheme.secondary)
+                    HStack(spacing: 8) {
+                        Button("Connect to Server") { model.showsConnect = true }
+                            .buttonStyle(AccentButtonStyle())
+                        Button("Dismiss") { model.sync.dismissMovedToServerNotice() }
+                            .buttonStyle(OutlineButtonStyle())
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.panel, in: .rect(cornerRadius: 12))
+                .slopOutlined()
+            }
+
+            HStack(spacing: 12) {
+                ReadOnlyField(label: String(localized: "Status"), value: model.sync.isSyncing ? String(localized: "Syncing…") : model.sync.transport.label)
+                if let last = model.sync.lastSyncedAt {
+                    ReadOnlyField(label: String(localized: "Last Synced"), value: DateFormatting.relative(LocalDatabase.isoNow(last)))
+                }
+            }
+
+            if let error = model.sync.lastError {
+                Text(error)
+                    .bodyFont(12)
+                    .foregroundStyle(Hue.rose.strongText)
+            }
+
+            Button {
+                Task { _ = await model.sync.syncNow() }
+            } label: {
+                Label(model.sync.isSyncing ? "Syncing…" : "Sync Now", systemImage: "icloud.and.arrow.up.and.down")
+                    .labelStyle(TightLabelStyle())
+            }
+            .buttonStyle(OutlineButtonStyle())
+            .disabled(model.sync.isSyncing)
         }
     }
 }

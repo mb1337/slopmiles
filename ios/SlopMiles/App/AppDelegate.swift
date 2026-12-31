@@ -23,6 +23,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
         PushRegistrar.shared.didFailToRegister(error)
     }
+
+    /// Silent push wakeup for CloudKit `CKSyncEngine` changes from another iOS device (e.g. iPhone <-> iPad).
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        let done = UncheckedSendable(completionHandler)
+        Task { @MainActor in
+            let handled = await SyncCoordinator.shared.handleRemoteNotification()
+            done.value(handled ? .newData : .noData)
+        }
+    }
 }
 
 // These use the completion-handler variants, not the `async` ones, on purpose. For an `async`

@@ -418,8 +418,6 @@ export interface HealthDevice {
 
 /** The uploading device, when it's known not to be `device`. */
 export function otherHealthUploader(device: HealthDevice): AppleHealthUploader | null {
-  // On the phone without a server, there is only ever this device (even after a backup restore).
-  if (process.env.SEPARATE_HEALTH_DB === 'true') return null;
   const uploader = getAppleHealthUploader();
   if (!uploader) return null;
   const isSame =

@@ -14,6 +14,7 @@ nonisolated struct RaceEvent: Codable, Sendable, Hashable, Identifiable {
     var finishRunId: String?
     var notes: String?
     var createdAt: String
+    var updatedAt: String?
 }
 
 /// Body for `POST /api/races` and `PUT /api/races/:id`. Blank times and notes clear them.

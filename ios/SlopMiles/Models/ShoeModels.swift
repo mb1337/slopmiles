@@ -13,6 +13,8 @@ nonisolated struct Shoe: Codable, Sendable, Hashable, Identifiable {
     var retiredAt: String?
     var hasImage: Bool
     var imageUpdatedAt: String?
+    /// SHA-256 hex digest of the shoe photo for content-addressed blob & CloudKit asset sync.
+    var imageHash: String?
     var notes: String?
     /// The shoe's own color, `#rrggbb`; missing from older servers.
     var accentColor: String?

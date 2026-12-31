@@ -4,7 +4,9 @@ import Foundation
 /// Contract: MOBILE_API.md in the server repository.
 nonisolated struct APIClient: Sendable {
     /// The `/api` contract version this app was built against (`API_VERSION` in shared/apiVersion.ts).
-    static let apiVersion = 3
+    static let apiVersion = 4
+    /// Virtual URL identifying this device's always-local SQLite store.
+    static let localBaseURL = URL(string: "slopmiles-phone://local")!
 
     enum Method: String, Sendable {
         case get = "GET", post = "POST", put = "PUT", patch = "PATCH", delete = "DELETE"
@@ -17,12 +19,12 @@ nonisolated struct APIClient: Sendable {
     let baseURL: URL
     let token: String?
     var session: URLSession = .shared
-    /// Answers instead of a server, for training that stays on this phone.
-    var engine: TrainingEngine?
+    /// Native Swift SQLite training store used when no server is connected (zero JavaScriptCore).
+    var localStore: LocalTrainingStore?
 
-    /// The app without a server.
-    static func onThisPhone(_ engine: TrainingEngine = .shared) -> APIClient {
-        APIClient(baseURL: TrainingEngine.baseURL, token: nil, engine: engine)
+    /// The app without a server (backed by local App Group SQLite + iCloud CloudKit sync).
+    static func onThisPhone(_ store: LocalTrainingStore = .shared) -> APIClient {
+        APIClient(baseURL: localBaseURL, token: nil, localStore: store)
     }
 
     // MARK: - Core
@@ -92,7 +94,9 @@ nonisolated struct APIClient: Sendable {
 
     @concurrent
     private func execute(_ request: URLRequest) async throws -> Data {
-        if let engine { return try await execute(request, on: engine) }
+        if localStore != nil {
+            throw APIError.server(status: 404, message: String(localized: "This needs a SlopMiles server."))
+        }
         let data: Data
         let response: URLResponse
         do {
@@ -105,23 +109,6 @@ nonisolated struct APIClient: Sendable {
             throw APIError.server(status: 0, message: "Unexpected response from the server.")
         }
         return try Self.accept(data, status: http.statusCode)
-    }
-
-    @concurrent
-    private func execute(_ request: URLRequest, on engine: TrainingEngine) async throws -> Data {
-        guard let url = request.url, let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-            throw APIError.invalidServerURL
-        }
-        let query = (components.queryItems ?? []).map { ($0.name, $0.value ?? "") }
-        do {
-            let answer = try await engine.answer(
-                method: request.httpMethod ?? "GET", path: components.percentEncodedPath,
-                query: Dictionary(query) { $1 }, body: request.httpBody
-            )
-            return try Self.accept(answer.body, status: answer.status)
-        } catch let error as TrainingStoreError {
-            throw APIError.server(status: 500, message: error.message)
-        }
     }
 
     private static func accept(_ data: Data, status: Int) throws -> Data {
@@ -191,10 +178,30 @@ nonisolated extension APIClient {
         _ = try await sendRaw(.post, "api/auth/logout")
     }
 
+    // Delta Sync & Content-Addressed Blobs (API v4)
+
+    func deltaSync(_ request: SyncRequest) async throws -> SyncResponse {
+        try await send(.post, "api/sync", body: request, timeout: 120)
+    }
+
+    func uploadBlob(hash: String, data: Data, contentType: String = "image/jpeg") async throws -> BlobUploadResponse {
+        let raw = try await sendBinary(.put, "api/blobs/\(hash)", data: data, contentType: contentType, timeout: 60)
+        do {
+            return try JSONDecoder().decode(BlobUploadResponse.self, from: raw)
+        } catch let error as DecodingError {
+            throw APIError.decoding(Self.describe(error))
+        }
+    }
+
+    func downloadBlob(hash: String) async throws -> Data {
+        try await sendRaw(.get, "api/blobs/\(hash)", timeout: 30, accept: "image/*")
+    }
+
     // Settings
 
     func settings() async throws -> AppSettings {
-        try await send(.get, "api/settings")
+        if let localStore { return try await localStore.loadSettings(isServerConnected: false) }
+        return try await send(.get, "api/settings")
     }
 
     /// The appearance settings the app can change (`PUT /api/settings` takes partial updates).
@@ -204,17 +211,22 @@ nonisolated extension APIClient {
     }
 
     func updateAppearance(_ patch: AppearancePatch) async throws -> AppSettings {
+        if let localStore {
+            return try await localStore.updateAppearance(themeColor: patch.themeColor, themeMode: patch.themeMode)
+        }
         struct Response: Decodable, Sendable { let settings: AppSettings }
         return try await send(.put, "api/settings", body: patch, as: Response.self).settings
     }
 
     /// `PUT /api/settings` with a partial update.
     func updateSettings(_ patch: SettingsPatch) async throws -> SettingsUpdateResponse {
-        try await send(.put, "api/settings", body: patch, timeout: 60)
+        if let localStore { return try await localStore.updateSettings(patch) }
+        return try await send(.put, "api/settings", body: patch, timeout: 60)
     }
 
     /// The time zone that days are planned in. A server keeps its own; on this phone it follows the phone.
     func setTimeZone(_ identifier: String) async throws -> AppSettings {
+        if let localStore { return try await localStore.setTimeZone(identifier) }
         struct Body: Encodable, Sendable {
             struct Schedule: Encodable, Sendable { let timezone: String }
             let schedule: Schedule
@@ -253,10 +265,15 @@ nonisolated extension APIClient {
     // VDOT
 
     func saveVdot(_ update: VdotUpdate) async throws -> VdotRecord? {
-        try await send(.put, "api/vdot", body: update, as: VdotResponse.self).currentVdot
+        if let localStore { return try await localStore.saveVdot(update) }
+        return try await send(.put, "api/vdot", body: update, as: VdotResponse.self).currentVdot
     }
 
     func clearVdot() async throws {
+        if let localStore {
+            try await localStore.clearVdot()
+            return
+        }
         _ = try await sendRaw(.delete, "api/vdot")
     }
 
@@ -280,6 +297,10 @@ nonisolated extension APIClient {
     /// Permanently deletes runs, plans, reviews, roadmaps, chat, races and notes (`DELETE /api/data`).
     /// Connections, profile and settings stay.
     func deleteAllData() async throws {
+        if let localStore {
+            try await localStore.deleteAllData()
+            return
+        }
         _ = try await sendRaw(.delete, "api/data", timeout: 60)
     }
 
@@ -302,11 +323,19 @@ nonisolated extension APIClient {
     }
 
     func updatePushConfig(_ patch: PushConfigPatch) async throws -> PushConfigResponse {
-        try await send(.put, "api/push/config", body: patch)
+        if let localStore {
+            let settings = try await localStore.updatePushConfig(patch)
+            let config = settings.notifications ?? PushNotificationConfig(
+                workoutsEnabled: true, workoutLeadMinutes: 30, weeklyReviewsEnabled: true, assessmentsEnabled: true, chatRepliesEnabled: true
+            )
+            return PushConfigResponse(config: config, settings: settings)
+        }
+        return try await send(.put, "api/push/config", body: patch)
     }
 
     /// The next two weeks' workout reminders. Only on this phone: a server sends its own.
     func upcomingReminders() async throws -> [UpcomingReminder] {
+        if let localStore { return try await localStore.upcomingReminders() }
         struct Response: Decodable, Sendable { let reminders: [UpcomingReminder] }
         let response: Response = try await send(.get, "api/reminders")
         return response.reminders
@@ -337,23 +366,33 @@ nonisolated extension APIClient {
     // Reports & workouts
 
     func unread() async throws -> UnreadItems {
-        try await send(.get, "api/unread")
+        if let localStore { return try await localStore.loadUnread() }
+        return try await send(.get, "api/unread")
     }
 
     func markReportRead(id: String) async throws -> UnreadItems {
-        try await send(.post, "api/reports/\(id)/read")
+        if let localStore { return try await localStore.loadUnread() }
+        return try await send(.post, "api/reports/\(id)/read")
     }
 
     func markAssessmentRead(id: String) async throws -> UnreadItems {
-        try await send(.post, "api/assessments/\(id)/read")
+        if let localStore { return try await localStore.loadUnread() }
+        return try await send(.post, "api/assessments/\(id)/read")
     }
 
     func reports() async throws -> [WeeklyReport] {
-        try await send(.get, "api/reports", timeout: 60, as: ReportsResponse.self).reports
+        if let localStore { return try await localStore.loadReports() }
+        return try await send(.get, "api/reports", timeout: 60, as: ReportsResponse.self).reports
     }
 
     func report(id: String) async throws -> WeeklyReport {
-        try await send(.get, "api/reports/\(id)", as: ReportResponse.self).report
+        if let localStore {
+            guard let found = try await localStore.loadReports().first(where: { $0.id == id }) else {
+                throw APIError.server(status: 404, message: String(localized: "Report not found."))
+            }
+            return found
+        }
+        return try await send(.get, "api/reports/\(id)", as: ReportResponse.self).report
     }
 
     struct WorkoutPatch: Encodable, Sendable {
@@ -387,24 +426,28 @@ nonisolated extension APIClient {
     }
 
     func updateWorkout(reportID: String, workoutID: String, patch: WorkoutPatch) async throws -> WeeklyReport {
-        try await send(.patch, "api/reports/\(reportID)/workouts/\(workoutID)", body: patch, as: ReportResponse.self).report
+        if let localStore { return try await localStore.updateWorkout(reportID: reportID, workoutID: workoutID, patch: patch) }
+        return try await send(.patch, "api/reports/\(reportID)/workouts/\(workoutID)", body: patch, as: ReportResponse.self).report
     }
 
     /// How hard the workout's matched run was compared with its plan. The server remembers answers.
     func workoutEffort(reportID: String, workoutID: String) async throws -> WorkoutEffort? {
-        try await send(.get, "api/reports/\(reportID)/workouts/\(workoutID)/effort", as: WorkoutEffortResponse.self).effort
+        if localStore != nil { return nil }
+        return try await send(.get, "api/reports/\(reportID)/workouts/\(workoutID)/effort", as: WorkoutEffortResponse.self).effort
     }
 
     /// What was run for each step of a structured workout.
     func workoutComparison(reportID: String, workoutID: String) async throws -> WorkoutComparisonResponse {
-        try await send(
+        if localStore != nil { return WorkoutComparisonResponse(comparison: nil) }
+        return try await send(
             .get, "api/reports/\(reportID)/workouts/\(workoutID)/comparison", as: WorkoutComparisonResponse.self
         )
     }
 
     /// The steps of a workout started by itself, next to what was run for each.
     func workoutComparison(runID: String) async throws -> WorkoutComparisonResponse {
-        try await send(.get, "api/runs/\(runID)/comparison", as: WorkoutComparisonResponse.self)
+        if localStore != nil { return WorkoutComparisonResponse(comparison: nil) }
+        return try await send(.get, "api/runs/\(runID)/comparison", as: WorkoutComparisonResponse.self)
     }
 
     func answerFollowUps(reportID: String, answers: [String: String], updatePlan: Bool) async throws -> FollowUpAnswersResponse {
@@ -424,7 +467,11 @@ nonisolated extension APIClient {
 
     /// Saves a manual distance correction for a synced run (keeping original watch data).
     func saveRunCorrection(runID: String, distanceMeters: Double, reason: String? = nil) async throws -> RunCorrectionDeleteResponse {
-        try await send(
+        if let localStore {
+            let res = try await localStore.saveRunCorrection(runID: runID, distanceMeters: distanceMeters, reason: reason)
+            return RunCorrectionDeleteResponse(ok: true, runs: res.runs, updatedReports: res.reports, autoAmendmentStarted: false)
+        }
+        return try await send(
             .put,
             "api/run-corrections/\(runID)",
             body: RunCorrectionBody(distanceMeters: distanceMeters, reason: reason),
@@ -434,22 +481,33 @@ nonisolated extension APIClient {
 
     /// Reverts a correction of a synced run to the original data.
     func deleteRunCorrection(runID: String) async throws -> RunCorrectionDeleteResponse {
-        try await send(.delete, "api/run-corrections/\(runID)", timeout: 60)
+        if let localStore {
+            let res = try await localStore.deleteRunCorrection(runID: runID)
+            return RunCorrectionDeleteResponse(ok: true, runs: res.runs, updatedReports: res.reports, autoAmendmentStarted: false)
+        }
+        return try await send(.delete, "api/run-corrections/\(runID)", timeout: 60)
     }
 
     func calendarExport(reportID: String) async throws -> Data {
-        try await sendRaw(.get, "api/reports/\(reportID)/export.ics", accept: "text/calendar")
+        if let localStore { return try await localStore.buildICS(reportID: reportID) }
+        return try await sendRaw(.get, "api/reports/\(reportID)/export.ics", accept: "text/calendar")
     }
 
     // Runs
 
     func runs(limit: Int = 2000) async throws -> RunsResponse {
-        try await send(.get, "api/runs", query: [URLQueryItem(name: "limit", value: String(limit))], timeout: 60)
+        if let localStore { return try await localStore.loadRuns(limit: limit) }
+        return try await send(.get, "api/runs", query: [URLQueryItem(name: "limit", value: String(limit))], timeout: 60)
     }
 
     /// Refreshes the server's synced runs from what the data source has uploaded.
     func syncLiveRuns() async throws -> LiveRunsResponse {
-        try await send(.get, "api/runs/live", query: [URLQueryItem(name: "force", value: "true")], timeout: 120)
+        if let localStore {
+            try await localStore.recomputeWorkoutMatches()
+            let settings = try await localStore.loadSettings()
+            return LiveRunsResponse(source: settings.dataSource, fetchedAt: LocalDatabase.isoNow(), fromCache: true, autoAmendmentStarted: false)
+        }
+        return try await send(.get, "api/runs/live", query: [URLQueryItem(name: "force", value: "true")], timeout: 120)
     }
 
     // Garmin Connect
@@ -489,42 +547,54 @@ nonisolated extension APIClient {
     private struct NoteBody: Encodable, Sendable { let content: String }
 
     func addRunNote(runID: String, content: String) async throws -> [RunNote] {
-        try await send(.post, "api/runs/\(runID)/notes", body: NoteBody(content: content), as: RunNotesResponse.self).notes
+        if let localStore { return try await localStore.addRunNote(runID: runID, content: content) }
+        return try await send(.post, "api/runs/\(runID)/notes", body: NoteBody(content: content), as: RunNotesResponse.self).notes
     }
 
     func updateRunNote(id: String, content: String) async throws -> [RunNote] {
-        try await send(.put, "api/run-notes/\(id)", body: NoteBody(content: content), as: RunNotesResponse.self).notes
+        if let localStore { return try await localStore.updateRunNote(id: id, content: content) }
+        return try await send(.put, "api/run-notes/\(id)", body: NoteBody(content: content), as: RunNotesResponse.self).notes
     }
 
     func deleteRunNote(id: String) async throws -> [RunNote] {
-        try await send(.delete, "api/run-notes/\(id)", as: RunNotesResponse.self).notes
+        if let localStore { return try await localStore.deleteRunNote(id: id) }
+        return try await send(.delete, "api/run-notes/\(id)", as: RunNotesResponse.self).notes
     }
 
     // Shoes
 
     func shoes() async throws -> [Shoe] {
-        try await send(.get, "api/shoes", as: ShoesResponse.self).shoes
+        if let localStore { return try await localStore.loadShoes() }
+        return try await send(.get, "api/shoes", as: ShoesResponse.self).shoes
     }
 
     func createShoe(_ draft: ShoeDraft) async throws -> [Shoe] {
-        try await send(.post, "api/shoes", body: draft, timeout: 60, as: ShoeMutationResponse.self).shoes
+        if let localStore { return try await localStore.createShoe(draft) }
+        return try await send(.post, "api/shoes", body: draft, timeout: 60, as: ShoeMutationResponse.self).shoes
     }
 
     func updateShoe(id: String, _ draft: ShoeDraft) async throws -> [Shoe] {
-        try await send(.put, "api/shoes/\(id)", body: draft, timeout: 60, as: ShoeMutationResponse.self).shoes
+        if let localStore { return try await localStore.updateShoe(id: id, draft) }
+        return try await send(.put, "api/shoes/\(id)", body: draft, timeout: 60, as: ShoeMutationResponse.self).shoes
     }
 
     /// Sets the rotation order: every shoe's ID, first to last.
     func reorderShoes(_ shoeIDs: [String]) async throws -> [Shoe] {
+        if let localStore { return try await localStore.reorderShoes(shoeIDs) }
         struct Body: Encodable, Sendable { let shoeIds: [String] }
         return try await send(.put, "api/shoes/order", body: Body(shoeIds: shoeIDs), as: ShoesResponse.self).shoes
     }
 
     func deleteShoe(id: String) async throws -> RunShoeResponse {
-        try await send(.delete, "api/shoes/\(id)")
+        if let localStore { return try await localStore.deleteShoe(id: id) }
+        return try await send(.delete, "api/shoes/\(id)")
     }
 
     func uploadShoeImage(id: String, imageData: Data, contentType: String = "image/jpeg") async throws -> ShoeMutationResponse {
+        if let localStore {
+            let shoes = try await localStore.uploadShoeImage(id: id, imageData: imageData)
+            return ShoeMutationResponse(shoe: shoes.first { $0.id == id }, shoes: shoes)
+        }
         let data = try await sendBinary(.put, "api/shoes/\(id)/image", data: imageData, contentType: contentType)
         do {
             return try JSONDecoder().decode(ShoeMutationResponse.self, from: data)
@@ -534,15 +604,26 @@ nonisolated extension APIClient {
     }
 
     func deleteShoeImage(id: String) async throws -> ShoeMutationResponse {
-        try await send(.delete, "api/shoes/\(id)/image")
+        if let localStore {
+            let shoes = try await localStore.deleteShoeImage(id: id)
+            return ShoeMutationResponse(shoe: shoes.first { $0.id == id }, shoes: shoes)
+        }
+        return try await send(.delete, "api/shoes/\(id)/image")
     }
 
     func shoeImageData(id: String, version: String?) async throws -> Data {
+        if let localStore {
+            guard let data = try await localStore.shoeImageData(id: id) else {
+                throw APIError.server(status: 404, message: String(localized: "Shoe image not found"))
+            }
+            return data
+        }
         let query = version.map { [URLQueryItem(name: "v", value: $0)] } ?? []
         return try await sendRaw(.get, "api/shoes/\(id)/image", query: query, timeout: 30, accept: "image/*")
     }
 
     func setRunShoe(runID: String, shoeID: String?) async throws -> RunShoeResponse {
+        if let localStore { return try await localStore.setRunShoe(runID: runID, shoeID: shoeID) }
         struct Body: Encodable, Sendable {
             let shoeId: String?
             private enum CodingKeys: String, CodingKey { case shoeId }
@@ -561,57 +642,73 @@ nonisolated extension APIClient {
     // Apple Health
 
     func appleHealthStatus() async throws -> AppleHealthStatusResponse {
-        try await send(.get, "api/apple-health/status")
+        if let localStore { return AppleHealthStatusResponse(status: try await localStore.appleHealthStatus()) }
+        return try await send(.get, "api/apple-health/status")
     }
 
     /// Uploads workouts and daily metrics. Batches with time series can be a few megabytes.
     func appleHealthSync(_ request: AppleHealthSyncRequest) async throws -> AppleHealthSyncResponse {
-        try await send(.post, "api/apple-health/sync", body: request, timeout: 180)
+        if let localStore { return try await localStore.ingestAppleHealth(request) }
+        return try await send(.post, "api/apple-health/sync", body: request, timeout: 180)
     }
 
     func disableAppleHealth(deviceID: String?) async throws -> AppleHealthStateResponse {
+        if let localStore {
+            return AppleHealthStateResponse(status: try await localStore.appleHealthStatus(), settings: try await localStore.loadSettings())
+        }
         struct Body: Encodable, Sendable { var deviceId: String? }
         return try await send(.post, "api/apple-health/disable", body: Body(deviceId: deviceID))
     }
 
     func deleteAppleHealthData() async throws -> AppleHealthStateResponse {
-        try await send(.delete, "api/apple-health/data")
+        if let localStore { return try await localStore.deleteAppleHealthData() }
+        return try await send(.delete, "api/apple-health/data")
     }
 
     // Roadmaps
 
     func roadmaps() async throws -> RoadmapsResponse {
-        try await send(.get, "api/roadmaps")
+        if let localStore {
+            let pair = try await localStore.loadRoadmapsAndAssessments()
+            return RoadmapsResponse(roadmaps: pair.roadmaps, assessments: pair.assessments)
+        }
+        return try await send(.get, "api/roadmaps")
     }
 
     // Fitness
 
     func fitness() async throws -> FitnessResponse {
-        try await send(.get, "api/fitness")
+        if let localStore { return try await localStore.loadFitness() }
+        return try await send(.get, "api/fitness")
     }
 
     // Measured courses
 
     func courses() async throws -> [MeasuredCourse] {
-        try await send(.get, "api/courses", as: CoursesResponse.self).courses
+        if let localStore { return try await localStore.loadCourses() }
+        return try await send(.get, "api/courses", as: CoursesResponse.self).courses
     }
 
     func createCourse(_ draft: CourseDraft) async throws -> [MeasuredCourse] {
-        try await send(.post, "api/courses", body: draft, as: CoursesResponse.self).courses
+        if let localStore { return try await localStore.createCourse(draft) }
+        return try await send(.post, "api/courses", body: draft, as: CoursesResponse.self).courses
     }
 
     func updateCourse(id: String, _ draft: CourseDraft) async throws -> [MeasuredCourse] {
-        try await send(.put, "api/courses/\(id)", body: draft, as: CoursesResponse.self).courses
+        if let localStore { return try await localStore.updateCourse(id: id, draft) }
+        return try await send(.put, "api/courses/\(id)", body: draft, as: CoursesResponse.self).courses
     }
 
     func deleteCourse(id: String) async throws -> [MeasuredCourse] {
-        try await send(.delete, "api/courses/\(id)", as: CoursesResponse.self).courses
+        if let localStore { return try await localStore.deleteCourse(id: id) }
+        return try await send(.delete, "api/courses/\(id)", as: CoursesResponse.self).courses
     }
 
     // Planning by hand
 
     /// Changes days of the plan, all or none (`PUT /api/plan-days`), and gives back every plan.
     func changePlanDays(_ days: [PlanDayChange]) async throws -> [WeeklyReport] {
+        if let localStore { return try await localStore.changePlanDays(days) }
         struct Body: Encodable, Sendable { let days: [PlanDayChange] }
         struct Response: Decodable, Sendable { let reports: [WeeklyReport] }
         return try await send(.put, "api/plan-days", body: Body(days: days), as: Response.self).reports
@@ -620,11 +717,16 @@ nonisolated extension APIClient {
     // Saved workouts
 
     func savedWorkouts() async throws -> [SavedWorkout] {
-        try await send(.get, "api/saved-workouts", as: SavedWorkoutsResponse.self).workouts
+        if let localStore { return try await localStore.db.listSavedWorkouts() }
+        return try await send(.get, "api/saved-workouts", as: SavedWorkoutsResponse.self).workouts
     }
 
     /// Creates it, or replaces the one with its ID.
     func saveWorkout(_ saved: SavedWorkout) async throws -> [SavedWorkout] {
+        if let localStore {
+            try await localStore.db.saveSavedWorkout(saved, markDirty: true)
+            return try await localStore.db.listSavedWorkouts()
+        }
         struct Body: Encodable, Sendable { let workout: WorkoutTemplate; let lastUsedAt: String? }
         return try await send(
             .put, "api/saved-workouts/\(saved.id)", body: Body(workout: saved.workout, lastUsedAt: saved.lastUsedAt),
@@ -633,25 +735,33 @@ nonisolated extension APIClient {
     }
 
     func deleteSavedWorkout(id: String) async throws -> [SavedWorkout] {
-        try await send(.delete, "api/saved-workouts/\(id)", as: SavedWorkoutsResponse.self).workouts
+        if let localStore {
+            try await localStore.db.deleteSavedWorkout(id: id, recordTombstone: true)
+            return try await localStore.db.listSavedWorkouts()
+        }
+        return try await send(.delete, "api/saved-workouts/\(id)", as: SavedWorkoutsResponse.self).workouts
     }
 
     // Races
 
     func races() async throws -> [RaceEvent] {
-        try await send(.get, "api/races", as: RacesResponse.self).races
+        if let localStore { return try await localStore.loadRaces() }
+        return try await send(.get, "api/races", as: RacesResponse.self).races
     }
 
     func createRace(_ draft: RaceDraft) async throws -> [RaceEvent] {
-        try await send(.post, "api/races", body: draft, as: RacesResponse.self).races
+        if let localStore { return try await localStore.createRace(draft) }
+        return try await send(.post, "api/races", body: draft, as: RacesResponse.self).races
     }
 
     func updateRace(id: String, _ draft: RaceDraft) async throws -> [RaceEvent] {
-        try await send(.put, "api/races/\(id)", body: draft, as: RacesResponse.self).races
+        if let localStore { return try await localStore.updateRace(id: id, draft) }
+        return try await send(.put, "api/races/\(id)", body: draft, as: RacesResponse.self).races
     }
 
     func deleteRace(id: String) async throws -> [RaceEvent] {
-        try await send(.delete, "api/races/\(id)", as: RacesResponse.self).races
+        if let localStore { return try await localStore.deleteRace(id: id) }
+        return try await send(.delete, "api/races/\(id)", as: RacesResponse.self).races
     }
 
     // Coach
