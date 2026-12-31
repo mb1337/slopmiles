@@ -235,6 +235,9 @@ final class HealthSyncController {
         clearLocalSyncState(clearStatus: true)
     }
 
+    /// What was read is gone, as after restoring a backup without it: the next sync reads everything again.
+    func forgetProgress() { clearLocalSyncState(clearStatus: true) }
+
     private func clearLocalSyncState(clearStatus: Bool) {
         anchorData = nil
         dailySyncedThrough = nil
@@ -343,7 +346,8 @@ final class HealthSyncController {
                 progress: { done, total in
                     await MainActor.run { [weak self] in
                         guard total > 3 else { return }
-                        self?.progress = String(localized: "Uploading workouts \(done)/\(total)…")
+                        self?.progress = session.isLocal ? String(localized: "Reading workouts \(done)/\(total)…")
+                            : String(localized: "Uploading workouts \(done)/\(total)…")
                     }
                 },
                 send: { [weak self] batch in try await self?.upload(batch, takeOver: takeOver) }
@@ -359,7 +363,9 @@ final class HealthSyncController {
             progress = String(localized: "Reading sleep and recovery…")
             let daily = await reader.dailyMetrics(from: dailyStart, to: today)
             try Task.checkCancellation()
-            if reason == .enable, takeOver || !serverStatus.hasData, changes.uploadedCount == 0, daily.isEmpty {
+            let isEmpty = (takeOver || !serverStatus.hasData) && changes.uploadedCount == 0 && daily.isEmpty
+            // Without a server there's nothing to switch from, so it waits for the first workout.
+            if reason == .enable, isEmpty, !session.isLocal {
                 throw APIError.server(status: 400, message: String(localized: "No Apple Health data found. Check Health access and sync again."))
             }
             let dailyBatches = daily.chunked(into: Self.dailyBatchSize)
@@ -375,7 +381,7 @@ final class HealthSyncController {
 
             progress = String(localized: "Updating your plan…")
             let request = AppleHealthSyncRequest(
-                enable: reason == .enable ? true : nil,
+                enable: reason == .enable && !isEmpty ? true : nil,
                 takeOver: takeOver ? true : nil,
                 device: device,
                 characteristics: await reader.characteristics(),
@@ -399,7 +405,8 @@ final class HealthSyncController {
             // HealthKit also reports new workouts while the app is open, so show them right away.
             // In the background the reload waits until the app is opened again; only the Fitness
             // widget and the watch are brought up to date.
-            if reason != .background || sourceChanged || !isAppInBackground() {
+            // Without a server, that includes the reminders this phone set.
+            if reason != .background || sourceChanged || session.isLocal || !isAppInBackground() {
                 await session.reloadAfterHealthSync(
                     autoAmendmentStarted: response.autoAmendmentStarted == true,
                     sourceChanged: sourceChanged

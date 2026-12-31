@@ -17,8 +17,8 @@ nonisolated struct WorkoutFile: Codable, Sendable, Equatable {
         var errorDescription: String? {
             switch self {
             case .tooLarge: String(localized: "This file is too large to be a workout.")
-            case .notAWorkout: String(localized: "This file isn't a SlopMiles workout.")
-            case .newer: String(localized: "This workout was made with a newer version of SlopMiles. Update the app to open it.")
+            case .notAWorkout: String(localized: "This file isn't a SlopMiles workout or week.")
+            case .newer: String(localized: "This file was made with a newer version of SlopMiles. Update the app to open it.")
             case .invalid(let reason): reason
             }
         }
@@ -41,34 +41,49 @@ nonisolated struct WorkoutFile: Codable, Sendable, Equatable {
     }
 
     init(data: Data) throws {
+        guard case .workout(let workout) = try Self.read(data) else { throw Problem.notAWorkout }
+        self.init(workout)
+    }
+
+    /// A workout, or a week of them.
+    static func read(_ data: Data) throws -> SharedFile {
         guard data.count <= Self.maxBytes else { throw Problem.tooLarge }
         guard let header = try? JSONDecoder().decode(Header.self, from: data), header.format == Self.format else {
             throw Problem.notAWorkout
         }
         guard header.version <= Self.version else { throw Problem.newer }
-        guard header.kind == "workout", let file = try? JSONDecoder().decode(WorkoutFile.self, from: data) else {
-            throw Problem.notAWorkout
-        }
         do {
-            self.init(try file.workout.validated())
+            switch header.kind {
+            case "workout":
+                guard let file = try? JSONDecoder().decode(WorkoutFile.self, from: data) else { throw Problem.notAWorkout }
+                return .workout(WorkoutFile(try file.workout.validated()).workout)
+            case "week":
+                guard let file = try? JSONDecoder().decode(WeekFile.self, from: data) else { throw Problem.notAWorkout }
+                return .week(try file.validated())
+            default: throw Problem.notAWorkout
+            }
+        } catch let problem as Problem {
+            throw problem
         } catch {
             throw Problem.invalid(error.localizedDescription)
         }
     }
 
     /// Reads a file picked in Files or opened from Messages or Mail.
-    @concurrent static func read(_ url: URL) async throws -> WorkoutFile {
+    @concurrent static func read(_ url: URL) async throws -> SharedFile {
         let isScoped = url.startAccessingSecurityScopedResource()
         defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
         // Before loading it all.
         if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > maxBytes { throw Problem.tooLarge }
-        return try WorkoutFile(data: Data(contentsOf: url))
+        return try read(Data(contentsOf: url))
     }
 
-    func encoded() throws -> Data {
+    func encoded() throws -> Data { try Self.encode(self) }
+
+    static func encode(_ file: some Encodable) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(self)
+        return try encoder.encode(file)
     }
 
     /// The title without what a file name can't have.

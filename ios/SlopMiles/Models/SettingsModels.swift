@@ -75,6 +75,8 @@ nonisolated struct AppSettings: Codable, Sendable, Hashable {
     var notifications: PushNotificationConfig?
     /// False on a fresh server until first-run setup is finished or skipped.
     var onboardingCompleted: Bool
+    /// Whether an AI coach plans and reviews. Missing on servers where it can't be turned off.
+    var coachEnabled: Bool?
 
     // AI models (optional so older servers still decode)
     var agyModel: String?

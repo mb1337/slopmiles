@@ -68,7 +68,7 @@ import { addDaysIso, buildTrainingWeeks, mergeRunsById } from '../shared/trainin
 import { applyFollowUpAnswers } from '../shared/followUpQuestions.js';
 import { cutChatPreview } from '../shared/chatSessions.js';
 import { toWorkoutCourse } from '../shared/courses.js';
-import { historySourcesFor, isDataSourceMode } from '../shared/dataSources.js';
+import { historySourcesFor, isDataSourceMode, receivesRuns } from '../shared/dataSources.js';
 import {
   getHealthWorkoutLocalDateIso,
   getLocalDateIso,
@@ -112,6 +112,13 @@ if (!fs.existsSync(DATA_DIR)) {
 
 const DB_PATH = path.join(DATA_DIR, 'slopmiles.db');
 const db = new DatabaseSync(DB_PATH);
+
+/**
+ * The iPhone app keeps what it can read from Apple Health again in a second database, `health`,
+ * which stays out of the phone's backups. SQLite finds a table by its name in either, so only
+ * creating one has to say where.
+ */
+const HEALTH = process.env.SEPARATE_HEALTH_DB === 'true' ? 'health.' : '';
 
 export function closeDb(): void {
   try {
@@ -356,7 +363,7 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
-  CREATE TABLE IF NOT EXISTS synced_runs (
+  CREATE TABLE IF NOT EXISTS ${HEALTH}synced_runs (
     id TEXT NOT NULL,
     source TEXT NOT NULL,
     start_date TEXT NOT NULL,
@@ -368,7 +375,7 @@ db.exec(`
     PRIMARY KEY (id, source)
   );
 
-  CREATE TABLE IF NOT EXISTS health_workouts (
+  CREATE TABLE IF NOT EXISTS ${HEALTH}health_workouts (
     id TEXT PRIMARY KEY,
     source TEXT NOT NULL DEFAULT 'apple_health',
     activity_type TEXT NOT NULL,
@@ -380,7 +387,7 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
-  CREATE TABLE IF NOT EXISTS health_daily_metrics (
+  CREATE TABLE IF NOT EXISTS ${HEALTH}health_daily_metrics (
     date TEXT NOT NULL,
     source TEXT NOT NULL DEFAULT 'apple_health',
     metrics_json TEXT NOT NULL,
@@ -430,12 +437,12 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_coach_chat_messages_session ON coach_chat_messages (session_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_run_notes_run_id ON run_notes (run_id, created_at ASC);
   CREATE INDEX IF NOT EXISTS idx_run_shoes_shoe_id ON run_shoes (shoe_id);
-  CREATE INDEX IF NOT EXISTS idx_synced_runs_source_start ON synced_runs (source, start_date DESC);
-  CREATE INDEX IF NOT EXISTS idx_synced_runs_source_local ON synced_runs (source, local_date DESC);
+  CREATE INDEX IF NOT EXISTS ${HEALTH}idx_synced_runs_source_start ON synced_runs (source, start_date DESC);
+  CREATE INDEX IF NOT EXISTS ${HEALTH}idx_synced_runs_source_local ON synced_runs (source, local_date DESC);
   CREATE INDEX IF NOT EXISTS idx_assessments_source_created ON assessments (data_source, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_roadmaps_source_end ON roadmaps (data_source, end_date DESC, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_push_subscriptions_updated ON push_subscriptions (updated_at DESC);
-  CREATE INDEX IF NOT EXISTS idx_health_workouts_start ON health_workouts (start_date DESC);
+  CREATE INDEX IF NOT EXISTS ${HEALTH}idx_health_workouts_start ON health_workouts (start_date DESC);
 `);
 
 // Scope health_workouts and health_daily_metrics by source so Apple Health and Garmin data stay
@@ -450,10 +457,10 @@ db.exec(`
     db.exec(`ALTER TABLE health_workouts ADD COLUMN source TEXT NOT NULL DEFAULT 'apple_health'`);
   }
   db.exec(
-    'CREATE INDEX IF NOT EXISTS idx_health_workouts_source_start ON health_workouts (source, start_date DESC);'
+    `CREATE INDEX IF NOT EXISTS ${HEALTH}idx_health_workouts_source_start ON health_workouts (source, start_date DESC);`
   );
   db.exec(
-    'CREATE INDEX IF NOT EXISTS idx_health_workouts_source_local ON health_workouts (source, local_date DESC);'
+    `CREATE INDEX IF NOT EXISTS ${HEALTH}idx_health_workouts_source_local ON health_workouts (source, local_date DESC);`
   );
 
   const dailyCols = new Set(
@@ -2564,6 +2571,11 @@ export function updateWorkoutCompletion(
   if (!report) return null;
   if (!report.analysis.plan.some((item) => item.id === workoutId)) return null;
 
+  const runsArrive = receivesRuns({
+    dataSource: getDataSource(),
+    appleHealth: getAppleHealthStatus(),
+    garmin: getGarminStatus(),
+  });
   const updatedPlan = report.analysis.plan.map((item) => {
     if (item.id !== workoutId) return item;
 
@@ -2571,7 +2583,11 @@ export function updateWorkoutCompletion(
     // Strength that Apple Health completed stays complete: it shows the recorded workout.
     const strengthLocked = isStrengthCompletionLocked(item);
 
-    if (patch.completed !== undefined && canManuallyCompleteWorkout(next) && !strengthLocked) {
+    if (
+      patch.completed !== undefined &&
+      canManuallyCompleteWorkout(next, { receivesRuns: runsArrive }) &&
+      !strengthLocked
+    ) {
       next.completed = patch.completed;
       if (patch.completed) {
         next.completionSource = 'manual';

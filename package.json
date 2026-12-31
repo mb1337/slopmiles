@@ -20,6 +20,7 @@
     "test": "node --import ./tests/setup.mjs --import tsx --test tests/*.test.ts evals/*/*.test.ts",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p evals/tsconfig.json",
     "icons:ios": "tsx scripts/generate-ios-nav-icons.ts",
+    "engine:ios": "tsx scripts/build-ios-engine.ts",
     "fixtures:record": "tsx scripts/record-cli-fixtures.ts",
     "eval:weekly-review": "tsx evals/weekly-review/run.ts"
   },
@@ -41,6 +42,7 @@
     "@types/react-dom": "^19.1.5",
     "@vitejs/plugin-react": "^4.5.0",
     "concurrently": "^9.1.2",
+    "esbuild": "^0.28.2",
     "tailwindcss": "^4.1.7",
     "tsx": "^4.19.4",
     "typescript": "^7.0.2",

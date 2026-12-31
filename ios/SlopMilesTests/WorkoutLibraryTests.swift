@@ -173,13 +173,15 @@ struct WorkoutFileTests {
     @Test(arguments: [
         #"{"title":"A workout"}"#,
         #"{"format":"slopmiles","version":1,"kind":"week","days":[]}"#,
+        #"{"format":"slopmiles","version":1,"kind":"week","days":[{"day":"Someday","workout":{"title":"T","workoutType":"easy","targetDurationMinutes":30}}]}"#,
+        #"{"format":"slopmiles","version":1,"kind":"week","days":[{"day":"Monday"}]}"#,
         #"{"format":"slopmiles","version":2,"kind":"workout","workout":{"title":"T","workoutType":"easy"}}"#,
         #"{"format":"slopmiles","version":1,"kind":"workout","workout":{"title":"T","workoutType":"swim"}}"#,
         #"{"format":"slopmiles","version":1,"kind":"workout","workout":{"title":"T","workoutType":"easy","structure":{"blocks":[{"repeat":1000000000,"steps":[{"purpose":"work","durationSeconds":60}]}]}}}"#,
         #"{"format":"slopmiles","version":1,"kind":"workout","workout":{"title":"T","workoutType":"easy","structure":{"blocks":[{"repeat":1,"steps":[{"purpose":"work","durationSeconds":-5}]}]}}}"#,
     ])
     func refusesWhatItCannotUse(json: String) {
-        #expect(throws: WorkoutFile.Problem.self) { try WorkoutFile(data: Data(json.utf8)) }
+        #expect(throws: WorkoutFile.Problem.self) { try WorkoutFile.read(Data(json.utf8)) }
     }
 
     /// Health carries the workout from the watch to the iPhone.

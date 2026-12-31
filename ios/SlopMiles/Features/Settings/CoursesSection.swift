@@ -21,7 +21,9 @@ struct CoursesSection: View {
     var body: some View {
         SettingsSection(
             String(localized: "Tracks & Courses"),
-            subtitle: String(localized: "Your coach plans runs by distance only on a track or a course you measured. All other runs go by time.")
+            subtitle: session.hasCoach
+                ? String(localized: "Your coach plans runs by distance only on a track or a course you measured. All other runs go by time.")
+                : String(localized: "Tracks and routes you measured. The watch gets distances right on them.")
         ) {
             Button { editor = Editor() } label: {
                 Label("Add", systemImage: "plus").labelStyle(TightLabelStyle())
@@ -72,8 +74,10 @@ struct CoursesSection: View {
                 }
             } message: {
                 Text(course.isTrack
-                    ? "Your watch won't find its lines any more. Your coach can still plan runs on a track."
-                    : "Your coach won't plan new runs on it. Runs already planned there stay as they are.")
+                    ? session.hasCoach ? "Your watch won't find its lines any more. Your coach can still plan runs on a track."
+                        : "Your watch won't find its lines any more. You can still plan runs on a track."
+                    : session.hasCoach ? "Your coach won't plan new runs on it. Runs already planned there stay as they are."
+                    : "You can't plan new runs on it. Runs already planned there stay as they are.")
             }
         }
         .padding(.vertical, 8)

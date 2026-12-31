@@ -1,4 +1,4 @@
-import type { DataSourceMode, HealthDataSource, WeeklyReportRecord } from './types.js';
+import type { AppSettings, DataSourceMode, HealthDataSource, WeeklyReportRecord } from './types.js';
 
 export const DATA_SOURCES: readonly DataSourceMode[] = ['demo', 'apple_health', 'garmin'];
 
@@ -45,6 +45,20 @@ export function reportsForCoach(reports: WeeklyReportRecord[], source: DataSourc
     ...report,
     runsSnapshot: report.runsSnapshot.filter((run) => run.source === source),
   }));
+}
+
+/** Whether runs reach the app by themselves. If not, planned runs are checked off by hand. */
+export function receivesRuns(
+  settings: Pick<AppSettings, 'dataSource' | 'appleHealth' | 'garmin'>
+): boolean {
+  switch (settings.dataSource) {
+    case 'apple_health':
+      return Boolean(settings.appleHealth?.hasData);
+    case 'garmin':
+      return Boolean(settings.garmin?.connected || settings.garmin?.hasData);
+    case 'demo':
+      return true;
+  }
 }
 
 export function dataSourceLabel(source: DataSourceMode | string | null | undefined): string {

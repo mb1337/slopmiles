@@ -6,8 +6,7 @@ import UniformTypeIdentifiers
 /// coach's review and a weekly volume chart. The open day sits beside the list where there is room
 /// (iPad) and below its row otherwise.
 struct TrainingView: View {
-    /// Shows the athlete's own workouts.
-    var openWorkouts: () -> Void
+    @Binding var path: [WorkoutRoute]
     @Environment(AppSession.self) private var session
     @Environment(\.units) private var units
     @Environment(\.slop) private var theme
@@ -27,6 +26,9 @@ struct TrainingView: View {
     @State private var copied = false
 
     private var today: String { session.today }
+
+    /// Shows the athlete's own workouts, which have a tab when there's no coach.
+    private func openWorkouts() { path = [.library] }
 
     var body: some View {
         let weeks = session.trainingWeeks
@@ -330,13 +332,14 @@ struct TrainingView: View {
                     selector
                     Spacer(minLength: 0)
                     // Up here, since the other actions are below a week that can get long.
-                    Button(action: openWorkouts) { Label("Workouts", image: "NavIcon-workouts") }
+                    if session.hasCoach { Button(action: openWorkouts) { Label("Workouts", image: "NavIcon-workouts") }
                         .labelStyle(.iconOnly)
                         .buttonStyle(.plain)
                         .foregroundStyle(theme.accent)
                         .frame(width: 44, height: 44)
                         .contentShape(.rect)
                         .padding(.trailing, -10)
+                    }
                 }
             }
 
@@ -349,7 +352,7 @@ struct TrainingView: View {
                     .padding(.top, 4)
             }
 
-            if week.isReadyForEarlyReview {
+            if session.hasCoach, week.isReadyForEarlyReview {
                 RunReviewButton(title: "Run Review & Next Plan", systemImage: "calendar.badge.checkmark", fullWidth: !isSplit)
                     .padding(.top, 8)
             }
@@ -375,7 +378,9 @@ struct TrainingView: View {
                 }
             }
 
-            if isSplit {
+            if session.canEditPlan { WeekPlanMenu(week: week) }
+
+            if isSplit, session.hasCoach {
                 Button(action: openWorkouts) {
                     Label("Workouts", systemImage: "stopwatch")
                 }

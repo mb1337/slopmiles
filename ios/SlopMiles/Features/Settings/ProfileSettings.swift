@@ -39,10 +39,11 @@ struct TrainingProfileSection: View {
     private var isDirty: Bool { draft.trimmingName != athlete.trimmingName }
 
     var body: some View {
-        SettingsSection(String(localized: "Training Profile"), showsRule: false) {
+        SettingsSection(session.hasCoach ? String(localized: "Training Profile") : String(localized: "General"), showsRule: false) {
             HStack(spacing: 4) {
                 if let saveError { retryButton(saveError) }
-                Button {
+                // It sets up what the coach goes by.
+                if session.hasCoach { Button {
                     Task {
                         if isDirty { await save() }
                         await $setupError.capture("Couldn't open guided setup") {
@@ -53,8 +54,62 @@ struct TrainingProfileSection: View {
                     Label("Guided Setup", systemImage: "sparkles").labelStyle(TightLabelStyle())
                 }
                 .buttonStyle(GhostButtonStyle(color: theme.accent))
+                }
             }
         } content: {
+            if session.hasCoach { aboutYou }
+            SplitRow {
+                FieldLabel(String(localized: "Week Starts")) {
+                    Picker("Week Starts", selection: weekStartBinding) {
+                        ForEach(0..<7, id: \.self) { index in
+                            Text(Calendar.current.weekdaySymbols[index]).tag(index)
+                        }
+                    }
+                    .menuPickerField()
+                    if session.hasCoach {
+                        Text("Your coach reviews the week \(Calendar.current.weekdaySymbols[schedule.dayOfWeek]) night.")
+                            .bodyFont(12)
+                            .foregroundStyle(SlopTheme.muted)
+                    }
+                }
+                FieldLabel(String(localized: "Units")) {
+                    Picker("Units", selection: $draft.units) {
+                        Text("Miles").tag(UnitPreference.mi)
+                        Text("Kilometers").tag(UnitPreference.km)
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+            if session.hasCoach {
+                forTheCoach
+                strength
+            }
+        }
+        .onChange(of: draft) { _, _ in
+            // Like the web app: typing saves after a pause, everything else right away.
+            scheduleSave(after: focus == nil ? .milliseconds(400) : .seconds(1.2))
+        }
+        .onChange(of: focus) { old, _ in
+            if old == .name { draft.name = draft.trimmingName.name }
+            if old != nil { scheduleSave(after: .zero) }
+        }
+        .onChange(of: athlete) { old, new in
+            // Follow server-side changes unless there are unsaved edits.
+            guard draft.trimmingName == old.trimmingName else { return }
+            let typedName = draft.name
+            draft = new
+            // Keep the space between two names while it's being typed.
+            if focus == .name, new.trimmingName.name == old.trimmingName.name { draft.name = typedName }
+        }
+        .onDisappear {
+            if isDirty { scheduleSave(after: .zero) }
+        }
+        .errorAlert($setupError)
+        .errorAlert($scheduleError)
+    }
+
+    @ViewBuilder
+    private var aboutYou: some View {
             SplitRow {
                 FieldLabel(String(localized: "Name")) {
                     TextField("Your name", text: $draft.name)
@@ -90,26 +145,11 @@ struct TrainingProfileSection: View {
                     .menuPickerField()
                 }
             }
-            SplitRow {
-                FieldLabel(String(localized: "Week Starts")) {
-                    Picker("Week Starts", selection: weekStartBinding) {
-                        ForEach(0..<7, id: \.self) { index in
-                            Text(Calendar.current.weekdaySymbols[index]).tag(index)
-                        }
-                    }
-                    .menuPickerField()
-                    Text("Your coach reviews the week \(Calendar.current.weekdaySymbols[schedule.dayOfWeek]) night.")
-                        .bodyFont(12)
-                        .foregroundStyle(SlopTheme.muted)
-                }
-                FieldLabel(String(localized: "Units")) {
-                    Picker("Units", selection: $draft.units) {
-                        Text("Miles").tag(UnitPreference.mi)
-                        Text("Kilometers").tag(UnitPreference.km)
-                    }
-                    .pickerStyle(.segmented)
-                }
-            }
+    }
+
+    /// What the coach plans around.
+    @ViewBuilder
+    private var forTheCoach: some View {
             FieldLabel(String(localized: "Where You Run")) {
                 TextField("Denver, CO", text: text(\.location))
                     .textContentType(.addressCityAndState)
@@ -131,31 +171,6 @@ struct TrainingProfileSection: View {
                     .focused($focus, equals: .injuries)
                     .slopField(focused: focus == .injuries, minHeight: 72)
             }
-
-            strength
-
-        }
-        .onChange(of: draft) { _, _ in
-            // Like the web app: typing saves after a pause, everything else right away.
-            scheduleSave(after: focus == nil ? .milliseconds(400) : .seconds(1.2))
-        }
-        .onChange(of: focus) { old, _ in
-            if old == .name { draft.name = draft.trimmingName.name }
-            if old != nil { scheduleSave(after: .zero) }
-        }
-        .onChange(of: athlete) { old, new in
-            // Follow server-side changes unless there are unsaved edits.
-            guard draft.trimmingName == old.trimmingName else { return }
-            let typedName = draft.name
-            draft = new
-            // Keep the space between two names while it's being typed.
-            if focus == .name, new.trimmingName.name == old.trimmingName.name { draft.name = typedName }
-        }
-        .onDisappear {
-            if isDirty { scheduleSave(after: .zero) }
-        }
-        .errorAlert($setupError)
-        .errorAlert($scheduleError)
     }
 
     private func retryButton(_ message: String) -> some View {

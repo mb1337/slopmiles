@@ -17,6 +17,13 @@ nonisolated struct APIClient: Sendable {
     let baseURL: URL
     let token: String?
     var session: URLSession = .shared
+    /// Answers instead of a server, for training that stays on this phone.
+    var engine: TrainingEngine?
+
+    /// The app without a server.
+    static func onThisPhone(_ engine: TrainingEngine = .shared) -> APIClient {
+        APIClient(baseURL: TrainingEngine.baseURL, token: nil, engine: engine)
+    }
 
     // MARK: - Core
 
@@ -83,6 +90,7 @@ nonisolated struct APIClient: Sendable {
 
     @concurrent
     private func execute(_ request: URLRequest) async throws -> Data {
+        if let engine { return try await execute(request, on: engine) }
         let data: Data
         let response: URLResponse
         do {
@@ -94,15 +102,31 @@ nonisolated struct APIClient: Sendable {
         guard let http = response as? HTTPURLResponse else {
             throw APIError.server(status: 0, message: "Unexpected response from the server.")
         }
-        guard (200..<300).contains(http.statusCode) else {
-            let body = try? JSONDecoder().decode(ServerErrorBody.self, from: data)
-            if http.statusCode == 401, body?.code == "AUTH_REQUIRED" { throw APIError.authRequired }
-            throw APIError.server(
-                status: http.statusCode,
-                message: body?.error ?? "Request failed (\(http.statusCode))."
-            )
+        return try Self.accept(data, status: http.statusCode)
+    }
+
+    @concurrent
+    private func execute(_ request: URLRequest, on engine: TrainingEngine) async throws -> Data {
+        guard let url = request.url, let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            throw APIError.invalidServerURL
         }
-        return data
+        let query = (components.queryItems ?? []).map { ($0.name, $0.value ?? "") }
+        do {
+            let answer = try await engine.answer(
+                method: request.httpMethod ?? "GET", path: components.percentEncodedPath,
+                query: Dictionary(query) { $1 }, body: request.httpBody
+            )
+            return try Self.accept(answer.body, status: answer.status)
+        } catch let error as TrainingStoreError {
+            throw APIError.server(status: 500, message: error.message)
+        }
+    }
+
+    private static func accept(_ data: Data, status: Int) throws -> Data {
+        guard !(200..<300).contains(status) else { return data }
+        let body = try? JSONDecoder().decode(ServerErrorBody.self, from: data)
+        if status == 401, body?.code == "AUTH_REQUIRED" { throw APIError.authRequired }
+        throw APIError.server(status: status, message: body?.error ?? "Request failed (\(status)).")
     }
 
     private static func describe(_ error: DecodingError) -> String {
@@ -187,6 +211,17 @@ nonisolated extension APIClient {
         try await send(.put, "api/settings", body: patch, timeout: 60)
     }
 
+    /// The time zone that days are planned in. A server keeps its own; on this phone it follows the phone.
+    func setTimeZone(_ identifier: String) async throws -> AppSettings {
+        struct Body: Encodable, Sendable {
+            struct Schedule: Encodable, Sendable { let timezone: String }
+            let schedule: Schedule
+        }
+        return try await send(
+            .put, "api/settings", body: Body(schedule: .init(timezone: identifier)), as: SettingsUpdateResponse.self
+        ).settings
+    }
+
     /// Models the given AI CLI can use (`GET /api/{agy,codex,pi,claude}/models`).
     func providerModels(_ provider: AIProvider) async throws -> ProviderModelsResponse {
         try await send(.get, provider.modelsPath, timeout: 60)
@@ -266,6 +301,13 @@ nonisolated extension APIClient {
 
     func updatePushConfig(_ patch: PushConfigPatch) async throws -> PushConfigResponse {
         try await send(.put, "api/push/config", body: patch)
+    }
+
+    /// The next two weeks' workout reminders. Only on this phone: a server sends its own.
+    func upcomingReminders() async throws -> [UpcomingReminder] {
+        struct Response: Decodable, Sendable { let reminders: [UpcomingReminder] }
+        let response: Response = try await send(.get, "api/reminders")
+        return response.reminders
     }
 
     /// Registers this phone's APNs device token (`POST /api/push/apns/register`).
@@ -562,6 +604,15 @@ nonisolated extension APIClient {
 
     func deleteCourse(id: String) async throws -> [MeasuredCourse] {
         try await send(.delete, "api/courses/\(id)", as: CoursesResponse.self).courses
+    }
+
+    // Planning by hand
+
+    /// Changes days of the plan, all or none (`PUT /api/plan-days`), and gives back every plan.
+    func changePlanDays(_ days: [PlanDayChange]) async throws -> [WeeklyReport] {
+        struct Body: Encodable, Sendable { let days: [PlanDayChange] }
+        struct Response: Decodable, Sendable { let reports: [WeeklyReport] }
+        return try await send(.put, "api/plan-days", body: Body(days: days), as: Response.self).reports
     }
 
     // Saved workouts

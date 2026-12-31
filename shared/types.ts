@@ -8,7 +8,8 @@ export type DataSourceMode = 'demo' | 'apple_health' | 'garmin';
 export type HealthDataSource = 'apple_health' | 'garmin';
 // Supported local AI CLI providers
 export type AiProviderMode = 'antigravity_cli' | 'codex_cli' | 'pi_cli' | 'claude_cli';
-export type GeneratorMode = AiProviderMode | 'demo_fallback';
+/** What wrote a review or plan: an AI provider, the preview without one, or the athlete by hand. */
+export type GeneratorMode = AiProviderMode | 'demo_fallback' | 'manual';
 export type ThemeColorId = 'tangerine' | 'cobalt' | 'matcha' | 'berry' | 'grape' | 'slate';
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type UnitPreference = 'mi' | 'km';

@@ -1,5 +1,5 @@
 import { workoutPlaceLabel } from '../../shared/courses';
-import { sharesHistory } from '../../shared/dataSources';
+import { receivesRuns, sharesHistory } from '../../shared/dataSources';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, CalendarCheck, CalendarPlus, Check, Copy, RefreshCw } from 'lucide-react';
 import type {
@@ -861,6 +861,7 @@ export function TrainingView({
                 isSplit={isSplit}
                 timezone={settings.schedule.timezone}
                 defaultWorkoutTimes={settings.defaultWorkoutTimes}
+                receivesRuns={receivesRuns(settings)}
                 onToggleWorkout={onToggleWorkout}
                 onToggleStrength={onToggleStrength}
                 onUpdateWorkoutTime={isOffline ? undefined : onUpdateWorkoutTime}

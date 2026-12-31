@@ -467,9 +467,10 @@ export function getDefaultTrainingWeekId(weeks: TrainingWeek[], todayIso: string
   if (current?.planReport) return current.id;
 
   // If an upcoming plan week already exists (e.g. generated on Saturday/Sunday for Monday),
-  // prefer that active upcoming plan week so the athlete immediately sees their next plan.
+  // prefer that active upcoming plan week so the athlete immediately sees their next plan. One made
+  // by hand is just planning ahead.
   const upcomingWithPlan = [...weeks]
-    .filter((w) => w.startDate > todayIso && Boolean(w.planReport))
+    .filter((w) => w.startDate > todayIso && w.planReport && w.planReport.generatorMode !== 'manual')
     .sort((a, b) => a.startDate.localeCompare(b.startDate))[0];
   if (upcomingWithPlan) return upcomingWithPlan.id;
 

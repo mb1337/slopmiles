@@ -55,7 +55,9 @@ struct VdotSection: View {
                     .bodyFont(13)
                     .foregroundStyle(SlopTheme.muted)
             } else {
-                Text("No VDOT yet. Add a recent race result below, let your coach set one, or enter it now to see predicted race times.")
+                Text(!session.hasCoach
+                    ? "No VDOT yet. Add a recent race result below, or enter it now to see predicted race times."
+                    : "No VDOT yet. Add a recent race result below, let your coach set one, or enter it now to see predicted race times.")
                     .bodyFont(13)
                     .foregroundStyle(SlopTheme.muted)
             }
@@ -192,7 +194,8 @@ struct VdotSection: View {
                     .confirmationDialog("Clear your VDOT?", isPresented: $confirmingClear, titleVisibility: .visible) {
                         Button("Clear VDOT", role: .destructive) { Task { await clear() } }
                     } message: {
-                        Text("Your coach falls back to effort-based paces until a new VDOT is set.")
+                        Text(session.hasCoach ? "Your coach falls back to effort-based paces until a new VDOT is set."
+                            : "Predicted race times go away until you set a new one.")
                     }
                 }
             }

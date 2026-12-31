@@ -196,6 +196,19 @@ struct DotSeparator: View {
 
 // MARK: - Day detail
 
+/// A workout's steps, one to a line.
+private struct PlannedSteps: View {
+    let lines: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { Text($1) }
+        }
+        .bodyFont(14)
+        .foregroundStyle(SlopTheme.body)
+    }
+}
+
 /// The open day (`DayDetailContent` in DayDetailPanel.tsx): races, the planned workout, and every
 /// run logged that day.
 struct DayDetailContent: View {
@@ -208,6 +221,7 @@ struct DayDetailContent: View {
     @Environment(\.slop) private var theme
     @State private var error: ErrorMessage?
     @State private var editingNotes = false
+    @State private var isAddingWorkout = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -228,7 +242,13 @@ struct DayDetailContent: View {
                     .bodyFont(14)
                     .foregroundStyle(SlopTheme.muted)
             }
+
+            if session.canEditPlan, !day.isPast, day.workout == nil || day.workout?.workoutType == .rest {
+                Button("Add a Workout", systemImage: "plus") { isAddingWorkout = true }
+                    .buttonStyle(WorkoutButtonStyle(hue: .stone, isSolid: false, isSmall: true))
+            }
         }
+        .sheet(isPresented: $isAddingWorkout) { PickWorkoutSheet(date: day.date) }
         .errorAlert($error)
     }
 
@@ -268,7 +288,7 @@ struct DayDetailContent: View {
                         runs: day.workoutRuns
                     )
                     .id(workout.id)
-                    if let reportID = day.workoutReportID {
+                    if session.hasCoach, let reportID = day.workoutReportID {
                         WorkoutEffortLine(
                             reportID: reportID,
                             workout: workout,
@@ -286,6 +306,9 @@ struct DayDetailContent: View {
                     MarkdownView(details)
                         .bodyFont(14)
                         .foregroundStyle(SlopTheme.body)
+                } else if workout.structure != nil || workout.strengthStructure != nil, let template = workout.template {
+                    // The coach describes its workouts. The athlete's own are their steps.
+                    PlannedSteps(lines: template.lines(units: units.units))
                 }
                 if let rationale = workout.rationale?.nonEmpty {
                     Text("\(Text("Coach's Note:").bold().foregroundStyle(SlopTheme.secondary)) \(rationale)")
@@ -308,7 +331,7 @@ struct DayDetailContent: View {
                 TextEditorSheet(
                     title: String(localized: "Your Notes"),
                     initialText: workout.athleteNotes ?? "",
-                    prompt: String(localized: "How did it go? Anything your coach should know?")
+                    prompt: session.hasCoach ? String(localized: "How did it go? Anything your coach should know?") : String(localized: "How did it go?")
                 ) { text in
                     try await session.updateWorkout(workout, in: reportID, patch: .init(athleteNotes: text))
                 }
@@ -370,9 +393,16 @@ struct DayDetailContent: View {
             .labelStyle(TightLabelStyle())
             .displayFont(18)
             .accessibilityAddTraits(.isHeader)
-            let text = MarkdownView(content)
-                .bodyFont(14)
-                .foregroundStyle(done ? SlopTheme.muted : SlopTheme.body)
+            let text = VStack(alignment: .leading, spacing: 8) {
+                MarkdownView(content)
+                    .bodyFont(14)
+                    .foregroundStyle(done ? SlopTheme.muted : SlopTheme.body)
+                // Only a name, when the athlete added it.
+                if workout.strengthStructure != nil, !content.contains("\n"), content.count <= WorkoutTemplate.Limits.title,
+                   let template = workout.strengthTemplate {
+                    PlannedSteps(lines: template.lines(units: units.units))
+                }
+            }
             if workout.hasSeparateStrength {
                 WorkoutActions(day: day, workout: workout, isAddedStrength: true, error: $error) { text }
             } else {
@@ -403,7 +433,7 @@ struct DayDetailContent: View {
             Button {
                 editingNotes = true
             } label: {
-                Label("Add notes for your coach", systemImage: "square.and.pencil")
+                Label(session.hasCoach ? "Add notes for your coach" : "Add notes", systemImage: "square.and.pencil")
                     .labelStyle(TightLabelStyle())
             }
             .buttonStyle(GhostButtonStyle(color: theme.accent))
@@ -789,7 +819,9 @@ struct LoggedRunView: View {
             TextEditorSheet(
                 title: String(localized: "Add Note"),
                 initialText: "",
-                prompt: String(localized: "Tell your coach how this run felt, or why it was cut short.")
+                prompt: session.hasCoach
+                    ? String(localized: "Tell your coach how this run felt, or why it was cut short.")
+                    : String(localized: "How this run felt, or why it was cut short.")
             ) { text in
                 let notes = try await session.call { try await $0.addRunNote(runID: run.id, content: text) }
                 session.updateNotes(notes, forRun: run.id)

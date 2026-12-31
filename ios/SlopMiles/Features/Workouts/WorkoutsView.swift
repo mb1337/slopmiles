@@ -48,16 +48,16 @@ struct WorkoutsView: View {
                 .buttonStyle(AccentButtonStyle())
 
                 if !library.saved.isEmpty {
-                    section(String(localized: "Saved")) {
+                    WorkoutListSection(String(localized: "Saved")) {
                         ForEach(library.saved) { row($0.workout, .saved($0.id)) }
                     }
                 }
                 if !library.recent.isEmpty {
-                    section(String(localized: "Recent")) {
+                    WorkoutListSection(String(localized: "Recent")) {
                         ForEach(library.recent) { row($0.workout, .recent($0)) }
                     }
                 }
-                section(String(localized: "Ideas"), subtitle: String(localized: "Start one as it is, or make it your own.")) {
+                WorkoutListSection(String(localized: "Ideas"), subtitle: String(localized: "Start one as it is, or make it your own.")) {
                     ForEach(WorkoutTemplate.starters, id: \.self) { row($0, .starter($0)) }
                 }
                 if case .local = model.phase {
@@ -74,7 +74,7 @@ struct WorkoutsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("Import", systemImage: "square.and.arrow.down") { isImporting = true }
-                    .accessibilityHint("Opens a workout file someone sent you")
+                    .accessibilityHint("Opens a workout or week that someone sent you")
             }
         }
         .fileImporter(isPresented: $isImporting, allowedContentTypes: [.json]) { result in
@@ -88,11 +88,27 @@ struct WorkoutsView: View {
         } message: { Text(library.problem ?? "") }
     }
 
-    private func section(_ title: String, subtitle: String? = nil, @ViewBuilder rows: () -> some View) -> some View {
+    private func row(_ workout: WorkoutTemplate, _ source: WorkoutSource) -> some View {
+        NavigationLink(value: WorkoutRoute.detail(source)) { WorkoutRow(workout: workout) }
+            .buttonStyle(.plain)
+    }
+}
+
+/// A heading over an outlined list.
+struct WorkoutListSection<Rows: View>: View {
+    var title: String
+    var subtitle: String?
+    @ViewBuilder var rows: Rows
+
+    init(_ title: String, subtitle: String? = nil, @ViewBuilder rows: () -> Rows) {
+        (self.title, self.subtitle, self.rows) = (title, subtitle, rows())
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeading(title: title, subtitle: subtitle)
             VStack(spacing: 0) {
-                Group(subviews: rows()) { subviews in
+                Group(subviews: rows) { subviews in
                     ForEach(subviews) { subview in
                         if subview.id != subviews.first?.id { Hairline() }
                         subview
@@ -102,15 +118,12 @@ struct WorkoutsView: View {
             .slopOutlined()
         }
     }
-
-    private func row(_ workout: WorkoutTemplate, _ source: WorkoutSource) -> some View {
-        NavigationLink(value: WorkoutRoute.detail(source)) { WorkoutRow(workout: workout) }
-            .buttonStyle(.plain)
-    }
 }
 
-private struct WorkoutRow: View {
+struct WorkoutRow: View {
     var workout: WorkoutTemplate
+    /// What a tap does. Nil for a row that only shows the workout.
+    var symbol: String? = "chevron.right"
     @Environment(\.units) private var units
     @Environment(AppSession.self) private var session: AppSession?
 
@@ -125,8 +138,10 @@ private struct WorkoutRow: View {
                     .bodyFont(12).foregroundStyle(SlopTheme.muted)
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(SlopTheme.faint)
-                .accessibilityHidden(true)
+            if let symbol {
+                Image(systemName: symbol).font(.system(size: 12, weight: .bold)).foregroundStyle(SlopTheme.faint)
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
@@ -152,6 +167,7 @@ struct WorkoutDetailView: View {
     @Environment(AppSession.self) private var session: AppSession?
     @Environment(\.units) private var units
     @State private var confirmsDelete = false
+    @State private var isPlanning = false
     /// Saved from here, for the checkmark.
     @State private var hasSaved = false
 
@@ -196,6 +212,10 @@ struct WorkoutDetailView: View {
 
     private func actions(_ workout: WorkoutTemplate) -> some View {
         FlowLayout(spacing: 8, lineSpacing: 8) {
+            if session?.canEditPlan == true {
+                Button("Add to a Day", systemImage: "calendar.badge.plus") { isPlanning = true }
+                    .sheet(isPresented: $isPlanning) { AddToDaySheet(workout: workout, savedID: savedID) }
+            }
             if let savedID {
                 Button("Edit", systemImage: "pencil") { path.append(.editor(workout, savedID: savedID)) }
                 Button("Duplicate", systemImage: "plus.square.on.square") {

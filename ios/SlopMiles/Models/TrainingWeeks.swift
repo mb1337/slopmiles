@@ -117,7 +117,8 @@ nonisolated enum TrainingWeekBuilder {
         reviewDayOfWeek: Int,
         dataSource: String?,
         timeZone: TimeZone = .current,
-        strength: [AdHocStrength] = []
+        strength: [AdHocStrength] = [],
+        showsNextWeek: Bool = false
     ) -> [TrainingWeek] {
         let weekStartDow = weekStartDow(reviewDayOfWeek: reviewDayOfWeek)
         let reports = allReports
@@ -154,6 +155,9 @@ nonisolated enum TrainingWeekBuilder {
                 workoutByDate[workout.date] = (workout, report)
             }
         }
+
+        // Once the next week has a plan, the one after it can be planned.
+        if showsNextWeek { track(addDays(max(today, reports.map(\.planStartDate).max() ?? today), 7)) }
 
         let firstWeekStart = weekStart(for: earliest, weekStartDow: weekStartDow)
         var cursor = weekStart(for: latest, weekStartDow: weekStartDow)
@@ -269,7 +273,8 @@ nonisolated enum TrainingWeekBuilder {
     /// `getDefaultTrainingWeekId`
     static func defaultWeekID(_ weeks: [TrainingWeek], today: String) -> String? {
         if let current = weeks.first(where: \.isCurrentWeek), current.planReport != nil { return current.id }
-        if let upcoming = weeks.filter({ $0.startDate > today && $0.planReport != nil }).min(by: { $0.startDate < $1.startDate }) {
+        // The coach's first plan can begin next week. One made by hand is just planning ahead.
+        if let upcoming = weeks.filter({ $0.startDate > today && $0.planReport?.isHandBuilt == false }).min(by: { $0.startDate < $1.startDate }) {
             return upcoming.id
         }
         return weeks.first(where: \.isCurrentWeek)?.id ?? weeks.first?.id

@@ -67,6 +67,8 @@ export interface DayDetailContentProps {
   /** For start times of runs that don't carry their own local time. */
   timezone?: string;
   defaultWorkoutTimes?: DefaultWorkoutTimes;
+  /** False where no runs arrive, so planned ones are checked off by hand. */
+  receivesRuns?: boolean;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
   onToggleStrength: (reportId: string, workoutId: string, strengthCompleted: boolean) => void;
   onUpdateWorkoutTime?: (
@@ -456,6 +458,7 @@ export function DayDetailContent({
   isSplit = false,
   timezone,
   defaultWorkoutTimes,
+  receivesRuns,
   onToggleWorkout,
   onToggleStrength,
   onUpdateWorkoutTime,
@@ -569,6 +572,7 @@ export function DayDetailContent({
             day={day}
             workout={workout}
             defaultWorkoutTimes={defaultWorkoutTimes}
+            receivesRuns={receivesRuns}
             onSetDone={
               reportId
                 ? (done) =>

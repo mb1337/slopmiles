@@ -31,7 +31,7 @@ struct RootView: View {
     /// A `slopmiles://pair` link opened from outside the app. Any web page or message can open
     /// one, so it is never acted on until the user confirms the server it points at.
     @State private var pendingLinkPayload: PairingPayload?
-    @State private var importing: ImportedWorkout?
+    @State private var importing: ImportedFile?
     /// A file came while the watch's screen covered the app.
     @State private var hasWaited = false
     @State private var error: ErrorMessage?
@@ -39,11 +39,7 @@ struct RootView: View {
     private var isCovered: Bool { LiveWorkoutStore.shared.isShown || WatchStarter.shared.plan != nil }
 
     private var units: UnitFormatter {
-        switch model.phase {
-        case .local(let session): session.units
-        case .signedIn(let session): session.units
-        case .onboarding: UnitFormatter(units: Locale.current.measurementSystem == .metric ? .km : .mi)
-        }
+        model.session?.units ?? UnitFormatter(units: Locale.current.measurementSystem == .metric ? .km : .mi)
     }
 
     private var isSignedIn: Bool {
@@ -64,7 +60,7 @@ struct RootView: View {
                 if url == LiveWorkoutAttributes.url { return LiveWorkoutStore.shared.open() }
                 if let route = NotificationRoute(appURL: url) {
                     // A widget tap: `MainTabView` opens the tab it points at.
-                    if isSignedIn { PushRegistrar.shared.pendingRoute = route }
+                    if model.session != nil { PushRegistrar.shared.pendingRoute = route }
                     return
                 }
                 guard let payload = PairingPayload.parse(url: url) else { return }
@@ -72,7 +68,20 @@ struct RootView: View {
             }
             .task(id: OpenRequest(file: model.openedFile, isCovered: isCovered)) { await openFile() }
             .sheet(item: $importing) { imported in
-                WorkoutImportSheet(workout: imported.workout)
+                Group {
+                    switch imported.content {
+                    case .workout(let workout): WorkoutImportSheet(workout: workout)
+                    case .week(let week):
+                        if let session = model.session, session.canEditPlan {
+                            WeekImportSheet(file: week).environment(session)
+                        } else {
+                            MascotEmptyState(
+                                String(localized: "This is a training week"),
+                                message: String(localized: "Connect to your server, or update it, to add the week to your plan.")
+                            )
+                        }
+                    }
+                }
                     .environment(\.units, units)
                     .environment(\.slop, SlopTheme(cachedTheme))
                     .environment(model.library)
@@ -123,8 +132,8 @@ struct RootView: View {
         }
         // Last, since it's what this task goes by.
         defer { model.openedFile = nil }
-        await $error.capture("Couldn't open the workout") {
-            importing = ImportedWorkout(workout: try await WorkoutFile.read(url).workout)
+        await $error.capture("Couldn't open the file") {
+            importing = ImportedFile(content: try await WorkoutFile.read(url))
         }
         // iOS puts a copy of what other apps send here.
         if url.path.contains("/Documents/Inbox/") { try? FileManager.default.removeItem(at: url) }
@@ -133,20 +142,13 @@ struct RootView: View {
     @ViewBuilder
     private var content: some View {
         switch model.phase {
-        case .local(let session):
-            LocalTabView()
-                .environment(session)
-                .environment(\.units, session.units)
-                .environment(\.slop, SlopTheme(session.theme))
-                .tint(session.theme.accent)
-                .transition(.opacity)
         case .onboarding:
             ConnectView()
                 .clearsWindowControls()
                 .environment(\.slop, SlopTheme(cachedTheme))
                 .tint(cachedTheme.accent)
                 .transition(.opacity)
-        case .signedIn(let session):
+        case .local(let session), .signedIn(let session):
             MainTabView()
                 .environment(session)
                 .environment(session.coach)
@@ -164,7 +166,7 @@ private struct OpenRequest: Equatable {
     var isCovered: Bool
 }
 
-private struct ImportedWorkout: Identifiable {
+private struct ImportedFile: Identifiable {
     let id = UUID()
-    var workout: WorkoutTemplate
+    var content: SharedFile
 }

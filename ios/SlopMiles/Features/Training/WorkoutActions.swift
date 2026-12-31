@@ -16,14 +16,30 @@ struct WorkoutActions<Content: View>: View {
     @Environment(\.isSplit) private var isSplit
     @State private var isChangingTime = false
     @State private var isPreviewing = false
+    @State private var isEditing = false
+    @State private var isMoving = false
+    @State private var isAddingStrength = false
+    @State private var confirmsRemoval = false
 
     private var isStrength: Bool { isAddedStrength || workout.workoutType == .strength }
     private var isDone: Bool { (isAddedStrength ? workout.strengthCompleted : workout.completed) == true }
 
-    /// Runs, and strength that Apple Health or Garmin recorded, are checked off by what was recorded.
+    /// Strength that Apple Health or Garmin recorded is checked off by what was recorded, and so are runs
+    /// where any arrive.
     private var canCheckOff: Bool {
-        day.workoutReportID != nil && (isAddedStrength || workout.workoutType.isManuallyCompletable)
+        day.workoutReportID != nil && (isAddedStrength || canCompleteByHand)
             && !workout.isStrengthLocked && (isDone || !day.isFuture)
+    }
+
+    /// Mirrors `canManuallyCompleteWorkout` in shared/workoutUtils.ts.
+    private var canCompleteByHand: Bool {
+        guard workout.workoutType.isRun else { return workout.workoutType.isManuallyCompletable }
+        return !session.receivesRuns || (workout.completed == true && workout.completionSource == "manual")
+    }
+
+    /// The athlete can change what's planned until it's done.
+    private var canEditPlan: Bool {
+        session.canEditPlan && day.workoutReportID != nil && !day.isPast && !isDone
     }
 
     /// The time, while it still matters. A rest day has no workout of its own, so its strength has the time.
@@ -55,7 +71,9 @@ struct WorkoutActions<Content: View>: View {
         !isAddedStrength || workout.workoutType == .rest || workout.completed == true || !day.runs.isEmpty
     }
 
-    private enum Action: Hashable { case preview, changeTime, resetTime(String), markComplete, markNotComplete }
+    private enum Action: Hashable {
+        case preview, changeTime, resetTime(String), markComplete, markNotComplete, edit, move, addStrength, remove
+    }
 
     private func actions(previewPlan: WorkoutPlan?) -> [Action] {
         var actions: [Action] = []
@@ -67,6 +85,14 @@ struct WorkoutActions<Content: View>: View {
         }
         if previewPlan != nil { actions.append(.preview) }
         if canCheckOff { actions.append(isDone ? .markNotComplete : .markComplete) }
+        if canEditPlan {
+            if (isAddedStrength ? workout.strengthTemplate : workout.template) != nil { actions.append(.edit) }
+            if !isAddedStrength, workout.workoutType != .rest {
+                if !day.isPlanDone { actions.append(.move) }
+                if workout.workoutType != .strength, workout.normalizedStrengthAddon == nil { actions.append(.addStrength) }
+            }
+            if isAddedStrength || workout.workoutType != .rest { actions.append(.remove) }
+        }
         return actions
     }
 
@@ -113,6 +139,17 @@ struct WorkoutActions<Content: View>: View {
         .sheet(isPresented: $isChangingTime) {
             WorkoutTimeSheet(time: time ?? "07:00") { try await setTime(.set($0)) }
         }
+        .sheet(isPresented: $isEditing) {
+            EditPlannedWorkoutSheet(date: day.date, workout: workout, isAddedStrength: isAddedStrength)
+        }
+        .sheet(isPresented: $isMoving) { MoveWorkoutSheet(day: day) }
+        .sheet(isPresented: $isAddingStrength) { PickWorkoutSheet(date: day.date, isStrength: true) }
+        .confirmationDialog(
+            "Remove “\(isAddedStrength ? workout.normalizedStrengthAddon ?? "" : workout.title)” from \(DateFormatting.weekdayMonthDay(day.date))?",
+            isPresented: $confirmsRemoval, titleVisibility: .visible
+        ) {
+            Button("Remove", role: .destructive) { remove() }
+        }
         .background {
             if let previewPlan { Color.clear.workoutPreview(previewPlan, isPresented: $isPreviewing) }
         }
@@ -141,6 +178,20 @@ struct WorkoutActions<Content: View>: View {
         // VoiceOver reads a menu item with a checkmark symbol as selected.
         case .markComplete: Button("Mark Complete", systemImage: "flag.checkered") { setDone(true) }
         case .markNotComplete: Button("Mark Not Complete", systemImage: "arrow.uturn.backward") { setDone(false) }
+        case .edit: Button("Edit", systemImage: "pencil") { isEditing = true }
+        case .move: Button("Move", systemImage: "calendar") { isMoving = true }
+        case .addStrength: Button("Add Strength", systemImage: "dumbbell") { isAddingStrength = true }
+        case .remove: Button("Remove", systemImage: "trash", role: .destructive) { confirmsRemoval = true }
+        }
+    }
+
+    private func remove() {
+        Task {
+            await $error.capture("Couldn't remove the workout") {
+                try await session.changePlan([
+                    isAddedStrength ? PlanDayChange(date: day.date, strength: .remove) : PlanDayChange(date: day.date, workout: .remove),
+                ])
+            }
         }
     }
 

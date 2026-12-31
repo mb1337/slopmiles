@@ -130,7 +130,18 @@ export function isCompletableWorkout(workout: Pick<PlannedWorkout, 'workoutType'
   return workout.workoutType !== 'rest';
 }
 
-export function canManuallyCompleteWorkout(workout: Pick<PlannedWorkout, 'workoutType'>): boolean {
+/**
+ * Runs complete when a synced run matches them. The athlete checks them off by hand only where no
+ * runs arrive (`receivesRuns` in dataSources.ts).
+ */
+export function canManuallyCompleteWorkout(
+  workout: Pick<PlannedWorkout, 'workoutType' | 'completed' | 'completionSource'>,
+  options: { receivesRuns: boolean }
+): boolean {
+  if (isRunWorkoutType(workout.workoutType)) {
+    // One checked off before runs arrived can still be unchecked.
+    return !options.receivesRuns || (Boolean(workout.completed) && workout.completionSource === 'manual');
+  }
   return workout.workoutType === 'cross' || workout.workoutType === 'strength';
 }
 

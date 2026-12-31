@@ -6,8 +6,8 @@ import Observation
 @Observable
 final class AppModel {
     enum Phase {
-        /// No server: the athlete's own workouts, kept on the phone.
-        case local(LocalSession)
+        /// No server: training is kept on this phone.
+        case local(AppSession)
         /// Signed out of a server, or its sign-in ran out.
         case onboarding
         case signedIn(AppSession)
@@ -34,12 +34,20 @@ final class AppModel {
 
     private let defaults: UserDefaults
 
+    /// Whichever training is on screen: a server's, or this phone's.
+    var session: AppSession? {
+        switch phase {
+        case .local(let session), .signedIn(let session): session
+        case .onboarding: nil
+        }
+    }
+
     init(defaults: UserDefaults = .standard, library: WorkoutLibrary? = nil) {
         self.defaults = defaults
         self.library = library ?? WorkoutLibrary()
         phase = .onboarding
         guard let stored = defaults.string(forKey: Keys.serverURL), let url = URL(string: stored) else {
-            phase = .local(LocalSession(library: self.library, defaults: defaults))
+            phase = .local(makeSession(client: .onThisPhone()))
             return
         }
         lastServerURL = url
@@ -95,6 +103,11 @@ final class AppModel {
         lastServerURL = serverURL
         signedOutReason = nil
         showsConnect = false
+        if case .local(let session) = phase {
+            session.stop()
+            // The server sends them from here on.
+            Task { await LocalReminders.replace(with: []) }
+        }
         phase = .signedIn(makeSession(client: APIClient(baseURL: serverURL, token: token)))
     }
 
@@ -103,7 +116,7 @@ final class AppModel {
         guard case .onboarding = phase else { return }
         defaults.removeObject(forKey: Keys.serverURL)
         signedOutReason = nil
-        phase = .local(LocalSession(library: library, defaults: defaults))
+        phase = .local(makeSession(client: .onThisPhone()))
     }
 
     // MARK: Sign-out

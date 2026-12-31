@@ -49,40 +49,18 @@ import {
 } from '../db.js';
 import { sendApnsNotification, type ApnsTransport } from './apns.js';
 import { sendWebPushMessage, type FetchLike } from './webPush.js';
-
-export interface PushNotificationPayload {
-  title: string;
-  body: string;
-  url: string;
-  tag: string;
-  category: PushNotificationCategory;
-  icon?: string;
-  timestamp: number;
-}
+import {
+  buildWorkoutReminderNotification,
+  computeWorkoutReminderTrigger,
+  findPlannedWorkoutForDate,
+  isWorkoutEligibleForReminder,
+  type PushNotificationPayload,
+} from './workoutReminders.js';
 
 const REMINDER_GRACE_WINDOW_MINUTES = 15;
 
 const formatDistanceLabel = (km: number, units: UnitPreference) => formatDistance(km, units, 1);
 const formatDurationMinutes = (totalMinutes: number) => formatMinutes(totalMinutes, false);
-
-function formatLeadTimePhrase(leadMinutes: number, timeLabel: string, isTomorrow: boolean): string {
-  if (leadMinutes <= 0) return 'Scheduled now';
-  if (leadMinutes === 1440) {
-    return timeLabel ? `Tomorrow at ${timeLabel}` : 'In 24 hours';
-  }
-  if (leadMinutes < 60) {
-    return `Starts in ${leadMinutes} min`;
-  }
-  if (leadMinutes % 60 === 0) {
-    const hrs = leadMinutes / 60;
-    return isTomorrow && timeLabel
-      ? `Tomorrow at ${timeLabel}`
-      : `Starts in ${hrs} ${hrs === 1 ? 'hr' : 'hrs'}`;
-  }
-  const hrs = Math.floor(leadMinutes / 60);
-  const mins = leadMinutes % 60;
-  return `Starts in ${hrs}h ${mins}m`;
-}
 
 function formatShortIsoRange(startIso: string, endIso: string): string {
   try {
@@ -98,22 +76,8 @@ function formatShortIsoRange(startIso: string, endIso: string): string {
   }
 }
 
-export { getLocalDateAndMinuteOfDay };
-
-function computeWorkoutReminderTrigger(params: {
-  workoutDateIso: string;
-  scheduledTime: string;
-  leadMinutes: number;
-}): { triggerDateIso: string; triggerMinuteOfDay: number } | null {
-  const scheduledMinutes = parseScheduledTimeMinutes(params.scheduledTime);
-  if (scheduledMinutes === null) return null;
-  const safeLead = Math.max(0, Math.min(1440, Math.round(params.leadMinutes)));
-  const rawTriggerMinutes = scheduledMinutes - safeLead;
-  const dayShift = Math.floor(rawTriggerMinutes / 1440);
-  const triggerDateIso = addDaysIso(params.workoutDateIso, dayShift);
-  const triggerMinuteOfDay = ((rawTriggerMinutes % 1440) + 1440) % 1440;
-  return { triggerDateIso, triggerMinuteOfDay };
-}
+export { buildWorkoutReminderNotification, getLocalDateAndMinuteOfDay, isWorkoutEligibleForReminder };
+export type { PushNotificationPayload };
 
 function isWithinReminderTriggerWindow(params: {
   nowDateIso: string;
@@ -136,95 +100,6 @@ export function describePushDeviceLabel(
   const { os, browser } = parseUserAgent(userAgent);
   const device = os || 'Device';
   return isStandalone ? `${device} · ${browser} PWA` : `${device} · ${browser}`;
-}
-
-function findPlannedWorkoutForDate(
-  reports: WeeklyReportRecord[],
-  dateIso: string
-): PlannedWorkout | null {
-  for (const report of reports) {
-    const match = report.analysis?.plan?.find((w) => w.date === dateIso);
-    if (match) return match;
-  }
-  return null;
-}
-
-export function isWorkoutEligibleForReminder(
-  workout: PlannedWorkout | null
-): workout is PlannedWorkout {
-  if (!workout) return false;
-  // Skip pure rest days without strength add-on
-  if (!hasScheduledWorkoutActivity(workout)) {
-    return false;
-  }
-  // On rest days with a strength add-on, strength is the only active task
-  // (rest completion itself only flips after midnight).
-  if (workout.workoutType === 'rest') {
-    return !workout.strengthCompleted;
-  }
-  // Skip workouts that are already fully completed (run + optional strength)
-  if (isWorkoutFullyComplete(workout)) {
-    return false;
-  }
-  return true;
-}
-
-export function buildWorkoutReminderNotification(params: {
-  workout: PlannedWorkout;
-  dateIso: string;
-  scheduledTime: string;
-  leadMinutes: number;
-  todayIso?: string;
-  units: UnitPreference;
-  now?: Date;
-}): PushNotificationPayload {
-  const { workout, dateIso, scheduledTime, leadMinutes, units } = params;
-  const isTomorrow = Boolean(params.todayIso && dateIso > params.todayIso);
-  const timeLabel = formatScheduledTime12h(scheduledTime);
-  const dayPrefix = isTomorrow ? "Tomorrow's" : "Today's";
-  const prefix =
-    workout.workoutType === 'race'
-      ? isTomorrow
-        ? 'Race Tomorrow'
-        : 'Race Day'
-      : workout.workoutType === 'strength' || workout.workoutType === 'rest'
-        ? `${dayPrefix} Strength`
-        : `${dayPrefix} Workout`;
-
-  const title = timeLabel ? `${prefix} (${timeLabel}): ${workout.title}` : `${prefix}: ${workout.title}`;
-
-  const parts: string[] = [formatLeadTimePhrase(leadMinutes, timeLabel, isTomorrow)];
-  if (workout.targetDurationMinutes > 0) {
-    parts.push(formatDurationMinutes(workout.targetDurationMinutes));
-  }
-  const place = workoutPlaceLabel(workout);
-  if (place) parts.push(place);
-  if (
-    workout.targetDistanceKm > 0 &&
-    workout.workoutType !== 'strength' &&
-    workout.workoutType !== 'rest'
-  ) {
-    parts.push(formatDistanceLabel(workout.targetDistanceKm, units));
-  }
-  if (workout.targetHrZone?.trim() && workout.workoutType !== 'rest') {
-    parts.push(workout.targetHrZone.trim());
-  } else if (workout.targetPaceDescription?.trim() && workout.workoutType !== 'rest') {
-    parts.push(workout.targetPaceDescription.trim());
-  }
-  if (hasSeparateStrengthAddon(workout)) {
-    parts.push('+ Strength');
-  } else if (workout.workoutType === 'rest' && workout.strengthAddon?.trim()) {
-    parts.push(workout.strengthAddon.trim().slice(0, 90));
-  }
-
-  return {
-    title,
-    body: parts.join(' · '),
-    url: `/?date=${encodeURIComponent(dateIso)}`,
-    tag: `slopmiles-workout-${dateIso}`,
-    category: 'workout',
-    timestamp: (params.now ?? new Date()).getTime(),
-  };
 }
 
 export function buildWeeklyReviewNotification(params: {

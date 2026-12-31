@@ -319,6 +319,9 @@ nonisolated struct WeeklyReport: Codable, Sendable, Hashable, Identifiable {
     var analysis: WeeklyReviewAnalysis
     var planVdot: VdotRecord?
 
+    /// Planned by the athlete, not the coach.
+    var isHandBuilt: Bool { generatorMode == "manual" }
+
     var hasReview: Bool { !analysis.reviewMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var unansweredQuestions: [CoachFollowUpQuestion] {

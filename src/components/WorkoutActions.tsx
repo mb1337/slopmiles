@@ -37,6 +37,7 @@ export function WorkoutActions({
   isAddedStrength = false,
   defaultWorkoutTimes,
   onSetDone,
+  receivesRuns = true,
   onUpdateTime,
   children,
 }: {
@@ -45,6 +46,8 @@ export function WorkoutActions({
   /** For the strength added to a run, cross-training or rest day, rather than the day's own workout. */
   isAddedStrength?: boolean;
   defaultWorkoutTimes?: DefaultWorkoutTimes;
+  /** Runs are checked off by what was recorded. Where none arrive, they are by hand. */
+  receivesRuns?: boolean;
   /** Both are missing when the workout can't be changed. */
   onSetDone?: (done: boolean) => void;
   onUpdateTime?: (time: string | null) => Promise<void>;
@@ -58,10 +61,10 @@ export function WorkoutActions({
       ? isStrengthTrainingCompleted(workout)
       : Boolean(workout.completed);
 
-  // Runs, and strength that Apple Health or Garmin recorded, are checked off by what was recorded.
+  // Strength that Apple Health or Garmin recorded is checked off by what was recorded.
   const canCheckOff = Boolean(
     onSetDone &&
-      (isAddedStrength || canManuallyCompleteWorkout(workout)) &&
+      (isAddedStrength || canManuallyCompleteWorkout(workout, { receivesRuns })) &&
       !isStrengthCompletionLocked(workout) &&
       (isDone || !day.isFuture)
   );

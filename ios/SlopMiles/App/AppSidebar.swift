@@ -21,6 +21,7 @@ struct SidebarBrand: View {
 struct SidebarSettingsPages: View {
     @Binding var page: SettingsView.Page
 
+    @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
 
     var body: some View {
@@ -30,7 +31,7 @@ struct SidebarSettingsPages: View {
                 Button {
                     page = item
                 } label: {
-                    Text(item.title)
+                    Text(item.title(isLocal: session.isLocal))
                         .bodyFont(15, weight: active ? .semibold : .regular)
                         .foregroundStyle(active ? theme.accent : SlopTheme.body)
                         // Lines up with the tab titles above.
@@ -154,7 +155,7 @@ struct AppCommands: Commands {
 
     var body: some Commands {
         CommandMenu("Go") {
-            ForEach(Array(MainTabView.Section.allCases.enumerated()), id: \.element) { index, item in
+            ForEach(Array(MainTabView.Section.shown(hasCoach: session?.hasCoach ?? true).enumerated()), id: \.element) { index, item in
                 Button(item.title) { section = item }
                     .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
                     .disabled(section == nil)

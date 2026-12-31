@@ -111,6 +111,7 @@ Endpoints a companion app is most likely to use:
 | Purpose | Endpoint |
 | --- | --- |
 | Weekly plans & reviews | `GET /api/reports`, `GET /api/reports/:id` (see [Matched runs](#matched-runs)) |
+| Plan days by hand | `PUT /api/plan-days` (see [Planning by hand](#planning-by-hand)) |
 | Mark a workout done / adjust it | `PATCH /api/reports/:reportId/workouts/:workoutId` |
 | Effort against the plan | `GET /api/reports/:reportId/workouts/:workoutId/effort` → `{ effort: { score, confidence } \| null }`. `score` runs from 0 (much easier than planned) through 2 (as planned) to 4 (much harder) and can fall between levels; `confidence` is 0–1, and below 0.5 the answer is hard to tell. The workout's matched runs are judged together. `null` means scoring is off on the server or the workout has no matched run. `502` means the scoring service failed. |
 | Parts of a structured workout | `GET /api/reports/:reportId/workouts/:workoutId/comparison` → `{ comparison: { steps, estimated } \| null }` (see [Structured workouts](#structured-workouts)) |
@@ -204,6 +205,18 @@ Workouts the athlete built, apart from any plan. A `WorkoutTemplate` has a `titl
 - `DELETE /api/saved-workouts/:id` returns the list without it, also when it was already gone.
 
 A run or strength workout started by itself has the template it was started from in `adHocWorkout`, both in `POST /api/apple-health/sync` and on the runs in `GET /api/runs`. It's never matched to a planned workout. Ad hoc strength comes in `adHocStrength` beside `runs`, as `{ date, title, … }` with the fields of a matched strength workout. `GET /api/runs/:runId/comparison` compares an ad hoc run's steps like the plan's [comparison](#structured-workouts), and is `404` for any other run.
+
+### Planning by hand
+
+`PUT /api/plan-days` with `{ days }` changes up to 14 days of the plan, all or none, and returns every report as `{ reports }`. Each day has a `date` (today up to 370 days ahead) and one of:
+
+- `workout` and/or `strength`: a [saved workout's](#saved-and-ad-hoc-workouts) `workout` object, `null` to remove that part, or left out to keep it. `strength` is added to the day's run. `editing: "<workout id>"` keeps the time and notes of the workout it replaces.
+- `from: "YYYY-MM-DD"`: what is planned on that day, as it was before this request. It's a move when that day changes too (with `clear`, or `from` to swap them), and otherwise a copy. The other day can be in the past.
+- `clear: true`: nothing.
+
+`400` says what's wrong. Days before today and workouts already done can't change. Days in a week that has a plan go into that plan. Other weeks get a report of their own with `generatorMode: "manual"`, an empty `reviewMarkdown` and no targets, which is deleted once nothing is left in it.
+
+Runs are normally checked off by their recordings. While none arrive (Apple Health chosen without any data, or Garmin not connected), `PATCH …/workouts/:workoutId` also takes `completed` for a run.
 
 ## 5. Apple Health & Garmin
 

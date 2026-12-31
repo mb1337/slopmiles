@@ -1,12 +1,19 @@
 import SwiftUI
 
-/// The signed-in shell: a native five-tab `TabView`, whose tabs become a sidebar on iPad.
+/// The app's shell: a native `TabView`, whose tabs become a sidebar on iPad. With an AI coach it has its
+/// roadmap and chat. Without one, the athlete's own workouts have a tab.
 struct MainTabView: View {
-    enum Section: String, Hashable, CaseIterable {
-        case training, roadmap, chat, races, settings
+    enum Section: String, Hashable {
+        case workouts, training, roadmap, chat, races, settings
+
+        /// The first is where the app opens.
+        static func shown(hasCoach: Bool) -> [Section] {
+            hasCoach ? [.training, .roadmap, .chat, .races, .settings] : [.workouts, .training, .races, .settings]
+        }
 
         var title: String {
             switch self {
+            case .workouts: String(localized: "Workouts")
             case .training: String(localized: "Training")
             case .roadmap: String(localized: "Roadmap")
             case .chat: String(localized: "Chat")
@@ -22,16 +29,27 @@ struct MainTabView: View {
 
     @Environment(AppSession.self) private var session
     @Environment(\.scenePhase) private var scenePhase
-    @SceneStorage("selectedTab") private var selection: Section = .training
+    /// Nil until the athlete picks one.
+    @SceneStorage("selectedTab") private var selectedTab: Section?
     @SceneStorage("settingsPage") private var settingsPage: SettingsView.Page = .profile
     @State private var wasBackgrounded = false
-    /// The athlete's own workouts, which open from Training.
+    /// The athlete's own workouts: a tab without a coach, and opened from Training with one.
     @State private var workoutPath: [WorkoutRoute] = []
+    @State private var trainingPath: [WorkoutRoute] = []
+    @Environment(AppModel.self) private var model
     private var registrar: PushRegistrar { .shared }
 
+    private var sections: [Section] { Section.shown(hasCoach: session.hasCoach) }
+    private var selection: Section {
+        get { selectedTab.flatMap { sections.contains($0) ? $0 : nil } ?? sections[0] }
+        nonmutating set { selectedTab = newValue }
+    }
+    private var selectionBinding: Binding<Section> { Binding { selection } set: { selection = $0 } }
+
     var body: some View {
-        TabView(selection: $selection) {
-            ForEach(Section.allCases, id: \.self) { section in
+        @Bindable var model = model
+        TabView(selection: selectionBinding) {
+            ForEach(sections, id: \.self) { section in
                 Tab(section.title, image: section.image, value: section) {
                     content(for: section)
                 }
@@ -48,13 +66,13 @@ struct MainTabView: View {
         }
         .tabViewSidebarBottomBar { SidebarStatus { selection = .races } }
         .showsLiveWorkout()
-        .focusedSceneValue(\.section, $selection)
+        .focusedSceneValue(\.section, selectionBinding)
         .focusedSceneValue(session)
         .task {
             await session.refreshAll()
-            await session.push.resumeIfEnabled()
+            if !session.isLocal { await session.push.resumeIfEnabled() }
         }
-        .task { await session.coach.refreshSessions() }
+        .task(id: session.hasCoach) { if session.hasCoach { await session.coach.refreshSessions() } }
         .onChange(of: session.showShoeSettings) { _, show in
             if show { selection = .settings }
         }
@@ -67,7 +85,7 @@ struct MainTabView: View {
             // A new plan, review, assessment or reply was just written: show it without a pull-to-refresh.
             switch registrar.foregroundDelivery.category {
             case "test": break
-            case "chat": Task { await session.coach.refreshSessions() }
+            case "chat": Task { if session.hasCoach { await session.coach.refreshSessions() } }
             default: Task { await session.refreshAll() }
             }
         }
@@ -76,7 +94,7 @@ struct MainTabView: View {
             if new == .active, wasBackgrounded {
                 wasBackgrounded = false
                 Task {
-                    async let chat: Void? = try? session.coach.refresh()
+                    async let chat: Void? = session.hasCoach ? try? session.coach.refresh() : nil
                     await session.refreshAll()
                     _ = await chat
                     await session.watch.recheck()
@@ -86,7 +104,7 @@ struct MainTabView: View {
         }
         .fullScreenCover(isPresented: Binding(
             // Shown on a fresh server until setup is finished or skipped.
-            get: { session.settings?.onboardingCompleted == false },
+            get: { !session.isLocal && session.settings?.onboardingCompleted == false },
             set: { _ in }
         )) {
             if let athlete = session.settings?.athlete {
@@ -106,6 +124,28 @@ struct MainTabView: View {
             actions: { Button("OK", role: .cancel) {} },
             message: { Text(session.compatibilityError ?? "") }
         )
+        .alert(
+            "Training on this \(UIDevice.current.model)",
+            isPresented: Binding(
+                get: { session.localProblem != nil },
+                set: { if !$0 { session.localProblem = nil } }
+            ),
+            actions: { Button("OK", role: .cancel) {} },
+            message: { Text(session.localProblem ?? "") }
+        )
+        .sheet(isPresented: $model.showsConnect) {
+            ConnectView()
+                .overlay(alignment: .topTrailing) {
+                    Button("Close", systemImage: "xmark") { model.showsConnect = false }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(GhostButtonStyle())
+                        .padding(12)
+                }
+        }
+        .onChange(of: model.pendingPairing, initial: true) { _, payload in
+            // `ConnectView` takes it from there.
+            if session.isLocal, payload != nil { model.showsConnect = true }
+        }
     }
 
     /// What a section's dot stands for; nil without one.
@@ -127,6 +167,7 @@ struct MainTabView: View {
         case .reviews:
             selection = .training
             session.trainingFocus = .latestReview
+        // Without a coach, `selection` shows the first tab instead.
         case .roadmap(let assessmentID):
             selection = .roadmap
             session.roadmapFocusAssessmentID = assessmentID
@@ -139,7 +180,7 @@ struct MainTabView: View {
             selection = .settings
             session.showNotificationSettings = true
         }
-        if selection == .training { workoutPath = [] }
+        if selection == .training { trainingPath = [] }
         // The data behind the notification (a new plan or review) may not be loaded yet.
         Task { await session.refreshAll() }
     }
@@ -147,12 +188,16 @@ struct MainTabView: View {
     @ViewBuilder
     private func content(for section: Section) -> some View {
         switch section {
-        case .training:
+        case .workouts:
             NavigationStack(path: $workoutPath) {
-                TrainingView(openWorkouts: { workoutPath = [.library] })
+                WorkoutsView(path: $workoutPath).workoutDestinations(path: $workoutPath)
+            }
+        case .training:
+            NavigationStack(path: $trainingPath) {
+                TrainingView(path: $trainingPath)
                     .clearsWindowControls()
                     .toolbarVisibility(.hidden, for: .navigationBar)
-                    .workoutDestinations(path: $workoutPath)
+                    .workoutDestinations(path: $trainingPath)
             }
         case .roadmap: RoadmapView().clearsWindowControls()
         // Has a navigation stack, whose pages clear them themselves.

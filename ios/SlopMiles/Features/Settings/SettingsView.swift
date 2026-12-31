@@ -7,12 +7,12 @@ struct SettingsView: View {
         case profile, coach, notifications, connection
         var id: Self { self }
 
-        var title: String {
+        func title(isLocal: Bool) -> String {
             switch self {
             case .profile: String(localized: "Profile")
-            case .coach: String(localized: "Coach")
-            case .notifications: String(localized: "Notifications")
-            case .connection: String(localized: "Connection")
+            case .coach: isLocal ? String(localized: "AI Coach") : String(localized: "Coach")
+            case .notifications: isLocal ? String(localized: "Reminders") : String(localized: "Notifications")
+            case .connection: isLocal ? String(localized: "Health & Watch") : String(localized: "Connection")
             }
         }
     }
@@ -46,6 +46,7 @@ struct SettingsView: View {
                     switch page {
                     case .profile: ProfilePage()
                     case .coach: CoachPage()
+                    case .notifications where session.isLocal: RemindersPage(onOpenProfile: { page = .profile })
                     case .notifications:
                         NotificationsPage(onOpenProfile: { page = .profile }, onOpenCoach: { page = .coach })
                     case .connection: ConnectionPage()
@@ -65,7 +66,7 @@ struct SettingsView: View {
                 async let shoes: Void = session.loadShoes()
                 async let courses: Void = session.loadCourses()
                 _ = await (settings, health, shoes, courses)
-                if page == .notifications { try? await session.push.load() }
+                if page == .notifications, !session.isLocal { try? await session.push.load() }
             }
             .onChange(of: session.showShoeSettings, initial: true) { _, show in
                 guard show else { return }
@@ -88,7 +89,7 @@ struct SettingsView: View {
                     Button {
                         page = item
                     } label: {
-                        Text(item.title)
+                        Text(item.title(isLocal: session.isLocal))
                             .bodyFont(14, weight: .bold)
                             .foregroundStyle(active ? SlopTheme.ink : SlopTheme.muted)
                             .padding(.vertical, 12)
@@ -304,7 +305,9 @@ private struct CoachPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
-            if let settings = session.settings {
+            if session.isLocal {
+                ConnectServerSection()
+            } else if let settings = session.settings {
                 AutoReviewSection(settings: settings)
                 AIProviderSection(settings: settings)
                 CoachMemoriesSection()
@@ -312,6 +315,21 @@ private struct CoachPage: View {
                 LoadingView(title: "Loading settings…")
                     .frame(minHeight: 240)
             }
+        }
+    }
+}
+
+/// What a server and its coach add, and the way to connect one.
+private struct ConnectServerSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        SettingsSection(
+            String(localized: "AI Coach"),
+            subtitle: String(localized: "Optional. Run SlopMiles on your own computer or server, and an AI coach can plan your weeks, review your runs and answer questions. A server also adds the web app, Garmin, and SlopMiles on several devices."),
+            showsRule: false
+        ) {
+            Button("Connect to a Server") { model.showsConnect = true }.buttonStyle(OutlineButtonStyle())
         }
     }
 }
@@ -326,42 +344,15 @@ private struct ConnectionPage: View {
     @State private var authSession: AuthSessionSummary?
 
     /// The server runs with `AUTH_DISABLED=true`, so there's no token to revoke.
-    private var signInDisabled: Bool { session.client.token == nil }
+    private var signInDisabled: Bool { session.isLocal || session.client.token == nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
             AppleHealthSection()
             AppleWatchSection()
-            GarminSection()
-
-            SettingsSection(String(localized: "This Device")) {
-                ReadOnlyField(label: String(localized: "Server"), value: session.client.baseURL.absoluteString)
-                if let authSession {
-                    HStack(spacing: 12) {
-                        ReadOnlyField(label: String(localized: "Device"), value: authSession.label)
-                        ReadOnlyField(label: String(localized: "Paired"), value: DateFormatting.relative(authSession.createdAt))
-                    }
-                } else if signInDisabled {
-                    ReadOnlyField(label: String(localized: "Sign-in"), value: String(localized: "Disabled on server"))
-                }
-                HStack(spacing: 8) {
-                    Button {
-                        openURL(session.client.baseURL)
-                    } label: {
-                        Label("Open Web App", systemImage: "safari").labelStyle(TightLabelStyle())
-                    }
-                    .buttonStyle(OutlineButtonStyle())
-
-                    Button {
-                        confirmingSignOut = true
-                    } label: {
-                        Label(signInDisabled ? "Disconnect" : "Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
-                            .labelStyle(TightLabelStyle())
-                            .foregroundStyle(Hue.rose.strongText)
-                    }
-                    .buttonStyle(OutlineButtonStyle())
-                    .modifier(SignOutDialog(isPresented: $confirmingSignOut, signInDisabled: signInDisabled))
-                }
+            if !session.isLocal {
+                GarminSection()
+                thisDevice
             }
 
             if !signInDisabled {
@@ -370,13 +361,48 @@ private struct ConnectionPage: View {
 
             DeleteAllDataSection()
 
-            Text("SlopMiles for iOS \(Bundle.main.appVersion) · API v\(APIClient.apiVersion)")
+            Text(session.isLocal
+                ? "SlopMiles for iOS \(Bundle.main.appVersion)"
+                : "SlopMiles for iOS \(Bundle.main.appVersion) · API v\(APIClient.apiVersion)")
                 .monoFont(11, weight: .medium)
                 .foregroundStyle(SlopTheme.faint)
                 .frame(maxWidth: .infinity)
         }
         .task {
+            guard !session.isLocal else { return }
             authSession = try? await session.call { try await $0.authStatus() }.session
+        }
+    }
+
+    private var thisDevice: some View {
+        SettingsSection(String(localized: "This Device")) {
+            ReadOnlyField(label: String(localized: "Server"), value: session.client.baseURL.absoluteString)
+            if let authSession {
+                HStack(spacing: 12) {
+                    ReadOnlyField(label: String(localized: "Device"), value: authSession.label)
+                    ReadOnlyField(label: String(localized: "Paired"), value: DateFormatting.relative(authSession.createdAt))
+                }
+            } else if signInDisabled {
+                ReadOnlyField(label: String(localized: "Sign-in"), value: String(localized: "Disabled on server"))
+            }
+            HStack(spacing: 8) {
+                Button {
+                    openURL(session.client.baseURL)
+                } label: {
+                    Label("Open Web App", systemImage: "safari").labelStyle(TightLabelStyle())
+                }
+                .buttonStyle(OutlineButtonStyle())
+
+                Button {
+                    confirmingSignOut = true
+                } label: {
+                    Label(signInDisabled ? "Disconnect" : "Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                        .labelStyle(TightLabelStyle())
+                        .foregroundStyle(Hue.rose.strongText)
+                }
+                .buttonStyle(OutlineButtonStyle())
+                .modifier(SignOutDialog(isPresented: $confirmingSignOut, signInDisabled: signInDisabled))
+            }
         }
     }
 }
@@ -425,7 +451,11 @@ struct AppleHealthSection: View {
     var body: some View {
         SettingsSection(
             String(localized: "Apple Health"),
-            subtitle: String(localized: "Your runs come from your Apple Watch workouts, along with heart rate, running form, sleep and recovery. Your coach gets tools for all of it."),
+            subtitle: session.hasCoach
+                ? String(localized: "Your runs come from your Apple Watch workouts, along with heart rate, running form, sleep and recovery. Your coach gets tools for all of it.")
+                : session.isLocal
+                ? String(localized: "Shows the runs and strength workouts you record on your Apple Watch, and checks off what you planned. Everything stays on this \(UIDevice.current.model).")
+                : String(localized: "Your runs come from your Apple Watch workouts, along with heart rate, running form, sleep and recovery."),
             showsRule: false
         ) {
             if !health.isAvailable {
@@ -443,18 +473,23 @@ struct AppleHealthSection: View {
                         }
                     }
                 )) {
-                    Text("Upload from This \(UIDevice.current.model)")
+                    Text(session.isLocal ? "Use Apple Health" : "Upload from This \(UIDevice.current.model)")
                         .bodyFont(14, weight: .semibold)
                         .foregroundStyle(SlopTheme.ink)
                 }
                 .tint(theme.accent)
                 .disabled(isWorking || health.isEnabling)
-                .confirmationDialog("Stop uploading from this \(UIDevice.current.model)?", isPresented: $confirmingDisable, titleVisibility: .visible) {
-                    Button("Stop Uploading", role: .destructive) {
+                .confirmationDialog(
+                    session.isLocal ? "Stop reading Apple Health?" : "Stop uploading from this \(UIDevice.current.model)?",
+                    isPresented: $confirmingDisable, titleVisibility: .visible
+                ) {
+                    Button(session.isLocal ? "Turn Off" : "Stop Uploading", role: .destructive) {
                         run("Couldn't turn off Apple Health") { try await health.disable() }
                     }
                 } message: {
-                    Text(session.settings?.garmin?.connected == true || session.settings?.garmin?.hasData == true
+                    Text(session.isLocal
+                        ? String(localized: "New runs won't show up until you turn it back on. The ones already here stay.")
+                        : session.settings?.garmin?.connected == true || session.settings?.garmin?.hasData == true
                         ? String(localized: "This \(UIDevice.current.model) stops uploading and your runs come from Garmin. Uploaded Apple Health data stays on your server.")
                         : session.settings?.demoDataAvailable == true
                         ? String(localized: "This \(UIDevice.current.model) stops uploading and SlopMiles switches to demo data. Uploaded Apple Health data stays on your server.")
@@ -474,6 +509,11 @@ struct AppleHealthSection: View {
                 if health.isEnabled || health.isSyncing {
                     statusRow
                 }
+                if session.isLocal, health.isEnabled, health.status?.hasData == false {
+                    Text("Nothing found yet. If you've recorded workouts already, allow SlopMiles to read them in the Health app.")
+                        .bodyFont(12)
+                        .foregroundStyle(SlopTheme.muted)
+                }
                 if health.isEnabled || health.status?.hasData == true {
                     details
                 }
@@ -488,7 +528,7 @@ struct AppleHealthSection: View {
     /// Asks first when another device uploads.
     private func enable(takeOver: Bool = false) {
         isEnablingLocally = true
-        run("Couldn't upload Apple Health") {
+        run(session.isLocal ? "Couldn't read Apple Health" : "Couldn't upload Apple Health") {
             defer { isEnablingLocally = false }
             if !takeOver {
                 await health.refreshStatus()
@@ -526,7 +566,7 @@ struct AppleHealthSection: View {
     @ViewBuilder
     private var statusTextView: some View {
         if health.isSyncing && (health.lastSyncedAt == nil || health.isEnabling) {
-            Text("Uploading your history…")
+            Text(session.isLocal ? "Reading your history…" : "Uploading your history…")
         } else if !isActive {
             Text("Uploading, but \(session.dataSourceLabel) is the active source")
         } else if let date = health.lastSyncedAt {
@@ -579,17 +619,19 @@ struct AppleHealthSection: View {
                 Button {
                     confirmingDelete = true
                 } label: {
-                    Label("Remove Uploaded Data", systemImage: "trash")
+                    Label(session.isLocal ? "Remove Health Data" : "Remove Uploaded Data", systemImage: "trash")
                         .labelStyle(TightLabelStyle())
                         .foregroundStyle(Hue.rose.strongText)
                 }
                 .buttonStyle(OutlineButtonStyle())
-                .confirmationDialog("Remove uploaded Apple Health data?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                .confirmationDialog(session.isLocal ? "Remove Apple Health data?" : "Remove uploaded Apple Health data?", isPresented: $confirmingDelete, titleVisibility: .visible) {
                     Button("Remove Data", role: .destructive) {
                         run("Couldn't remove Apple Health data") { try await health.deleteUploadedData() }
                     }
                 } message: {
-                    Text("This removes all uploaded Apple Health data from your server and stops syncing on this \(UIDevice.current.model). Plans and written reviews stay. Nothing is deleted from Apple Health.")
+                    Text(session.isLocal
+                        ? "This removes what SlopMiles read from Apple Health and turns it off. Your plans stay. Nothing is deleted from Apple Health."
+                        : "This removes all uploaded Apple Health data from your server and stops syncing on this \(UIDevice.current.model). Plans and written reviews stay. Nothing is deleted from Apple Health.")
                 }
             }
         }

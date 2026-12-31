@@ -7,11 +7,12 @@
 
 ## Native Client API Compatibility
 - A native companion app consumes `/api` with `Authorization: Bearer <token>` (contract: `MOBILE_API.md`). Keep every `/api` route working for bearer-authenticated requests; never make one depend on cookies, `Origin`, or browser-only headers.
+- The iPhone app without a server runs `server/trainingRoutes.ts` and `server/db.ts` itself, in JavaScriptCore. After changing them or anything they use, run `npm run engine:ios` and commit `ios/SlopMiles/Engine/engine.js`. Keep Node modules, the coach and Garmin out of them: `server/trainingRoutes.ts` calls those through `TrainingHost`.
 - When a change to an `/api` response shape or endpoint would break an older native client (renamed/removed fields, changed semantics), bump `API_VERSION` in `shared/apiVersion.ts` and update `MOBILE_API.md`. Additive changes need no bump.
 
 ## Hit Every Surface
 The most common defect is a change that works on the path you tested and is missing everywhere else. Before calling a change done, walk this list and say which entries applied:
-- **Clients.** Web (including the installed PWA and its offline current-week cache), the iOS app (`ios/SlopMiles`), and the iOS widget (`ios/SlopMilesWidget`). An `/api` change follows the native API rules above.
+- **Clients.** Web (including the installed PWA and its offline current-week cache), the iOS app (`ios/SlopMiles`) with a server and without one, and the iOS widget (`ios/SlopMilesWidget`). An `/api` change follows the native API rules above.
 - **Entry points.** Settings, Coach Chat, Training/Reviews, push notifications (Web Push and APNs), and the scheduler (weekly review, auto-amendments, workout reminders). Fixing one is not fixing the feature.
 - **Coach providers.** Codex, Claude Code, Pi and Antigravity each need a decision, even if it is "not supported here". Declare only what a CLI enforces: never claim a sandbox or permission limit it doesn't have.
 - **Data sources.** Apple Health, Garmin Connect, and demo runs.

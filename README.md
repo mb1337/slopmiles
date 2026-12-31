@@ -4,6 +4,7 @@ A personal full-stack web app that automatically reviews your weekly Apple Healt
 
 ## Features
 
+- **Training on the iPhone alone**: plan weeks from your own workouts if you like, share them as JSON files, see your Apple Health runs checked off against them, and keep shoes, races and VDOT, all on the phone.
 - **Single workouts, with no server or AI**: install the iOS app, build a run or strength workout (or pick a ready-made one) and start it on Apple Watch. Save the ones you like, and share them as plain JSON files. The server and its AI coach are optional, and you can connect them later; see [`ios/README.md`](ios/README.md).
 - **Apple Health (via the iOS app) & Garmin Connect (server-side sync)**:
   - **Apple Health**: Turn on **Upload from This iPhone** in the iOS app (Settings → Connection) and the phone uploads every workout with heart rate, pace, power, running form and altitude series, plus sleep stages, HRV, resting HR, VO2max and other daily metrics, and new workouts sync in the background. GPS routes stay on the phone: the iOS app draws them on a map, and the server and web app never get them.

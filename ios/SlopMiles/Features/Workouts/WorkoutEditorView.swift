@@ -6,6 +6,12 @@ struct WorkoutEditorView: View {
     /// The one being changed. Nil for a new one.
     var savedID: String?
     @Binding var path: [WorkoutRoute]
+    private var title: String?
+    /// Where the workout goes, instead of the library, and the button that sends it there.
+    private var finishTitle: String?
+    private var onCancel: (() -> Void)?
+    private var onFinish: ((WorkoutTemplate) async throws -> Void)?
+    @State private var isFinishing = false
 
     @Environment(WorkoutLibrary.self) private var library
     @Environment(AppSession.self) private var session: AppSession?
@@ -19,8 +25,12 @@ struct WorkoutEditorView: View {
     @FocusState private var isNaming: Bool
     private let original: WorkoutTemplate
 
-    init(workout: WorkoutTemplate, savedID: String?, path: Binding<[WorkoutRoute]>) {
+    init(
+        workout: WorkoutTemplate, savedID: String? = nil, path: Binding<[WorkoutRoute]>, title: String? = nil,
+        finishTitle: String? = nil, onCancel: (() -> Void)? = nil, onFinish: ((WorkoutTemplate) async throws -> Void)? = nil
+    ) {
         let draft = workout.expanded
+        (self.title, self.finishTitle, self.onCancel, self.onFinish) = (title, finishTitle, onCancel, onFinish)
         (self.savedID, _path, original) = (savedID, path, draft)
         _draft = State(initialValue: draft)
         _untouched = State(initialValue: draft)
@@ -60,7 +70,7 @@ struct WorkoutEditorView: View {
         .scrollDismissesKeyboard(.interactively)
         .slopScreenBackground()
         .safeAreaInset(edge: .bottom) { buttons }
-        .navigationTitle(savedID == nil ? "New Workout" : "Edit Workout")
+        .navigationTitle(title ?? (savedID == nil ? String(localized: "New Workout") : String(localized: "Edit Workout")))
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden()
         .toolbar(.hidden, for: .tabBar)
@@ -84,7 +94,9 @@ struct WorkoutEditorView: View {
         .errorAlert($error)
     }
 
-    private func leave() { if !path.isEmpty { path.removeLast() } }
+    private func leave() {
+        if let onCancel { onCancel() } else if !path.isEmpty { path.removeLast() }
+    }
 
     // MARK: Type and place
 
@@ -357,7 +369,18 @@ struct WorkoutEditorView: View {
 
     private var buttons: some View {
         HStack(alignment: .top, spacing: 8) {
-            if savedID == nil {
+            if let onFinish, let finishTitle {
+                Button(finishTitle) {
+                    guard let workout = finish() else { return }
+                    isFinishing = true
+                    Task {
+                        defer { isFinishing = false }
+                        await $error.capture("Couldn't change your plan") { try await onFinish(workout) }
+                    }
+                }
+                .buttonStyle(AccentButtonStyle())
+                .disabled(isFinishing)
+            } else if savedID == nil {
                 Button("Save", systemImage: "bookmark", action: save)
                     .buttonStyle(WorkoutButtonStyle(hue: draft.workoutType.hue, isSolid: false))
                     .fixedSize()

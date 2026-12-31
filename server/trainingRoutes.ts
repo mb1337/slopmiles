@@ -16,6 +16,7 @@ import type {
 import { parseCourseFields } from '../shared/courses.js';
 import { isDataSourceMode, isHealthDataSource } from '../shared/dataSources.js';
 import { isThemeColorId } from '../shared/pwaIcons.js';
+import { parsePlanDayChanges, PlanEditError } from '../shared/planEditing.js';
 import { parseFinishTime } from '../shared/races.js';
 import {
   buildManualRunCorrection,
@@ -103,6 +104,7 @@ import {
 } from './services/demoData.js';
 import { buildFitness } from './services/fitness.js';
 import { buildIcsForReport } from './services/icsExport.js';
+import { changePlanDays } from './services/planEdits.js';
 import {
   getLiveRunsWithCorrections,
   syncLiveRuns,
@@ -817,6 +819,18 @@ export function trainingRoutes(host: TrainingHost): TrainingRoute[] {
   del('/api/reports/:id', ({ params }) => {
     if (!deleteWeeklyReport(params.id)) throw missing('Report not found');
     return { body: { ok: true } };
+  });
+
+  // Plan by hand: put workouts on days, move and clear them (shared/planEditing.ts)
+  put('/api/plan-days', ({ body }) => {
+    try {
+      const todayIso = getLocalDateIso(new Date(), getScheduleConfig().timezone);
+      changePlanDays(parsePlanDayChanges(fields(body).days, todayIso), host.newId);
+    } catch (err) {
+      if (err instanceof PlanEditError) throw bad(err.message);
+      throw err;
+    }
+    return { body: { reports: listWeeklyReports(REPORT_LIST_LIMIT) } };
   });
 
   // Toggle workout / strength completion / notes / scheduled time

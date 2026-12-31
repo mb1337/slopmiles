@@ -1,6 +1,6 @@
 # SlopMiles for iOS and iPadOS
 
-A native SwiftUI app for iPhone, iPad and Apple Watch. On its own it builds workouts and starts them on your watch. Connected to a self-hosted SlopMiles server, it adds plans, an AI coach, your run history, shoes and races. It talks to the same `/api` routes as the web app with a bearer token, following the contract in [`MOBILE_API.md`](../MOBILE_API.md).
+A native SwiftUI app for iPhone, iPad and Apple Watch. On its own it builds workouts, starts them on your watch, plans your weeks if you want, and keeps your run history, shoes and races. Connected to a self-hosted SlopMiles server, it adds an AI coach, the web app, Garmin and more than one device. It talks to the same `/api` routes as the web app with a bearer token, following the contract in [`MOBILE_API.md`](../MOBILE_API.md). Without a server, the app runs the same training code itself (see [The engine on the phone](#the-engine-on-the-phone)).
 
 ## Features
 
@@ -12,7 +12,11 @@ A new install opens on **Workouts**, with no account and nothing to set up.
 - **Saved, recent and ideas**: starting doesn't need saving, since the last 10 workouts you started are kept under **Recent**. Save one to rename, edit, duplicate or delete it. **Ideas** has six to start from.
 - **On the watch alone**: the 20 workouts you last used are on the watch too, under **My Workouts** (or right on its start screen when nothing is planned).
 - **Share** sends a workout as a JSON file. It has only the workout: no dates, results or notes, and not the course it's on, whose GPS positions could show where you live. Open such a file from Messages, Mail or Files, or with the import button, and the app shows what's in it before you save it.
-- **Settings** has units, theme and **Connect to a Server**. Your saved workouts come along. Runs are saved to Apple Health, but the app itself shows no history until it's connected.
+- **Training**: put workouts on days if you like to plan ahead. A day takes one workout, plus strength added to a run. Edit, move or remove it from its day, or use **Plan** under the week to copy the week before, clear the week, or share it as a file. A shared week has days of the week instead of dates, so it fits any week, and nothing about how it went. The next week is always there to plan. Nothing has to be planned: without a plan, Training shows what you ran.
+- **Apple Health**: turn on **Use Apple Health** in Settings → Health & Watch, and your runs and strength workouts show up with their stats, splits and maps, and check off what you planned. Until runs come in, you check them off by hand.
+- **Races**, VDOT and fitness trends, your **shoe rotation** and your **tracks and courses** work as they do with a server, and so do the widgets and the watch app.
+- **Reminders** (Settings → Reminders) are notifications that iOS shows at the time you choose before a workout.
+- **Your data stays on the iPhone** and is part of its backups. What came from Apple Health is left out of them, and read again after you restore one.
 
 ### With a server
 
@@ -79,6 +83,12 @@ AI CLI binary paths stay in the web app.
 ### Fonts
 
 The web app uses Fredoka, Plus Jakarta Sans, and JetBrains Mono. The app uses their system fallbacks instead (SF Pro Rounded, SF Pro, and SF Mono), so no font files are bundled.
+
+## The engine on the phone
+
+Without a server, `APIClient` sends its requests to `TrainingEngine` instead of the network. It runs `SlopMiles/Engine/engine.js` in JavaScriptCore, off the main thread, on a SQLite database in Application Support. That script is the server's own training API (`server/trainingRoutes.ts` and `server/db.ts`), so plans, matching, fitness and VDOT follow the same rules in both places. Requests that need a server (the coach, Garmin, push, sign-in) get a 404.
+
+The script is generated and committed. After changing the training API, the database or anything they use, run `npm run engine:ios` in the repository's root. `npm test` fails while it's out of date.
 
 ## Requirements
 
