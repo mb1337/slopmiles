@@ -130,7 +130,18 @@ export function isCompletableWorkout(workout: Pick<PlannedWorkout, 'workoutType'
   return workout.workoutType !== 'rest';
 }
 
-export function canManuallyCompleteWorkout(workout: Pick<PlannedWorkout, 'workoutType'>): boolean {
+/**
+ * Runs complete when a synced run matches them. The athlete checks them off by hand only where no
+ * runs arrive (`receivesRuns` in dataSources.ts).
+ */
+export function canManuallyCompleteWorkout(
+  workout: Pick<PlannedWorkout, 'workoutType' | 'completed' | 'completionSource'>,
+  options: { receivesRuns: boolean }
+): boolean {
+  if (isRunWorkoutType(workout.workoutType)) {
+    // One checked off before runs arrived can still be unchecked.
+    return !options.receivesRuns || (Boolean(workout.completed) && workout.completionSource === 'manual');
+  }
   return workout.workoutType === 'cross' || workout.workoutType === 'strength';
 }
 
@@ -287,6 +298,17 @@ function formatDateInTimezone(date: Date, timezone?: string): RunLocalTimestamp 
     time: timeStr,
     dateTime: iso.slice(0, 19),
   };
+}
+
+export function isValidIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
 }
 
 export function getLocalDateIso(now = new Date(), timezone?: string): string {
@@ -469,7 +491,8 @@ export function matchSyncedRunsToPlan(
 
   for (const run of sourceRuns) {
     runsById.set(run.id, run);
-    if (!isEligibleSyncedRun(run)) continue;
+    // Started as a workout of its own, so it isn't the day's planned one.
+    if (run.adHocWorkout || !isEligibleSyncedRun(run)) continue;
     const dateIso = getRunLocalDateIso(run.startDate, timezone, run.startDateLocal);
     if (!dateIso) continue;
     const list = eligibleByDate.get(dateIso);
@@ -671,6 +694,7 @@ type HealthStrengthInput = Pick<
   | 'effortScore'
   | 'estimatedEffortScore'
   | 'stats'
+  | 'adHocWorkout'
 >;
 
 function positive(value: number | undefined): number | undefined {
@@ -730,8 +754,9 @@ export function matchHealthStrengthWorkoutsToPlan(
   }
 
   const strengthByDate = new Map<string, MatchedHealthStrength>();
+  const knownIds = new Set(workouts.map(({ id }) => id));
   for (const workout of workouts) {
-    if (!isEligibleHealthStrengthWorkout(workout)) continue;
+    if (workout.adHocWorkout || !isEligibleHealthStrengthWorkout(workout)) continue;
     const localDate = getHealthWorkoutLocalDateIso(workout, options?.timezone);
     if (!localDate) continue;
     const summary = toMatchedHealthStrength(workout);
@@ -755,7 +780,10 @@ export function matchHealthStrengthWorkoutsToPlan(
   const nextPlan = plan.map((workout) => {
     const match = strengthByDate.get(workout.date);
     const shouldReconcileDate = Boolean(
-      options?.reconcileMissing || options?.reconcileDates?.has(workout.date)
+      options?.reconcileMissing ||
+        options?.reconcileDates?.has(workout.date) ||
+        // Still there, but no longer strength on this day.
+        (workout.matchedStrength && knownIds.has(workout.matchedStrength.workoutId))
     );
 
     if (workout.workoutType === 'strength') {

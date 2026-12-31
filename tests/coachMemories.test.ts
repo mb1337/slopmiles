@@ -27,6 +27,7 @@ process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCES
 );
 
 const db = await import('../server/db.js');
+db.saveCoachEnabled(true);
 const { applyCoachChatProposal, runCoachChatTurn } = await import('../server/services/coachChat.js');
 
 after(() => {

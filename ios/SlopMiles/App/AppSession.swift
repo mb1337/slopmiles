@@ -12,6 +12,8 @@ final class AppSession {
     private(set) var settings: AppSettings?
     private(set) var reports: [WeeklyReport] = []
     private(set) var runs: [SyncedRun] = []
+    /// Strength workouts started by themselves, which are on no plan.
+    private(set) var adHocStrength: [AdHocStrength] = []
     private(set) var races: [RaceEvent] = []
     /// The athlete's tracks and measured courses. Nil until loaded, and from servers without them.
     private(set) var courses: [MeasuredCourse]?
@@ -67,6 +69,9 @@ final class AppSession {
     @ObservationIgnored private var fitnessRequests = 0
     @ObservationIgnored private var loadedFitnessRequest = 0
     private(set) var fitnessLoadError: String?
+    @ObservationIgnored private var remindersUpdate: Task<Void, Never>?
+    /// Why training on this phone couldn't be read, without a server.
+    var localProblem: String?
     /// Set when the server's API version stopped matching this build.
     var compatibilityError: String?
 
@@ -86,6 +91,10 @@ final class AppSession {
 
     @ObservationIgnored private var generationWatcher: Task<Void, Never>?
 
+    /// The athlete's own workouts, to start any day.
+    let library: WorkoutLibrary
+    let localStore: LocalTrainingStore
+    let sync: SyncCoordinator
     let coach: CoachStore
     /// Apple Health uploads from this phone.
     let health: HealthSyncController
@@ -103,12 +112,18 @@ final class AppSession {
 
     init(
         client: APIClient,
+        library: WorkoutLibrary? = nil,
+        localStore: LocalTrainingStore = .shared,
+        sync: SyncCoordinator = .shared,
         health: HealthSyncController? = nil,
         watch: WatchWorkoutController? = nil,
         onAuthLost: @escaping () -> Void
     ) {
         self.client = client
+        self.localStore = localStore
+        self.sync = sync
         self.onAuthLost = onAuthLost
+        self.library = library ?? WorkoutLibrary(db: localStore.db)
         self.coach = CoachStore()
         self.health = health ?? HealthSyncController(serverURL: client.baseURL)
         self.watch = watch ?? WatchWorkoutController(serverURL: client.baseURL)
@@ -116,10 +131,35 @@ final class AppSession {
         coach.session = self
         self.health.session = self
         push.session = self
+        self.library.onChange = { [weak self] in self?.updateWatch() }
+        self.sync.onDidApplyRemoteChanges = { [weak self] in
+            await self?.reloadFromLocalStore()
+        }
     }
+
+    /// No server: training is kept in local SQLite and synced via iCloud CloudKit.
+    var isLocal: Bool { client.localStore != nil }
+
+    /// Whether an AI coach writes plans and reviews. Servers from before it could be turned off have one.
+    var hasCoach: Bool {
+        !isLocal && (settings?.coachEnabled ?? UserDefaults.standard.object(forKey: Self.hasCoachKey) as? Bool ?? true)
+    }
+
+    /// The plan can be changed by hand, which older servers can't.
+    var canEditPlan: Bool { isLocal || settings?.coachEnabled != nil }
 
     /// Where runs come from on the server ("Apple Health" or "Demo").
     var dataSourceLabel: String { DataSources.label(settings?.dataSource) }
+
+    /// Runs reach the plan by themselves. If not, they're checked off by hand. Mirrors `receivesRuns` in
+    /// shared/dataSources.ts.
+    var receivesRuns: Bool {
+        switch settings?.dataSource {
+        case "apple_health": settings?.appleHealth?.hasData == true
+        case "garmin": settings?.garmin?.connected == true || settings?.garmin?.hasData == true
+        default: true
+        }
+    }
 
     /// This phone uploads Apple Health and the server uses it.
     var usesAppleHealth: Bool { health.isEnabled && settings?.dataSource == "apple_health" }
@@ -152,10 +192,14 @@ final class AppSession {
 
     static let themeColorKey = "themeColor"
     static let appearanceKey = "appearance"
+    /// Which tabs to open with, until settings load.
+    private static let hasCoachKey = "serverHasCoach"
 
-    func stop() {
+    func stop(keepHealthBackgroundDelivery: Bool = false) {
         stopWatchingGeneration()
-        health.stop()
+        remindersUpdate?.cancel()
+        remindersUpdate = nil
+        health.stop(keepBackgroundDelivery: keepHealthBackgroundDelivery)
         watch.stop()
         WatchStarter.shared.cancel()
         // This server's runs, tracks and shoes shouldn't stay in the watch app either.
@@ -163,6 +207,7 @@ final class AppSession {
             units: units.units, plans: [], tracks: [], shoes: [], accent: SlopTheme.widgetColors(theme).accentDark,
             theme: theme
         ))
+        library.onChange = nil
         shoeImages.removeAll()
         curationRefresh?.cancel()
         curationRefresh = nil
@@ -176,10 +221,14 @@ final class AppSession {
             today: today,
             reviewDayOfWeek: settings?.schedule.dayOfWeek ?? 0,
             dataSource: settings?.dataSource,
-            timeZone: timeZone
+            timeZone: timeZone,
+            strength: adHocStrength,
+            // Weeks to plan by hand have to be there before anything is on them.
+            showsNextWeek: canEditPlan && !hasCoach
         )
         publishWidgetSnapshot()
         if syncWatch { updateWatch() }
+        updateReminders()
     }
 
     /// Hands the current and next week to the widget once plans, runs and settings have all
@@ -194,6 +243,26 @@ final class AppSession {
             defaultTimes: settings.defaultWorkoutTimes,
             timeZone: timeZone
         ))
+    }
+
+    /// Checks whether local health cache started empty (e.g. after backup restore) before starting HealthKit sync.
+    func startHealth() async {
+        if let store = client.localStore, (try? await store.db.takeHealthStartedEmpty()) == true {
+            health.forgetProgress()
+        }
+        health.start()
+    }
+
+    /// Without a server, iOS shows the reminders for the plan as it is now.
+    func updateReminders() {
+        guard isLocal, hasLoadedReports else { return }
+        remindersUpdate?.cancel()
+        remindersUpdate = Task { [client] in
+            // Loading rebuilds the weeks a few times in a row.
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let reminders = try? await client.upcomingReminders() else { return }
+            await LocalReminders.replace(with: reminders)
+        }
     }
 
     /// Waits for settings (the theme and time zone); whichever of the two loads last publishes.
@@ -219,7 +288,8 @@ final class AppSession {
             courses: courses,
             shoes: hasLoadedShoes ? WatchLink.shoes(shoes, naming: shoeNaming) : nil,
             accent: SlopTheme.widgetColors(settings.themeColor).accentDark,
-            theme: settings.themeColor
+            theme: settings.themeColor,
+            saved: library.watchPlans(courses: (courses ?? []).filter { !$0.isTrack }.map(\.course))
         )) { [weak self] shoe in
             try? await self?.call { try await $0.shoeImageData(id: shoe.id, version: self?.shoe(id: shoe.id)?.imageUpdatedAt) }
         }
@@ -240,6 +310,15 @@ final class AppSession {
     func refreshAll(includeRunsAndReports: Bool = true) async {
         refreshCount += 1
         defer { refreshCount -= 1 }
+        if isLocal {
+            await preparePhone()
+            _ = await sync.syncNow()
+        } else {
+            // Instant offline-first hydration from local App Group SQLite before network calls complete.
+            if !hasLoadedReports { await reloadFromLocalStore() }
+            _ = await sync.syncNow()
+        }
+        await library.reloadFromDatabase()
         async let meta: Void = checkCompatibility()
         async let settings: Void = loadSettings()
         async let races: Void = loadRaces()
@@ -256,6 +335,75 @@ final class AppSession {
             _ = await (meta, settings, races, shoes, courses, generation, roadmaps, fitness)
         }
         rebuildTrainingWeeks()
+    }
+
+    /// Reloads UI state directly from local SQLite (used on offline startup and after iCloud/Server delta sync).
+    func reloadFromLocalStore() async {
+        do {
+            // Another device's settings can have another time zone.
+            if isLocal { _ = try await localStore.setTimeZone(TimeZone.current.identifier) }
+            let localSettings = try await localStore.loadSettings(isServerConnected: !isLocal)
+            if settings == nil || isLocal { apply(localSettings) }
+            let localReports = try await localStore.loadReports()
+            if !localReports.isEmpty || isLocal {
+                reports = localReports
+                hasLoadedReports = true
+            }
+            let localRuns = try await localStore.loadRuns()
+            if !localRuns.runs.isEmpty || isLocal {
+                runs = localRuns.runs
+                adHocStrength = localRuns.adHocStrength ?? []
+                hasLoadedRuns = true
+            }
+            let localRaces = try await localStore.loadRaces()
+            if !localRaces.isEmpty || isLocal {
+                races = localRaces
+                hasLoadedRaces = true
+            }
+            let localShoes = try await localStore.loadShoes()
+            if !localShoes.isEmpty || isLocal {
+                hasLoadedShoes = true
+                shoes = localShoes
+            }
+            let localCourses = try await localStore.loadCourses()
+            if !localCourses.isEmpty || isLocal {
+                courses = localCourses
+            }
+            let localRoadmaps = try await localStore.loadRoadmapsAndAssessments()
+            if !localRoadmaps.roadmaps.isEmpty || !localRoadmaps.assessments.isEmpty {
+                roadmaps = localRoadmaps.roadmaps
+                roadmapAssessments = localRoadmaps.assessments
+                hasLoadedRoadmaps = true
+            }
+            if let localFitness = try? await localStore.loadFitness() {
+                fitness = localFitness
+                publishFitnessSnapshot()
+            }
+            await library.reloadFromDatabase()
+            rebuildTrainingWeeks()
+        } catch {
+            // Non-fatal: server refresh or local error handling will surface issues if needed.
+        }
+    }
+
+    /// Without a server, days follow the phone's time zone. What nobody set yet isn't saved, or this device's
+    /// defaults would count as newer than what the athlete set on another one.
+    private func preparePhone() async {
+        do {
+            guard let store = client.localStore else { return }
+            if try await store.db.takeHealthStartedEmpty() { health.forgetProgress() }
+            var current = try await client.settings()
+            if current.schedule.timezone != TimeZone.current.identifier {
+                current = try await client.setTimeZone(TimeZone.current.identifier)
+            }
+            if !current.onboardingCompleted {
+                current = try await client.updateSettings(SettingsPatch(onboardingCompleted: true)).settings
+            }
+            apply(current)
+            localProblem = await store.db.problem
+        } catch {
+            localProblem = error.localizedDescription
+        }
     }
 
     private func loadRunsQuietly() async {
@@ -277,6 +425,7 @@ final class AppSession {
     }
 
     func checkCompatibility() async {
+        guard !isLocal else { return }
         do {
             try APIClient.validate(try await client.meta())
             compatibilityError = nil
@@ -300,6 +449,7 @@ final class AppSession {
     /// saved yet (`isSaved` false) isn't cached.
     private func apply(_ settings: AppSettings, isSaved: Bool = true) {
         self.settings = settings
+        if !isLocal { UserDefaults.standard.set(settings.coachEnabled ?? true, forKey: Self.hasCoachKey) }
         if isSaved { UserDefaults.standard.set(settings.themeColor.rawValue, forKey: Self.themeColorKey) }
         let mode = AppearancePreference(rawValue: settings.themeMode ?? "") ?? .system
         UserDefaults.standard.set(mode.rawValue, forKey: Self.appearanceKey)
@@ -449,6 +599,7 @@ final class AppSession {
     func loadRuns() async throws {
         let response = try await call { try await $0.runs() }
         runs = response.runs.sorted { $0.startDate > $1.startDate }
+        adHocStrength = response.adHocStrength ?? []
         lastRunSync = response.liveSync?.fetchedAt
         hasLoadedRuns = true
         rebuildTrainingWeeks()
@@ -495,6 +646,24 @@ final class AppSession {
         }
         _ = await (shoes, reports, fitness)
         if autoAmendmentStarted { watchGeneration() }
+    }
+
+    /// In local mode, background HealthKit delivery must finish updating reminders and the watch
+    /// before returning so iOS doesn't suspend the app with stale reminders still armed.
+    func finishLocalBackgroundSync() async {
+        lastSyncError = nil
+        try? await loadRuns()
+        async let shoes: Void = loadShoes()
+        async let reports: Void = loadReports()
+        async let fitness: Void = loadFitness()
+        _ = await (shoes, reports, fitness)
+        remindersUpdate?.cancel()
+        remindersUpdate = nil
+        if let reminders = try? await client.upcomingReminders() {
+            await LocalReminders.replace(with: reminders)
+        }
+        await WatchLink.shared.finishPhotos()
+        if watch.isEnabled { await watch.finishUpdates() }
     }
 
     /// Brings the watch up to date while the app stays in the background, such as a plan the coach
@@ -584,6 +753,28 @@ final class AppSession {
         }
     }
 
+    // MARK: Planning by hand
+
+    /// Changes days of the plan, all or none.
+    func changePlan(_ days: [PlanDayChange]) async throws {
+        reports = try await call { try await $0.changePlanDays(days) }
+        rebuildTrainingWeeks()
+    }
+
+    /// Puts a workout on a day. Strength joins the day's run, and a run joins the day's strength.
+    func plan(_ workout: WorkoutTemplate, on date: String, savedID: String? = nil) async throws {
+        let planned = day(date)?.workout
+        let joins = workout.isStrength && planned?.workoutType.isRun == true
+        try await changePlan([
+            joins ? PlanDayChange(date: date, strength: .set(workout)) : PlanDayChange(date: date, workout: workout),
+        ])
+        library.markStarted(workout, savedID: savedID)
+    }
+
+    func day(_ date: String) -> TrainingDay? {
+        trainingWeeks.lazy.flatMap(\.days).first { $0.date == date }
+    }
+
     func answerFollowUps(reportID: String, answers: [String: String], updatePlan: Bool) async throws {
         let response = try await call {
             try await $0.answerFollowUps(reportID: reportID, answers: answers, updatePlan: updatePlan)
@@ -595,20 +786,21 @@ final class AppSession {
     // MARK: Background generation
 
     func checkGeneration() async {
+        guard !isLocal else { return }
         guard let status = try? await call({ try await $0.schedulerStatus() }) else { return }
         generationJob = status.isRunningNow ? status.activeJob : nil
         usageLimitRetryAt = status.usageLimitRetryAt
-        if status.isRunningNow { watchGeneration() }
+        if status.isRunningNow { watchGeneration(initialJob: status.activeJob) }
     }
 
     /// Polls the scheduler while the server's AI coach amends or generates a plan, then reloads.
-    func watchGeneration() {
+    func watchGeneration(initialJob: ActiveGenerationJob? = nil) {
         guard generationWatcher == nil else { return }
         generationWatcher = Task { [weak self] in
             // Once cancelled, `generationWatcher` is already nil or a newer watcher.
             defer { if !Task.isCancelled { self?.generationWatcher = nil } }
             let started = Date.now
-            var watchedJob: ActiveGenerationJob?
+            var watchedJob: ActiveGenerationJob? = initialJob
             var finished: CompletedGenerationJob?
             // Give the job up to a minute to show up, then follow it for at most 20 minutes.
             while !Task.isCancelled, Date.now.timeIntervalSince(started) < 20 * 60 {
@@ -667,10 +859,10 @@ final class AppSession {
         _ = await (settings, runs, reports, roadmaps)
     }
 
-    /// No plan in the current history yet: the coach's next run is the Initial Assessment.
+    /// No plan from the coach in the current history yet: its next run is the Initial Assessment.
     var needsInitialAssessment: Bool {
-        hasLoadedReports && loadError == nil
-            && !reports.contains { DataSources.sharesHistory($0.dataSource, settings?.dataSource) }
+        hasCoach && hasLoadedReports && loadError == nil
+            && !reports.contains { !$0.isHandBuilt && DataSources.sharesHistory($0.dataSource, settings?.dataSource) }
     }
 
     /// Runs the weekly review now, or the Initial Assessment and first plan when there's no plan
@@ -730,6 +922,19 @@ final class AppSession {
         for report in response.updatedReports ?? [] { replace(report) }
     }
 
+    /// Days planned by hand from today on, which the coach's plan would replace.
+    var upcomingHandBuiltCount: Int {
+        reports.filter { $0.isHandBuilt && DataSources.sharesHistory($0.dataSource, settings?.dataSource) }
+            .flatMap(\.analysis.plan).count { $0.date >= today }
+    }
+
+    /// Turns the server's coach on or off. `keepingWorkouts` saves what is planned by hand to the library first.
+    func setCoach(enabled: Bool, keepingWorkouts: Bool = false) async throws {
+        try await updateSettings(SettingsPatch(coachEnabled: enabled, keepPlannedWorkouts: keepingWorkouts ? true : nil))
+        if keepingWorkouts { _ = await sync.syncNow() }
+        await checkGeneration()
+    }
+
     func saveVdot(_ update: VdotUpdate) async throws {
         _ = try await call { try await $0.saveVdot(update) }
         await loadSettings()
@@ -746,6 +951,8 @@ final class AppSession {
         try await call { try await $0.deleteAllData() }
         reports = []
         runs = []
+        adHocStrength = []
+        library.removeAll()
         races = []
         courses = nil
         fitness = nil
@@ -759,11 +966,11 @@ final class AppSession {
         lastSyncError = nil
         await health.resetLocalSyncState()
         rebuildTrainingWeeks()
-        coach.startNewChat()
+        if hasCoach { coach.startNewChat() }
         async let refresh: Void = refreshAll()
         async let healthStatus: Void = health.refreshStatus()
         _ = await (refresh, healthStatus)
-        try? await coach.load()
+        if hasCoach { try? await coach.load() }
     }
 
     /// Saves a manual distance correction (e.g. treadmill distance) for a synced run.
@@ -924,5 +1131,13 @@ final class AppSession {
             runs = serverRuns.sorted { $0.startDate > $1.startDate }
             rebuildTrainingWeeks()
         }
+    }
+}
+
+private extension AppSession? {
+    /// The session behind a request that outlived it, as after signing out.
+    func connected() throws -> AppSession {
+        guard let self else { throw CancellationError() }
+        return self
     }
 }

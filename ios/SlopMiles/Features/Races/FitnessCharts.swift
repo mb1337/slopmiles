@@ -40,7 +40,7 @@ struct FitnessCharts: View {
 
         if load.count < 14, !showWeeks, decoupling.count < 3, !showVo2 {
             Text(fitness.health == nil
-                ? "Charts appear here once your runs come from Apple Health or Garmin."
+                ? "Charts appear here once SlopMiles has your runs."
                 : "Charts appear here after a couple of weeks of runs with heart rate.")
                 .bodyFont(13)
                 .foregroundStyle(SlopTheme.muted)

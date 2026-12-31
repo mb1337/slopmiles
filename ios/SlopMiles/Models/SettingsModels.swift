@@ -45,6 +45,7 @@ nonisolated struct AthleteProfile: Codable, Sendable, Hashable {
 }
 
 nonisolated struct ScheduleConfig: Codable, Sendable, Hashable {
+    /// The server's `coachEnabled`. Setting it does nothing.
     var enabled: Bool
     var dayOfWeek: Int
     var hour: Int
@@ -75,6 +76,8 @@ nonisolated struct AppSettings: Codable, Sendable, Hashable {
     var notifications: PushNotificationConfig?
     /// False on a fresh server until first-run setup is finished or skipped.
     var onboardingCompleted: Bool
+    /// Whether an AI coach plans and reviews. Missing on servers where it can't be turned off.
+    var coachEnabled: Bool?
 
     // AI models (optional so older servers still decode)
     var agyModel: String?
@@ -121,6 +124,9 @@ nonisolated struct SettingsPatch: Encodable, Sendable {
     var dataSource: String?
     /// Finishes first-run setup (`true`) or asks every app to show it again (`false`).
     var onboardingCompleted: Bool?
+    var coachEnabled: Bool?
+    /// With `coachEnabled`: saves the workouts planned by hand to the library, before the coach replaces them.
+    var keepPlannedWorkouts: Bool?
 
     private struct Key: CodingKey {
         var stringValue: String
@@ -138,6 +144,8 @@ nonisolated struct SettingsPatch: Encodable, Sendable {
         try c.encodeIfPresent(defaultWorkoutTimes, forKey: Key("defaultWorkoutTimes"))
         try c.encodeIfPresent(dataSource, forKey: Key("dataSource"))
         try c.encodeIfPresent(onboardingCompleted, forKey: Key("onboardingCompleted"))
+        try c.encodeIfPresent(coachEnabled, forKey: Key("coachEnabled"))
+        try c.encodeIfPresent(keepPlannedWorkouts, forKey: Key("keepPlannedWorkouts"))
         for (key, value) in providerFields { try c.encode(value, forKey: Key(key)) }
     }
 }

@@ -39,6 +39,7 @@ import type {
   RunCorrectionOriginal,
   RunNote,
   RunShoeAssignment,
+  SavedWorkout,
   ScheduleConfig,
   SchedulerLogEntry,
   Shoe,
@@ -50,6 +51,7 @@ import type {
   WeeklyReviewAnalysis,
   VdotHistoryEntry,
   VdotRecord,
+  WorkoutTemplate,
 } from '../shared/types.js';
 import type { ModelChoice } from '../shared/aiModels.js';
 import type { VdotDraft } from '../shared/vdot.js';
@@ -66,7 +68,8 @@ import { addDaysIso, buildTrainingWeeks, mergeRunsById } from '../shared/trainin
 import { applyFollowUpAnswers } from '../shared/followUpQuestions.js';
 import { cutChatPreview } from '../shared/chatSessions.js';
 import { toWorkoutCourse } from '../shared/courses.js';
-import { historySourcesFor, isDataSourceMode } from '../shared/dataSources.js';
+import { historySourcesFor, isDataSourceMode, receivesRuns } from '../shared/dataSources.js';
+import { isThemeColorId } from '../shared/pwaIcons.js';
 import {
   getHealthWorkoutLocalDateIso,
   getLocalDateIso,
@@ -75,6 +78,7 @@ import {
   hasScheduledWorkoutActivity,
   isHealthStrengthActivity,
   isStrengthCompletionLocked,
+  isValidIsoDate,
   matchHealthStrengthWorkoutsToPlan,
   matchSyncedRunsToPlan,
   canManuallyCompleteWorkout,
@@ -97,9 +101,16 @@ import { getKnownModels, pickSummaryModel, resolveCoachModel } from './services/
 import { isPiCliInstalled, resolvePiCliPath } from './services/piCli.js';
 import { isClaudeCliInstalled, resolveClaudeCliPath } from './services/claudeCli.js';
 import type { CliRunStats, CliRunStep } from './services/cliRuntime.js';
+import type {
+  SyncEntityType,
+  SyncPlannedWorkout,
+  SyncTombstone,
+  SyncWeeklyReview,
+} from '../shared/sync.js';
 import {
   deleteAllShoeImageFiles,
   deleteShoeImageFile,
+  hashShoeImageFile,
   resolveShoeImagePath,
 } from './services/shoeImages.js';
 
@@ -110,6 +121,7 @@ if (!fs.existsSync(DATA_DIR)) {
 
 const DB_PATH = path.join(DATA_DIR, 'slopmiles.db');
 const db = new DatabaseSync(DB_PATH);
+const isNewDatabase = !db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'kv_store'").get();
 
 export function closeDb(): void {
   try {
@@ -332,6 +344,15 @@ db.exec(`
     assigned_at TEXT NOT NULL
   );
 
+  -- Workouts the athlete keeps to start again, on no day
+  CREATE TABLE IF NOT EXISTS saved_workouts (
+    id TEXT PRIMARY KEY,
+    workout_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_used_at TEXT
+  );
+
   CREATE TABLE IF NOT EXISTS courses (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -375,6 +396,68 @@ db.exec(`
     metrics_json TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (date, source)
+  );
+
+  CREATE TABLE IF NOT EXISTS planned_workouts (
+    id TEXT PRIMARY KEY,
+    date TEXT NOT NULL,
+    report_id TEXT,
+    data_source TEXT NOT NULL DEFAULT 'apple_health',
+    origin TEXT NOT NULL DEFAULT 'manual',
+    title TEXT NOT NULL,
+    workout_type TEXT NOT NULL,
+    scheduled_time TEXT,
+    scheduled_time_customized INTEGER NOT NULL DEFAULT 0,
+    target_distance_km REAL NOT NULL DEFAULT 0,
+    target_duration_minutes REAL NOT NULL DEFAULT 0,
+    target_pace_description TEXT NOT NULL DEFAULT '',
+    target_hr_zone TEXT NOT NULL DEFAULT '',
+    details TEXT NOT NULL DEFAULT '',
+    rationale TEXT NOT NULL DEFAULT '',
+    treadmill INTEGER NOT NULL DEFAULT 0,
+    track INTEGER NOT NULL DEFAULT 0,
+    course_id TEXT,
+    course_snapshot_json TEXT,
+    structure_json TEXT,
+    strength_addon TEXT,
+    strength_structure_json TEXT,
+    athlete_notes TEXT,
+    manual_completed INTEGER,
+    manual_strength_completed INTEGER,
+    workout_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    sync_rev INTEGER NOT NULL DEFAULT 0
+  );
+
+  CREATE TABLE IF NOT EXISTS workout_matches (
+    planned_workout_id TEXT NOT NULL,
+    activity_id TEXT NOT NULL,
+    match_kind TEXT NOT NULL,
+    matched_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (planned_workout_id, activity_id, match_kind)
+  );
+
+  CREATE TABLE IF NOT EXISTS sync_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS sync_tombstones (
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    deleted_at TEXT NOT NULL,
+    sync_rev INTEGER NOT NULL,
+    PRIMARY KEY (entity_type, entity_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS blobs (
+    hash TEXT PRIMARY KEY,
+    mime TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    filename TEXT NOT NULL,
+    created_at TEXT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS vdot_history (
@@ -425,6 +508,10 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_roadmaps_source_end ON roadmaps (data_source, end_date DESC, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_push_subscriptions_updated ON push_subscriptions (updated_at DESC);
   CREATE INDEX IF NOT EXISTS idx_health_workouts_start ON health_workouts (start_date DESC);
+  CREATE INDEX IF NOT EXISTS idx_planned_workouts_source_date ON planned_workouts (data_source, date);
+  CREATE INDEX IF NOT EXISTS idx_planned_workouts_report ON planned_workouts (report_id);
+  CREATE INDEX IF NOT EXISTS idx_planned_workouts_sync_rev ON planned_workouts (sync_rev);
+  CREATE INDEX IF NOT EXISTS idx_sync_tombstones_rev ON sync_tombstones (sync_rev);
 `);
 
 // Scope health_workouts and health_daily_metrics by source so Apple Health and Garmin data stay
@@ -439,10 +526,10 @@ db.exec(`
     db.exec(`ALTER TABLE health_workouts ADD COLUMN source TEXT NOT NULL DEFAULT 'apple_health'`);
   }
   db.exec(
-    'CREATE INDEX IF NOT EXISTS idx_health_workouts_source_start ON health_workouts (source, start_date DESC);'
+    `CREATE INDEX IF NOT EXISTS idx_health_workouts_source_start ON health_workouts (source, start_date DESC);`
   );
   db.exec(
-    'CREATE INDEX IF NOT EXISTS idx_health_workouts_source_local ON health_workouts (source, local_date DESC);'
+    `CREATE INDEX IF NOT EXISTS idx_health_workouts_source_local ON health_workouts (source, local_date DESC);`
   );
 
   const dailyCols = new Set(
@@ -529,9 +616,11 @@ for (const table of ['coach_chat_sessions', 'weekly_reports', 'assessments']) {
       (c) => c.name
     )
   );
-  for (const col of ['finish_time', 'finish_run_id']) {
+  // Race results & updated_at for sync LWW.
+  for (const col of ['finish_time', 'finish_run_id', 'updated_at']) {
     if (!cols.has(col)) db.exec(`ALTER TABLE races ADD COLUMN ${col} TEXT`);
   }
+  db.exec('UPDATE races SET updated_at = created_at WHERE updated_at IS NULL');
 }
 
 // Backfill the athlete-chosen shoe order on pre-existing shoes tables, keeping the order they
@@ -550,12 +639,400 @@ for (const table of ['coach_chat_sessions', 'weekly_reports', 'assessments']) {
     const update = db.prepare('UPDATE shoes SET sort_order = ? WHERE id = ?');
     ids.forEach((row, index) => update.run(index, row.id));
   }
-  // The accent color, the photo a model last read (its image_updated_at), and what it wrote.
-  for (const col of ['accent_color', 'curated_image_at', 'curated_json']) {
+  // The accent color, content hash, the photo a model last read (its image_updated_at), and what it wrote.
+  for (const col of ['accent_color', 'image_hash', 'curated_image_at', 'curated_json']) {
     if (!cols.has(col)) db.exec(`ALTER TABLE shoes ADD COLUMN ${col} TEXT`);
   }
   // "Primary" shoes were replaced by the athlete's rotation order.
   db.exec('UPDATE shoes SET is_default = 0 WHERE is_default != 0');
+}
+
+// Monotonic sync_rev column across all syncable tables for incremental delta sync (`/api/sync`).
+const SYNCABLE_TABLES = [
+  'weekly_reports',
+  'assessments',
+  'roadmaps',
+  'races',
+  'coach_memories',
+  'coach_chat_sessions',
+  'coach_chat_messages',
+  'run_corrections',
+  'run_notes',
+  'shoes',
+  'run_shoes',
+  'saved_workouts',
+  'courses',
+  'vdot_history',
+  'synced_runs',
+  'health_workouts',
+  'health_daily_metrics',
+] as const;
+
+for (const table of SYNCABLE_TABLES) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as unknown as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === 'sync_rev')) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN sync_rev INTEGER NOT NULL DEFAULT 0`);
+  }
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_${table}_sync_rev ON ${table} (sync_rev)`);
+}
+
+function getSyncMeta(key: string): string | null {
+  const row = db.prepare('SELECT value FROM sync_meta WHERE key = ?').get(key) as
+    | { value: string }
+    | undefined;
+  return row ? row.value : null;
+}
+
+function setSyncMeta(key: string, value: string): void {
+  db.prepare(
+    'INSERT INTO sync_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  ).run(key, value);
+}
+
+export function getCurrentSyncRev(): number {
+  const raw = getSyncMeta('sync_seq');
+  const parsed = raw ? Number(raw) : 0;
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
+}
+
+export function nextSyncRev(): number {
+  const next = getCurrentSyncRev() + 1;
+  setSyncMeta('sync_seq', String(next));
+  return next;
+}
+
+export function getSyncResetEpoch(): number {
+  const raw = getSyncMeta('sync_reset_epoch');
+  const parsed = raw ? Number(raw) : 0;
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
+}
+
+export function getSyncResetRev(): number {
+  const raw = getSyncMeta('sync_reset_rev');
+  const parsed = raw ? Number(raw) : 0;
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
+}
+
+export function recordSyncTombstone(
+  entityType: SyncEntityType,
+  entityId: string,
+  deletedAt = new Date().toISOString()
+): number {
+  const rev = nextSyncRev();
+  db.prepare(
+    `INSERT INTO sync_tombstones (entity_type, entity_id, deleted_at, sync_rev)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(entity_type, entity_id) DO UPDATE SET
+       deleted_at = excluded.deleted_at,
+       sync_rev = excluded.sync_rev`
+  ).run(entityType, entityId, deletedAt, rev);
+  return rev;
+}
+
+/** When the row was deleted here, unless it came back since. */
+export function getSyncTombstoneDeletedAt(entityType: SyncEntityType, entityId: string): string | null {
+  const row = db
+    .prepare('SELECT deleted_at FROM sync_tombstones WHERE entity_type = ? AND entity_id = ?')
+    .get(entityType, entityId) as { deleted_at: string } | undefined;
+  return row?.deleted_at ?? null;
+}
+
+/** Tells paired phones that all runs, workouts and days of a source go. Call it before deleting them. */
+function recordHealthSourceTombstones(source: HealthDataSource): void {
+  const rev = nextSyncRev();
+  const deletedAt = new Date().toISOString();
+  for (const [entityType, select] of [
+    ['activity_run', 'SELECT id AS key FROM synced_runs WHERE source = ?'],
+    ['activity_other', 'SELECT id AS key FROM health_workouts WHERE source = ? AND is_run = 0'],
+    ['daily_metrics', 'SELECT date AS key FROM health_daily_metrics WHERE source = ?'],
+  ] as const) {
+    db.prepare(
+      `INSERT INTO sync_tombstones (entity_type, entity_id, deleted_at, sync_rev)
+       SELECT ?, ? || ':' || key, ?, ? FROM (${select}) WHERE true
+       ON CONFLICT(entity_type, entity_id) DO UPDATE SET
+         deleted_at = excluded.deleted_at,
+         sync_rev = excluded.sync_rev`
+    ).run(entityType, source, deletedAt, rev, source);
+  }
+}
+
+export function clearSyncTombstone(entityType: SyncEntityType, entityId: string): void {
+  db.prepare('DELETE FROM sync_tombstones WHERE entity_type = ? AND entity_id = ?').run(
+    entityType,
+    entityId
+  );
+}
+
+const SYNCED_SETTINGS_KV_KEYS = new Set([
+  'athlete_profile',
+  'schedule_config',
+  'default_workout_times',
+  'push_notification_config',
+  'theme_color',
+  'theme_mode',
+]);
+
+export function getSettingsSyncRev(): number {
+  const raw = getSyncMeta('settings_sync_rev');
+  const parsed = raw ? Number(raw) : 0;
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
+}
+
+function bumpSettingsSyncRev(): number {
+  const rev = nextSyncRev();
+  setSyncMeta('settings_sync_rev', String(rev));
+  return rev;
+}
+
+function writePlannedWorkoutRow(
+  workout: PlannedWorkout,
+  meta: {
+    reportId: string | null;
+    dataSource: DataSourceMode;
+    origin: 'manual' | 'coach';
+    createdAt: string;
+    updatedAt: string;
+    syncRev: number;
+  }
+): void {
+  const manualCompleted =
+    workout.completionSource === 'manual' ? (workout.completed ? 1 : 0) : null;
+  const manualStrengthCompleted =
+    workout.strengthCompletionSource === 'manual' ? (workout.strengthCompleted ? 1 : 0) : null;
+  db.prepare(
+    `INSERT INTO planned_workouts (
+       id, date, report_id, data_source, origin, title, workout_type,
+       scheduled_time, scheduled_time_customized, target_distance_km, target_duration_minutes,
+       target_pace_description, target_hr_zone, details, rationale,
+       treadmill, track, course_id, course_snapshot_json, structure_json,
+       strength_addon, strength_structure_json, athlete_notes,
+       manual_completed, manual_strength_completed, workout_json,
+       created_at, updated_at, sync_rev
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       date = excluded.date,
+       report_id = excluded.report_id,
+       data_source = excluded.data_source,
+       origin = excluded.origin,
+       title = excluded.title,
+       workout_type = excluded.workout_type,
+       scheduled_time = excluded.scheduled_time,
+       scheduled_time_customized = excluded.scheduled_time_customized,
+       target_distance_km = excluded.target_distance_km,
+       target_duration_minutes = excluded.target_duration_minutes,
+       target_pace_description = excluded.target_pace_description,
+       target_hr_zone = excluded.target_hr_zone,
+       details = excluded.details,
+       rationale = excluded.rationale,
+       treadmill = excluded.treadmill,
+       track = excluded.track,
+       course_id = excluded.course_id,
+       course_snapshot_json = excluded.course_snapshot_json,
+       structure_json = excluded.structure_json,
+       strength_addon = excluded.strength_addon,
+       strength_structure_json = excluded.strength_structure_json,
+       athlete_notes = excluded.athlete_notes,
+       manual_completed = excluded.manual_completed,
+       manual_strength_completed = excluded.manual_strength_completed,
+       workout_json = excluded.workout_json,
+       updated_at = excluded.updated_at,
+       sync_rev = excluded.sync_rev`
+  ).run(
+    workout.id,
+    workout.date,
+    meta.reportId,
+    meta.dataSource,
+    meta.origin,
+    workout.title,
+    workout.workoutType,
+    workout.scheduledTime ?? null,
+    workout.scheduledTimeCustomized ? 1 : 0,
+    workout.targetDistanceKm ?? 0,
+    workout.targetDurationMinutes ?? 0,
+    workout.targetPaceDescription ?? '',
+    workout.targetHrZone ?? '',
+    workout.details ?? '',
+    workout.rationale ?? '',
+    workout.treadmill ? 1 : 0,
+    workout.track ? 1 : 0,
+    workout.course?.id ?? null,
+    workout.course ? JSON.stringify(workout.course) : null,
+    workout.structure ? JSON.stringify(workout.structure) : null,
+    workout.strengthAddon ?? null,
+    workout.strengthStructure ? JSON.stringify(workout.strengthStructure) : null,
+    workout.athleteNotes ?? null,
+    manualCompleted,
+    manualStrengthCompleted,
+    JSON.stringify(workout),
+    meta.createdAt,
+    meta.updatedAt,
+    meta.syncRev
+  );
+  clearSyncTombstone('planned_workout', workout.id);
+
+  // Sync derived workout_matches cache for this planned workout.
+  db.prepare('DELETE FROM workout_matches WHERE planned_workout_id = ?').run(workout.id);
+  const insertMatch = db.prepare(
+    `INSERT OR REPLACE INTO workout_matches (planned_workout_id, activity_id, match_kind, matched_json, updated_at)
+     VALUES (?, ?, ?, ?, ?)`
+  );
+  const runs = workout.matchedRuns ?? (workout.matchedRun ? [workout.matchedRun] : []);
+  for (const run of runs) {
+    if (run?.runId) {
+      insertMatch.run(workout.id, run.runId, 'run', JSON.stringify(run), meta.updatedAt);
+    }
+  }
+  if (workout.matchedStrength?.workoutId) {
+    insertMatch.run(
+      workout.id,
+      workout.matchedStrength.workoutId,
+      'strength',
+      JSON.stringify(workout.matchedStrength),
+      meta.updatedAt
+    );
+  }
+}
+
+/**
+ * What the athlete or the coach wrote in a workout, without what its runs add. Only a change to this
+ * counts as newer than an edit made on a phone meanwhile.
+ */
+function authoredWorkout(workout: PlannedWorkout, todayIso: string): string {
+  const {
+    matchedRun: _run,
+    matchedRuns: _runs,
+    matchedStrength: _strength,
+    completed,
+    completionSource,
+    strengthCompleted,
+    strengthCompletionSource,
+    ...authored
+  } = normalizeStoredWorkout(workout, todayIso);
+  const parts = {
+    ...authored,
+    ...(completionSource === 'manual' ? { completed } : {}),
+    ...(strengthCompletionSource === 'manual' ? { strengthCompleted } : {}),
+  };
+  return JSON.stringify(Object.entries(parts).filter(([, value]) => value !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
+function syncPlannedWorkoutsForReport(
+  report: WeeklyReportRecord,
+  options?: { nowIso?: string; syncRev?: number }
+): void {
+  const nowIso = options?.nowIso ?? new Date().toISOString();
+  const todayIso = getLocalTodayIso(getScheduleConfig().timezone);
+  const origin: 'manual' | 'coach' = report.generatorMode === 'manual' ? 'manual' : 'coach';
+  const existingRows = db
+    .prepare('SELECT id, workout_json, created_at, updated_at FROM planned_workouts WHERE report_id = ?')
+    .all(report.id) as unknown as Array<{
+    id: string;
+    workout_json: string;
+    created_at: string;
+    updated_at: string;
+  }>;
+  const existingById = new Map(existingRows.map((r) => [r.id, r]));
+  const lookupAny = db.prepare('SELECT id, workout_json, created_at, updated_at FROM planned_workouts WHERE id = ?');
+  const incomingIds = new Set<string>();
+
+  for (const workout of report.analysis.plan ?? []) {
+    if (!workout?.id) continue;
+    incomingIds.add(workout.id);
+    const prev =
+      existingById.get(workout.id) ??
+      (lookupAny.get(workout.id) as
+        | { id: string; workout_json: string; created_at: string; updated_at: string }
+        | undefined);
+    const nextJson = JSON.stringify(workout);
+    if (prev && prev.workout_json === nextJson && existingById.has(workout.id)) continue;
+    const rev = options?.syncRev ?? nextSyncRev();
+    const isUnchanged =
+      prev &&
+      authoredWorkout(JSON.parse(prev.workout_json) as PlannedWorkout, todayIso) === authoredWorkout(workout, todayIso);
+    writePlannedWorkoutRow(workout, {
+      reportId: report.id,
+      dataSource: report.dataSource,
+      origin,
+      createdAt: prev?.created_at ?? report.createdAt ?? nowIso,
+      updatedAt: isUnchanged ? prev.updated_at : nowIso,
+      syncRev: rev,
+    });
+  }
+
+  for (const prev of existingRows) {
+    if (!incomingIds.has(prev.id)) {
+      db.prepare('DELETE FROM workout_matches WHERE planned_workout_id = ?').run(prev.id);
+      db.prepare('DELETE FROM planned_workouts WHERE id = ?').run(prev.id);
+      recordSyncTombstone('planned_workout', prev.id, nowIso);
+    }
+  }
+}
+
+// One-time lossless in-place migration for existing server databases:
+// 1. Backfill `planned_workouts` + `workout_matches` from existing `weekly_reports.analysis_json`.
+// 2. Backfill `shoes.image_hash` + `blobs` from existing shoe image files.
+// 3. Stamp initial `sync_rev = 1` on existing rows so newly paired clients pull everything from cursor 0.
+if (!getSyncMeta('migrated_local_first_v1')) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const initialRev = Math.max(1, nextSyncRev());
+    const nowIso = new Date().toISOString();
+
+    const reportRows = db
+      .prepare('SELECT id, created_at, data_source, generator_mode, analysis_json FROM weekly_reports')
+      .all() as unknown as Array<{
+      id: string;
+      created_at: string;
+      data_source: DataSourceMode;
+      generator_mode: GeneratorMode;
+      analysis_json: string;
+    }>;
+
+    for (const row of reportRows) {
+      let plan: PlannedWorkout[] = [];
+      try {
+        const parsed = JSON.parse(row.analysis_json) as WeeklyReviewAnalysis;
+        if (Array.isArray(parsed?.plan)) plan = parsed.plan;
+      } catch {
+        plan = [];
+      }
+      const origin: 'manual' | 'coach' = row.generator_mode === 'manual' ? 'manual' : 'coach';
+      for (const workout of plan) {
+        if (!workout?.id) continue;
+        writePlannedWorkoutRow(workout, {
+          reportId: row.id,
+          dataSource: row.data_source,
+          origin,
+          createdAt: row.created_at || nowIso,
+          updatedAt: row.created_at || nowIso,
+          syncRev: initialRev,
+        });
+      }
+    }
+
+    // Backfill content hashes for existing shoe photos.
+    const shoeRows = db
+      .prepare('SELECT id, image_filename, image_mime FROM shoes WHERE image_filename IS NOT NULL AND image_hash IS NULL')
+      .all() as unknown as Array<{ id: string; image_filename: string; image_mime: string | null }>;
+    for (const shoe of shoeRows) {
+      const hash = hashShoeImageFile(shoe.image_filename);
+      if (hash) {
+        db.prepare('UPDATE shoes SET image_hash = ? WHERE id = ?').run(hash, shoe.id);
+      }
+    }
+
+    for (const table of SYNCABLE_TABLES) {
+      db.prepare(`UPDATE ${table} SET sync_rev = ? WHERE sync_rev = 0`).run(initialRev);
+    }
+    if (getSettingsSyncRev() === 0) {
+      setSyncMeta('settings_sync_rev', String(initialRev));
+    }
+    setSyncMeta('migrated_local_first_v1', nowIso);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
 }
 
 removeStravaData();
@@ -789,6 +1266,9 @@ function setKv(key: string, value: unknown): void {
      VALUES (?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
   ).run(key, JSON.stringify(value), now);
+  if (SYNCED_SETTINGS_KV_KEYS.has(key)) {
+    bumpSettingsSyncRev();
+  }
 }
 
 export function getKvUpdatedAt(key: string): string | null {
@@ -796,6 +1276,17 @@ export function getKvUpdatedAt(key: string): string | null {
     | { updated_at: string }
     | undefined;
   return row?.updated_at ?? null;
+}
+
+/** Keeps when a synced setting was really changed, so a change made elsewhere meanwhile still counts as newer. */
+export function setKvUpdatedAt(key: string, updatedAt: string): void {
+  db.prepare('UPDATE kv_store SET updated_at = ? WHERE key = ? AND updated_at > ?').run(updatedAt, key, updatedAt);
+}
+
+/** Makes a synced setting newer than a version from elsewhere, whose clock can be ahead, so that it's taken there. */
+export function outdateKvVersion(key: string, version: string): void {
+  const after = new Date((Date.parse(version) || 0) + 1).toISOString();
+  db.prepare('UPDATE kv_store SET updated_at = ? WHERE key = ? AND updated_at < ?').run(after, key, after);
 }
 
 function touchCoachContextUpdatedAt(): void {
@@ -815,6 +1306,19 @@ export function saveOnboardingCompleted(completed: boolean): void {
   } else {
     db.prepare('DELETE FROM kv_store WHERE key = ?').run(ONBOARDING_COMPLETED_KEY);
   }
+}
+
+const COACH_ENABLED_KEY = 'coach_enabled';
+// Servers from before the coach could be turned off keep theirs.
+if (isNewDatabase) setKv(COACH_ENABLED_KEY, false);
+
+/** Whether the AI coach may run at all. `assertCoachEnabled` in services/coachSwitch.ts enforces it. */
+export function isCoachEnabled(): boolean {
+  return getKv<boolean>(COACH_ENABLED_KEY) !== false;
+}
+
+export function saveCoachEnabled(enabled: boolean): void {
+  setKv(COACH_ENABLED_KEY, enabled);
 }
 
 export function getAthleteProfile(): AthleteProfile {
@@ -902,7 +1406,7 @@ export function getScheduleConfig(): ScheduleConfig {
   );
   return {
     ...raw,
-    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_SCHEDULE.enabled,
+    enabled: isCoachEnabled(),
     dayOfWeek: isScheduleInteger(raw.dayOfWeek, 6) ? raw.dayOfWeek : DEFAULT_SCHEDULE.dayOfWeek,
     hour: isScheduleInteger(raw.hour, 23) ? raw.hour : DEFAULT_SCHEDULE.hour,
     minute: isScheduleInteger(raw.minute, 59) ? raw.minute : DEFAULT_SCHEDULE.minute,
@@ -913,12 +1417,11 @@ export function getScheduleConfig(): ScheduleConfig {
 }
 
 export function saveScheduleConfig(patch: Partial<ScheduleConfig>): ScheduleConfig {
-  const merged = { ...getScheduleConfig(), ...patch };
+  const merged = { ...getScheduleConfig(), ...patch, enabled: isCoachEnabled() };
   if (!isScheduleTimezone(merged.timezone)) {
     throw new Error('Enter a valid timezone, such as America/Chicago.');
   }
   if (
-    typeof merged.enabled !== 'boolean' ||
     !isScheduleInteger(merged.dayOfWeek, 6) ||
     !isScheduleInteger(merged.hour, 23) ||
     !isScheduleInteger(merged.minute, 59)
@@ -961,7 +1464,7 @@ export function saveDefaultWorkoutTimes(
   const updatedReports: WeeklyReportRecord[] = [];
   if (options?.syncUpcomingPlans !== false) {
     const todayIso = options?.todayIso ?? getLocalTodayIso(getScheduleConfig().timezone);
-    const reports = listWeeklyReports(12);
+    const reports = listWeeklyReports(-1).filter((report) => report.planEndDate >= todayIso);
     for (const report of reports) {
       let changed = false;
       const updatedPlan = report.analysis.plan.map((workout) => {
@@ -1161,17 +1664,19 @@ function upsertSyncedRunsInternal(
   );
   const upsertStmt = db.prepare(
     `INSERT INTO synced_runs (
-      id, source, start_date, start_date_local, local_date, run_json, first_synced_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      id, source, start_date, start_date_local, local_date, run_json, first_synced_at, updated_at, sync_rev
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id, source) DO UPDATE SET
       start_date = excluded.start_date,
       start_date_local = excluded.start_date_local,
       local_date = excluded.local_date,
       run_json = excluded.run_json,
-      updated_at = excluded.updated_at`
+      updated_at = excluded.updated_at,
+      sync_rev = excluded.sync_rev`
   );
 
   let upserted = 0;
+  const rev = nextSyncRev();
   for (const run of runs) {
     if (!run || !run.id) continue;
     const source: DataSourceMode = options?.sourceOverride ?? run.source ?? 'apple_health';
@@ -1200,8 +1705,10 @@ function upsertSyncedRunsInternal(
       localDate,
       JSON.stringify(merged),
       nowIso,
-      nowIso
+      nowIso,
+      rev
     );
+    clearSyncTombstone('activity_run', `${source}:${merged.id}`);
     upserted++;
   }
   return upserted;
@@ -1237,6 +1744,7 @@ export function reconcileSyncedRunsInWindow(
     for (const row of existingInWindow) {
       if (!incomingIds.has(row.id)) {
         deleteStmt.run(row.id, source);
+        recordSyncTombstone('activity_run', `${source}:${row.id}`);
         deletedIds.push(row.id);
       }
     }
@@ -1378,8 +1886,8 @@ export function upsertHealthWorkouts(
   const nowIso = new Date().toISOString();
   const stmt = db.prepare(
     `INSERT INTO health_workouts (
-      id, source, activity_type, is_run, start_date, end_date, local_date, workout_json, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      id, source, activity_type, is_run, start_date, end_date, local_date, workout_json, updated_at, sync_rev
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       source = excluded.source,
       activity_type = excluded.activity_type,
@@ -1388,9 +1896,11 @@ export function upsertHealthWorkouts(
       end_date = excluded.end_date,
       local_date = excluded.local_date,
       workout_json = excluded.workout_json,
-      updated_at = excluded.updated_at`
+      updated_at = excluded.updated_at,
+      sync_rev = excluded.sync_rev`
   );
   return withTransaction(() => {
+    const rev = nextSyncRev();
     for (const { workout, isRun, localDate } of workouts) {
       stmt.run(
         workout.id,
@@ -1401,8 +1911,10 @@ export function upsertHealthWorkouts(
         workout.endDate,
         localDate,
         JSON.stringify(workout),
-        nowIso
+        nowIso,
+        rev
       );
+      clearSyncTombstone('activity_other', `${source}:${workout.id}`);
     }
     return workouts.length;
   });
@@ -1449,10 +1961,17 @@ export function deleteHealthWorkouts(
       const a = Number(delWorkout.run(id, source).changes) || 0;
       const b = Number(delRun.run(id, source).changes) || 0;
       if (a || b) deleted++;
-      if (b) removedRunIds.add(id);
+      if (a) recordSyncTombstone('activity_other', `${source}:${id}`);
+      if (b) {
+        removedRunIds.add(id);
+        recordSyncTombstone('activity_run', `${source}:${id}`);
+      }
     }
     for (const id of nonRunIds) {
-      if (delRun.run(id, source).changes) removedRunIds.add(id);
+      if (delRun.run(id, source).changes) {
+        removedRunIds.add(id);
+        recordSyncTombstone('activity_run', `${source}:${id}`);
+      }
     }
     for (const id of replacedIds) {
       recordStrengthDate(id);
@@ -1529,6 +2048,8 @@ export function listHealthWorkouts(options?: {
   endDate?: string;
   runsOnly?: boolean;
   nonRunsOnly?: boolean;
+  /** Only those started as a workout of their own. Finds them without reading every series. */
+  adHocOnly?: boolean;
   ids?: string[];
   limit?: number;
 }): HealthWorkoutUpload[] {
@@ -1545,6 +2066,7 @@ export function listHealthWorkouts(options?: {
   }
   if (options?.runsOnly) clauses.push('is_run = 1');
   if (options?.nonRunsOnly) clauses.push('is_run = 0');
+  if (options?.adHocOnly) clauses.push(`instr(workout_json, '"adHocWorkout"') > 0`);
   if (options?.ids) {
     if (options.ids.length === 0) return [];
     clauses.push(`id IN (${options.ids.map(() => '?').join(', ')})`);
@@ -1574,11 +2096,15 @@ export function upsertHealthDailyMetrics(
   if (days.length === 0) return 0;
   const nowIso = new Date().toISOString();
   const stmt = db.prepare(
-    `INSERT INTO health_daily_metrics (date, source, metrics_json, updated_at) VALUES (?, ?, ?, ?)
-     ON CONFLICT(date, source) DO UPDATE SET metrics_json = excluded.metrics_json, updated_at = excluded.updated_at`
+    `INSERT INTO health_daily_metrics (date, source, metrics_json, updated_at, sync_rev) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(date, source) DO UPDATE SET metrics_json = excluded.metrics_json, updated_at = excluded.updated_at, sync_rev = excluded.sync_rev`
   );
   return withTransaction(() => {
-    for (const day of days) stmt.run(day.date, source, JSON.stringify(day), nowIso);
+    const rev = nextSyncRev();
+    for (const day of days) {
+      stmt.run(day.date, source, JSON.stringify(day), nowIso, rev);
+      clearSyncTombstone('daily_metrics', `${source}:${day.date}`);
+    }
     return days.length;
   });
 }
@@ -1619,6 +2145,7 @@ export function listHealthDailyMetrics(options?: {
 export function deleteAllAppleHealthData(): { workouts: number; dailyMetrics: number; runs: number } {
   return withTransaction(() => {
     removeHealthRunReferences('all', undefined, 'apple_health');
+    recordHealthSourceTombstones('apple_health');
     const workouts =
       Number(db.prepare("DELETE FROM health_workouts WHERE source = 'apple_health'").run().changes) || 0;
     const dailyMetrics =
@@ -1720,6 +2247,7 @@ function forgetGarminSyncState(): void {
 export function deleteAllGarminData(): { workouts: number; dailyMetrics: number; runs: number } {
   return withTransaction(() => {
     removeHealthRunReferences('all', undefined, 'garmin');
+    recordHealthSourceTombstones('garmin');
     const workouts =
       Number(db.prepare("DELETE FROM health_workouts WHERE source = 'garmin'").run().changes) || 0;
     const dailyMetrics =
@@ -2160,7 +2688,7 @@ function vdotHistoryEntryToRecord(entry: VdotHistoryEntry | undefined): VdotReco
 /** VDOT changes, newest first. */
 export function listVdotHistory(limit = 50): VdotHistoryEntry[] {
   const rows = db
-    .prepare('SELECT * FROM vdot_history ORDER BY seq DESC LIMIT ?')
+    .prepare('SELECT * FROM vdot_history ORDER BY recorded_at DESC, seq DESC LIMIT ?')
     .all(Math.max(1, Math.floor(limit))) as unknown as VdotHistoryRow[];
   return rows.map(rowToVdotHistoryEntry);
 }
@@ -2195,9 +2723,10 @@ export function saveCurrentVdot(
         }
       : {}),
   };
+  const rev = nextSyncRev();
   db.prepare(
-    `INSERT INTO vdot_history (id, recorded_at, set_by, value, source, detail, effort_date, run_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO vdot_history (id, recorded_at, set_by, value, source, detail, effort_date, run_id, sync_rev)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     entry.id,
     entry.recordedAt,
@@ -2206,8 +2735,10 @@ export function saveCurrentVdot(
     entry.source ?? null,
     entry.detail ?? null,
     entry.effortDate ?? null,
-    entry.runId ?? null
+    entry.runId ?? null,
+    rev
   );
+  clearSyncTombstone('vdot_entry', entry.id);
   if (options.touchContext !== false) touchCoachContextUpdatedAt();
   return vdotHistoryEntryToRecord(entry);
 }
@@ -2302,6 +2833,7 @@ export function getAppSettings(): AppSettings {
     appleHealth: getAppleHealthStatus(),
     garmin: getGarminStatus(),
     onboardingCompleted: isOnboardingCompleted(),
+    coachEnabled: isCoachEnabled(),
   };
 }
 
@@ -2379,53 +2911,60 @@ function rowToReport(row: ReportRow, todayIso: string): WeeklyReportRecord {
 
 /** Only source syncs write synced_runs. Editing a report must never restore a deleted run. */
 export function saveWeeklyReport(report: WeeklyReportRecord): void {
-  db.prepare(
-    `INSERT INTO weekly_reports (
-      id, created_at, amended_at, assessment_id, week_start_date, week_end_date, plan_start_date, plan_end_date,
-      data_source, generator_mode, model_used, trigger_type,
-      runs_count, total_distance_km, total_moving_seconds, total_elevation_meters, avg_heartrate,
-      runs_snapshot_json, analysis_json, plan_vdot_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET
-      amended_at = excluded.amended_at,
-      data_source = excluded.data_source,
-      assessment_id = excluded.assessment_id,
-      week_start_date = excluded.week_start_date,
-      week_end_date = excluded.week_end_date,
-      plan_start_date = excluded.plan_start_date,
-      plan_end_date = excluded.plan_end_date,
-      generator_mode = excluded.generator_mode,
-      model_used = excluded.model_used,
-      runs_count = excluded.runs_count,
-      total_distance_km = excluded.total_distance_km,
-      total_moving_seconds = excluded.total_moving_seconds,
-      total_elevation_meters = excluded.total_elevation_meters,
-      avg_heartrate = excluded.avg_heartrate,
-      runs_snapshot_json = excluded.runs_snapshot_json,
-      analysis_json = excluded.analysis_json,
-      plan_vdot_json = excluded.plan_vdot_json`
-  ).run(
-    report.id,
-    report.createdAt,
-    report.amendedAt ?? null,
-    report.assessmentId ?? null,
-    report.weekStartDate,
-    report.weekEndDate,
-    report.planStartDate,
-    report.planEndDate,
-    report.dataSource,
-    report.generatorMode,
-    report.modelUsed,
-    report.triggerType,
-    report.runsCount,
-    report.totalDistanceKm,
-    report.totalMovingSeconds,
-    report.totalElevationMeters,
-    report.avgHeartrate,
-    JSON.stringify(report.runsSnapshot),
-    JSON.stringify(report.analysis),
-    report.planVdot ? JSON.stringify(report.planVdot) : null
-  );
+  withTransaction(() => {
+    const rev = nextSyncRev();
+    db.prepare(
+      `INSERT INTO weekly_reports (
+        id, created_at, amended_at, assessment_id, week_start_date, week_end_date, plan_start_date, plan_end_date,
+        data_source, generator_mode, model_used, trigger_type,
+        runs_count, total_distance_km, total_moving_seconds, total_elevation_meters, avg_heartrate,
+        runs_snapshot_json, analysis_json, plan_vdot_json, sync_rev
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        amended_at = excluded.amended_at,
+        data_source = excluded.data_source,
+        assessment_id = excluded.assessment_id,
+        week_start_date = excluded.week_start_date,
+        week_end_date = excluded.week_end_date,
+        plan_start_date = excluded.plan_start_date,
+        plan_end_date = excluded.plan_end_date,
+        generator_mode = excluded.generator_mode,
+        model_used = excluded.model_used,
+        runs_count = excluded.runs_count,
+        total_distance_km = excluded.total_distance_km,
+        total_moving_seconds = excluded.total_moving_seconds,
+        total_elevation_meters = excluded.total_elevation_meters,
+        avg_heartrate = excluded.avg_heartrate,
+        runs_snapshot_json = excluded.runs_snapshot_json,
+        analysis_json = excluded.analysis_json,
+        plan_vdot_json = excluded.plan_vdot_json,
+        sync_rev = excluded.sync_rev`
+    ).run(
+      report.id,
+      report.createdAt,
+      report.amendedAt ?? null,
+      report.assessmentId ?? null,
+      report.weekStartDate,
+      report.weekEndDate,
+      report.planStartDate,
+      report.planEndDate,
+      report.dataSource,
+      report.generatorMode,
+      report.modelUsed,
+      report.triggerType,
+      report.runsCount,
+      report.totalDistanceKm,
+      report.totalMovingSeconds,
+      report.totalElevationMeters,
+      report.avgHeartrate,
+      JSON.stringify(report.runsSnapshot),
+      JSON.stringify(report.analysis),
+      report.planVdot ? JSON.stringify(report.planVdot) : null,
+      rev
+    );
+    clearSyncTombstone('weekly_review', report.id);
+    syncPlannedWorkoutsForReport(report, { syncRev: rev });
+  });
 }
 
 /** `?, ?` placeholders for the sources sharing `dataSource`'s plan history. */
@@ -2439,23 +2978,24 @@ function queryByHistorySource<T>(
   table: 'weekly_reports' | 'assessments' | 'roadmaps',
   orderBy: string,
   limit: number,
-  dataSource?: DataSourceMode
+  dataSource?: DataSourceMode,
+  filter = '1 = 1'
 ): T[] {
   const demoAvailable = isDemoDataAvailable();
   if (dataSource) {
     if (dataSource === 'demo' && !demoAvailable) return [];
     return db
       .prepare(
-        `SELECT * FROM ${table} WHERE data_source IN (${historySourcePlaceholders(dataSource)}) ORDER BY ${orderBy} LIMIT ?`
+        `SELECT * FROM ${table} WHERE data_source IN (${historySourcePlaceholders(dataSource)}) AND ${filter} ORDER BY ${orderBy} LIMIT ?`
       )
       .all(...historySourcesFor(dataSource), limit) as unknown as T[];
   }
   if (!demoAvailable) {
     return db
-      .prepare(`SELECT * FROM ${table} WHERE data_source != 'demo' ORDER BY ${orderBy} LIMIT ?`)
+      .prepare(`SELECT * FROM ${table} WHERE data_source != 'demo' AND ${filter} ORDER BY ${orderBy} LIMIT ?`)
       .all(limit) as unknown as T[];
   }
-  return db.prepare(`SELECT * FROM ${table} ORDER BY ${orderBy} LIMIT ?`).all(limit) as unknown as T[];
+  return db.prepare(`SELECT * FROM ${table} WHERE ${filter} ORDER BY ${orderBy} LIMIT ?`).all(limit) as unknown as T[];
 }
 
 /** How many the API lists. */
@@ -2469,6 +3009,24 @@ export function listWeeklyReports(
   const rows = queryByHistorySource<ReportRow>('weekly_reports', 'created_at DESC', limit, dataSource);
   const todayIso = getLocalTodayIso(getScheduleConfig().timezone);
   return rows.map((row) => rowToReport(row, todayIso));
+}
+
+/** Reports that the coach wrote, without the weeks the athlete planned by hand. */
+export function listCoachReports(limit: number, dataSource?: DataSourceMode): WeeklyReportRecord[] {
+  const rows = queryByHistorySource<ReportRow>(
+    'weekly_reports',
+    'created_at DESC',
+    limit,
+    dataSource,
+    "generator_mode != 'manual'"
+  );
+  const todayIso = getLocalTodayIso(getScheduleConfig().timezone);
+  return rows.map((row) => rowToReport(row, todayIso));
+}
+
+/** The review and plan that the coach updates. A week planned by hand may be newer. */
+export function getLatestCoachReport(dataSource?: DataSourceMode): WeeklyReportRecord | null {
+  return listCoachReports(1, dataSource)[0] ?? null;
 }
 
 export function getWeeklyReportById(id: string): WeeklyReportRecord | null {
@@ -2486,7 +3044,8 @@ type ReadableTable = 'weekly_reports' | 'assessments';
  * and reading the report must not count as a change.
  */
 export function markUnread(table: ReadableTable, id: string): void {
-  db.prepare(`UPDATE ${table} SET unread = 1 WHERE id = ?`).run(id);
+  const rev = nextSyncRev();
+  db.prepare(`UPDATE ${table} SET unread = 1, sync_rev = ? WHERE id = ?`).run(rev, id);
 }
 
 /** Also settles older ones, which the newer one replaces. Returns false when there is no such id. */
@@ -2495,7 +3054,11 @@ export function markRead(table: ReadableTable, id: string): boolean {
     | { created_at: string }
     | undefined;
   if (!row) return false;
-  db.prepare(`UPDATE ${table} SET unread = 0 WHERE unread = 1 AND created_at <= ?`).run(row.created_at);
+  const rev = nextSyncRev();
+  db.prepare(`UPDATE ${table} SET unread = 0, sync_rev = ? WHERE unread = 1 AND created_at <= ?`).run(
+    rev,
+    row.created_at
+  );
   return true;
 }
 
@@ -2550,6 +3113,11 @@ export function updateWorkoutCompletion(
   if (!report) return null;
   if (!report.analysis.plan.some((item) => item.id === workoutId)) return null;
 
+  const runsArrive = receivesRuns({
+    dataSource: getDataSource(),
+    appleHealth: getAppleHealthStatus(),
+    garmin: getGarminStatus(),
+  });
   const updatedPlan = report.analysis.plan.map((item) => {
     if (item.id !== workoutId) return item;
 
@@ -2557,7 +3125,11 @@ export function updateWorkoutCompletion(
     // Strength that Apple Health completed stays complete: it shows the recorded workout.
     const strengthLocked = isStrengthCompletionLocked(item);
 
-    if (patch.completed !== undefined && canManuallyCompleteWorkout(next) && !strengthLocked) {
+    if (
+      patch.completed !== undefined &&
+      canManuallyCompleteWorkout(next, { receivesRuns: runsArrive }) &&
+      !strengthLocked
+    ) {
       next.completed = patch.completed;
       if (patch.completed) {
         next.completionSource = 'manual';
@@ -2658,8 +3230,24 @@ export function saveFollowUpAnswers(
 }
 
 export function deleteWeeklyReport(id: string): boolean {
-  const res = db.prepare('DELETE FROM weekly_reports WHERE id = ?').run(id);
-  return res.changes > 0;
+  return withTransaction(() => {
+    const workoutIds = (
+      db.prepare('SELECT id FROM planned_workouts WHERE report_id = ?').all(id) as unknown as Array<{
+        id: string;
+      }>
+    ).map((r) => r.id);
+    const res = db.prepare('DELETE FROM weekly_reports WHERE id = ?').run(id);
+    if (res.changes > 0) {
+      const nowIso = new Date().toISOString();
+      for (const wid of workoutIds) {
+        db.prepare('DELETE FROM workout_matches WHERE planned_workout_id = ?').run(wid);
+        db.prepare('DELETE FROM planned_workouts WHERE id = ?').run(wid);
+        recordSyncTombstone('planned_workout', wid, nowIso);
+      }
+      recordSyncTombstone('weekly_review', id, nowIso);
+    }
+    return res.changes > 0;
+  });
 }
 
 interface AssessmentRow {
@@ -2711,13 +3299,14 @@ function rowToAssessment(row: AssessmentRow): AssessmentRecord {
 }
 
 export function saveAssessment(assessment: AssessmentRecord): AssessmentRecord {
+  const rev = nextSyncRev();
   db.prepare(
     `INSERT INTO assessments (
       id, created_at, updated_at, window_start_date, window_end_date, lookback_days,
       data_source, generator_mode, model_used, trigger_type, trigger_reason,
       race_id, race_name, roadmap_id, runs_count, total_distance_km, total_moving_seconds,
-      total_elevation_meters, avg_heartrate, markdown
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      total_elevation_meters, avg_heartrate, markdown, sync_rev
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       updated_at = excluded.updated_at,
       window_start_date = excluded.window_start_date,
@@ -2735,7 +3324,8 @@ export function saveAssessment(assessment: AssessmentRecord): AssessmentRecord {
       total_moving_seconds = excluded.total_moving_seconds,
       total_elevation_meters = excluded.total_elevation_meters,
       avg_heartrate = excluded.avg_heartrate,
-      markdown = excluded.markdown`
+      markdown = excluded.markdown,
+      sync_rev = excluded.sync_rev`
   ).run(
     assessment.id,
     assessment.createdAt,
@@ -2756,8 +3346,10 @@ export function saveAssessment(assessment: AssessmentRecord): AssessmentRecord {
     assessment.totalMovingSeconds,
     assessment.totalElevationMeters,
     assessment.avgHeartrate,
-    assessment.markdown
+    assessment.markdown,
+    rev
   );
+  clearSyncTombstone('assessment', assessment.id);
   return assessment;
 }
 
@@ -2785,6 +3377,7 @@ export function deleteAssessment(id: string): boolean {
       id
     );
     const res = db.prepare('DELETE FROM assessments WHERE id = ?').run(id);
+    if (res.changes > 0) recordSyncTombstone('assessment', id);
     return res.changes > 0;
   });
 }
@@ -2836,13 +3429,14 @@ function rowToRoadmap(row: RoadmapRow): MacrocycleRoadmap {
 }
 
 export function saveRoadmap(roadmap: MacrocycleRoadmap): MacrocycleRoadmap {
+  const rev = nextSyncRev();
   db.prepare(
     `INSERT INTO roadmaps (
       id, created_at, updated_at, data_source, generator_mode, model_used,
       title, summary, start_date, end_date,
       goal_race_id, goal_race_name, goal_race_date, source_assessment_id,
-      phases_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      phases_json, sync_rev
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       updated_at = excluded.updated_at,
       generator_mode = excluded.generator_mode,
@@ -2855,7 +3449,8 @@ export function saveRoadmap(roadmap: MacrocycleRoadmap): MacrocycleRoadmap {
       goal_race_name = excluded.goal_race_name,
       goal_race_date = excluded.goal_race_date,
       source_assessment_id = excluded.source_assessment_id,
-      phases_json = excluded.phases_json`
+      phases_json = excluded.phases_json,
+      sync_rev = excluded.sync_rev`
   ).run(
     roadmap.id,
     roadmap.createdAt,
@@ -2871,8 +3466,10 @@ export function saveRoadmap(roadmap: MacrocycleRoadmap): MacrocycleRoadmap {
     roadmap.goalRaceName ?? null,
     roadmap.goalRaceDate ?? null,
     roadmap.sourceAssessmentId ?? null,
-    JSON.stringify(roadmap.phases)
+    JSON.stringify(roadmap.phases),
+    rev
   );
+  clearSyncTombstone('roadmap', roadmap.id);
   return roadmap;
 }
 
@@ -2912,6 +3509,7 @@ export function deleteRoadmap(id: string): boolean {
   return withTransaction(() => {
     db.prepare('UPDATE assessments SET roadmap_id = NULL WHERE roadmap_id = ?').run(id);
     const res = db.prepare('DELETE FROM roadmaps WHERE id = ?').run(id);
+    if (res.changes > 0) recordSyncTombstone('roadmap', id);
     return res.changes > 0;
   });
 }
@@ -3079,6 +3677,7 @@ interface RaceRow {
   goal_time: string | null;
   notes: string | null;
   created_at: string;
+  updated_at: string | null;
   finish_time: string | null;
   finish_run_id: string | null;
 }
@@ -3094,6 +3693,7 @@ function rowToRace(row: RaceRow): RaceEvent {
     finishRunId: row.finish_run_id || undefined,
     notes: row.notes || undefined,
     createdAt: row.created_at,
+    ...(row.updated_at ? { updatedAt: row.updated_at } : {}),
   };
 }
 
@@ -3105,17 +3705,21 @@ export function listRaces(): RaceEvent[] {
 }
 
 export function saveRace(race: RaceEvent): RaceEvent {
+  const updatedAt = race.updatedAt || new Date().toISOString();
+  const rev = nextSyncRev();
   db.prepare(
-    `INSERT INTO races (id, name, date, distance, goal_time, notes, created_at, finish_time, finish_run_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO races (id, name, date, distance, goal_time, notes, created_at, updated_at, finish_time, finish_run_id, sync_rev)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        name = excluded.name,
        date = excluded.date,
        distance = excluded.distance,
        goal_time = excluded.goal_time,
        notes = excluded.notes,
+       updated_at = excluded.updated_at,
        finish_time = excluded.finish_time,
-       finish_run_id = excluded.finish_run_id`
+       finish_run_id = excluded.finish_run_id,
+       sync_rev = excluded.sync_rev`
   ).run(
     race.id,
     race.name,
@@ -3124,12 +3728,15 @@ export function saveRace(race: RaceEvent): RaceEvent {
     race.goalTime?.trim() || null,
     race.notes?.trim() || null,
     race.createdAt,
+    updatedAt,
     race.finishTime || null,
     // The run only says where a result came from.
-    (race.finishTime && race.finishRunId) || null
+    (race.finishTime && race.finishRunId) || null,
+    rev
   );
+  clearSyncTombstone('race', race.id);
   touchCoachContextUpdatedAt();
-  return race;
+  return { ...race, updatedAt };
 }
 
 export function getRaceById(id: string): RaceEvent | null {
@@ -3139,9 +3746,10 @@ export function getRaceById(id: string): RaceEvent | null {
   return row ? rowToRace(row) : null;
 }
 
-export function deleteRace(id: string): boolean {
+export function deleteRace(id: string, deletedAt?: string): boolean {
   const res = db.prepare('DELETE FROM races WHERE id = ?').run(id);
   if (res.changes > 0) {
+    recordSyncTombstone('race', id, deletedAt);
     touchCoachContextUpdatedAt();
   }
   return res.changes > 0;
@@ -3193,9 +3801,10 @@ export function getCourseById(id: string): MeasuredCourse | null {
 /** Saves a course, and gives workouts still to be run on it the new points and distances. */
 export function saveCourse(course: MeasuredCourse): MeasuredCourse {
   return withTransaction(() => {
+    const rev = nextSyncRev();
     db.prepare(
-      `INSERT INTO courses (id, name, distance_meters, start_json, end_json, splits_json, notes, is_track, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO courses (id, name, distance_meters, start_json, end_json, splits_json, notes, is_track, created_at, updated_at, sync_rev)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          name = excluded.name,
          distance_meters = excluded.distance_meters,
@@ -3203,7 +3812,8 @@ export function saveCourse(course: MeasuredCourse): MeasuredCourse {
          end_json = excluded.end_json,
          splits_json = excluded.splits_json,
          notes = excluded.notes,
-         updated_at = excluded.updated_at`
+         updated_at = excluded.updated_at,
+         sync_rev = excluded.sync_rev`
     ).run(
       course.id,
       course.name,
@@ -3214,13 +3824,21 @@ export function saveCourse(course: MeasuredCourse): MeasuredCourse {
       course.notes?.trim() || null,
       course.track ? 1 : 0,
       course.createdAt,
-      course.updatedAt
+      course.updatedAt,
+      rev
     );
+    clearSyncTombstone('course', course.id);
     if (!course.track) {
       const todayIso = getLocalDateIso(new Date(), getScheduleConfig().timezone);
       const rows = db
-        .prepare('SELECT id, analysis_json FROM weekly_reports WHERE plan_end_date >= ?')
-        .all(todayIso) as unknown as Array<{ id: string; analysis_json: string }>;
+        .prepare('SELECT id, data_source, generator_mode, created_at, analysis_json FROM weekly_reports WHERE plan_end_date >= ?')
+        .all(todayIso) as unknown as Array<{
+        id: string;
+        data_source: DataSourceMode;
+        generator_mode: GeneratorMode;
+        created_at: string;
+        analysis_json: string;
+      }>;
       for (const row of rows) {
         const analysis = JSON.parse(row.analysis_json) as WeeklyReportRecord['analysis'];
         let changed = false;
@@ -3230,10 +3848,24 @@ export function saveCourse(course: MeasuredCourse): MeasuredCourse {
           changed = true;
         }
         if (changed) {
-          db.prepare('UPDATE weekly_reports SET analysis_json = ? WHERE id = ?').run(
+          const reportRev = nextSyncRev();
+          db.prepare('UPDATE weekly_reports SET analysis_json = ?, sync_rev = ? WHERE id = ?').run(
             JSON.stringify(analysis),
+            reportRev,
             row.id
           );
+          const origin: 'manual' | 'coach' = row.generator_mode === 'manual' ? 'manual' : 'coach';
+          for (const workout of analysis.plan) {
+            if (workout.course?.id !== course.id || workout.date < todayIso || workout.completed) continue;
+            writePlannedWorkoutRow(workout, {
+              reportId: row.id,
+              dataSource: row.data_source,
+              origin,
+              createdAt: row.created_at,
+              updatedAt: course.updatedAt,
+              syncRev: reportRev,
+            });
+          }
         }
       }
     }
@@ -3243,9 +3875,66 @@ export function saveCourse(course: MeasuredCourse): MeasuredCourse {
 }
 
 /** Deletes a course. Workouts already planned on it keep their own copy. */
-export function deleteCourse(id: string): boolean {
+export function deleteCourse(id: string, deletedAt?: string): boolean {
   const deleted = db.prepare('DELETE FROM courses WHERE id = ?').run(id).changes > 0;
-  if (deleted) touchCoachContextUpdatedAt();
+  if (deleted) {
+    recordSyncTombstone('course', id, deletedAt);
+    touchCoachContextUpdatedAt();
+  }
+  return deleted;
+}
+
+// Saved workouts
+interface SavedWorkoutRow {
+  id: string;
+  workout_json: string;
+  created_at: string;
+  updated_at: string;
+  last_used_at: string | null;
+}
+
+/** The most recently used or changed first. */
+export function listSavedWorkouts(): SavedWorkout[] {
+  const rows = db
+    .prepare('SELECT * FROM saved_workouts ORDER BY COALESCE(last_used_at, updated_at) DESC, id ASC')
+    .all() as unknown as SavedWorkoutRow[];
+  return rows.map((row) => ({
+    id: row.id,
+    workout: JSON.parse(row.workout_json) as WorkoutTemplate,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    ...(row.last_used_at ? { lastUsedAt: row.last_used_at } : {}),
+  }));
+}
+
+/**
+ * Creates or replaces a saved workout. One that was already there keeps when it was created, and the
+ * later time that it was started.
+ */
+export function saveSavedWorkout(saved: SavedWorkout): void {
+  const rev = nextSyncRev();
+  db.prepare(
+    `INSERT INTO saved_workouts (id, workout_json, created_at, updated_at, last_used_at, sync_rev)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       workout_json = excluded.workout_json,
+       updated_at = excluded.updated_at,
+       last_used_at = NULLIF(MAX(COALESCE(excluded.last_used_at, ''), COALESCE(saved_workouts.last_used_at, '')), ''),
+       sync_rev = excluded.sync_rev`
+  ).run(
+    saved.id,
+    JSON.stringify(saved.workout),
+    saved.createdAt,
+    saved.updatedAt,
+    saved.lastUsedAt ?? null,
+    rev
+  );
+  clearSyncTombstone('saved_workout', saved.id);
+}
+
+export function deleteSavedWorkout(id: string, deletedAt?: string): boolean {
+  const deleted = db.prepare('DELETE FROM saved_workouts WHERE id = ?').run(id).changes > 0;
+  if (deleted) recordSyncTombstone('saved_workout', id, deletedAt);
   return deleted;
 }
 
@@ -3303,21 +3992,25 @@ export function getCoachMemoryById(id: string): CoachMemory | null {
 }
 
 export function saveCoachMemory(memory: CoachMemory): CoachMemory {
+  const rev = nextSyncRev();
   db.prepare(
-    `INSERT INTO coach_memories (id, content, category, source, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO coach_memories (id, content, category, source, created_at, updated_at, sync_rev)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        content = excluded.content,
        category = excluded.category,
-       updated_at = excluded.updated_at`
+       updated_at = excluded.updated_at,
+       sync_rev = excluded.sync_rev`
   ).run(
     memory.id,
     memory.content.trim(),
     memory.category,
     memory.source,
     memory.createdAt,
-    memory.updatedAt
+    memory.updatedAt,
+    rev
   );
+  clearSyncTombstone('coach_memory', memory.id);
   touchCoachContextUpdatedAt();
   return memory;
 }
@@ -3331,11 +4024,12 @@ export function retireCoachMemory(
   reason: string,
   options: { touchContext?: boolean; now?: Date } = {}
 ): boolean {
+  const rev = nextSyncRev();
   const res = db
     .prepare(
-      'UPDATE coach_memories SET retired_at = ?, retired_reason = ? WHERE id = ? AND retired_at IS NULL'
+      'UPDATE coach_memories SET retired_at = ?, retired_reason = ?, sync_rev = ? WHERE id = ? AND retired_at IS NULL'
     )
-    .run((options.now ?? new Date()).toISOString(), reason.trim() || null, id);
+    .run((options.now ?? new Date()).toISOString(), reason.trim() || null, rev, id);
   if (res.changes > 0 && options.touchContext !== false) touchCoachContextUpdatedAt();
   return res.changes > 0;
 }
@@ -3343,13 +4037,14 @@ export function retireCoachMemory(
 /** Puts a retired note back. It counts as updated now, and reviews won't retire it again. */
 export function restoreCoachMemory(id: string): CoachMemory | null {
   const nowIso = new Date().toISOString();
+  const rev = nextSyncRev();
   const res = db
     .prepare(
       `UPDATE coach_memories
-       SET retired_at = NULL, retired_reason = NULL, kept_at = ?, updated_at = ?
+       SET retired_at = NULL, retired_reason = NULL, kept_at = ?, updated_at = ?, sync_rev = ?
        WHERE id = ? AND retired_at IS NOT NULL`
     )
-    .run(nowIso, nowIso, id);
+    .run(nowIso, nowIso, rev, id);
   if (res.changes > 0) touchCoachContextUpdatedAt();
   return getCoachMemoryById(id);
 }
@@ -3357,6 +4052,7 @@ export function restoreCoachMemory(id: string): CoachMemory | null {
 export function deleteCoachMemory(id: string): boolean {
   const res = db.prepare('DELETE FROM coach_memories WHERE id = ?').run(id);
   if (res.changes > 0) {
+    recordSyncTombstone('coach_memory', id);
     touchCoachContextUpdatedAt();
   }
   return res.changes > 0;
@@ -3417,16 +4113,18 @@ export function saveRunCorrection(correction: RunCorrection): RunCorrection {
   const existing = getRunCorrectionByRunId(correction.runId);
   const originalSnapshot = existing?.originalSnapshot ?? correction.originalSnapshot ?? null;
   const createdAt = existing?.createdAt ?? correction.createdAt;
+  const rev = nextSyncRev();
   db.prepare(
     `INSERT INTO run_corrections (
-      run_id, reason, overrides_json, original_snapshot_json, source, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      run_id, reason, overrides_json, original_snapshot_json, source, created_at, updated_at, sync_rev
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(run_id) DO UPDATE SET
       reason = excluded.reason,
       overrides_json = excluded.overrides_json,
       original_snapshot_json = COALESCE(run_corrections.original_snapshot_json, excluded.original_snapshot_json),
       source = excluded.source,
-      updated_at = excluded.updated_at`
+      updated_at = excluded.updated_at,
+      sync_rev = excluded.sync_rev`
   ).run(
     correction.runId,
     correction.reason.trim(),
@@ -3434,8 +4132,10 @@ export function saveRunCorrection(correction: RunCorrection): RunCorrection {
     originalSnapshot ? JSON.stringify(originalSnapshot) : null,
     correction.source,
     createdAt,
-    correction.updatedAt
+    correction.updatedAt,
+    rev
   );
+  clearSyncTombstone('run_correction', correction.runId);
   return getRunCorrectionByRunId(correction.runId) ?? {
     ...correction,
     createdAt,
@@ -3443,8 +4143,9 @@ export function saveRunCorrection(correction: RunCorrection): RunCorrection {
   };
 }
 
-export function deleteRunCorrection(runId: string): boolean {
+export function deleteRunCorrection(runId: string, deletedAt?: string): boolean {
   const res = db.prepare('DELETE FROM run_corrections WHERE run_id = ?').run(runId);
+  if (res.changes > 0) recordSyncTombstone('run_correction', runId, deletedAt);
   return res.changes > 0;
 }
 
@@ -3495,12 +4196,14 @@ export function saveRunNote(note: RunNote): RunNote {
   const runId = existing?.runId ?? note.runId;
   const source = existing?.source ?? note.source;
   const sessionId = existing?.sessionId ?? note.sessionId ?? null;
+  const rev = nextSyncRev();
   db.prepare(
-    `INSERT INTO run_notes (id, run_id, content, source, session_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO run_notes (id, run_id, content, source, session_id, created_at, updated_at, sync_rev)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        content = excluded.content,
-       updated_at = excluded.updated_at`
+       updated_at = excluded.updated_at,
+       sync_rev = excluded.sync_rev`
   ).run(
     note.id,
     runId,
@@ -3508,8 +4211,10 @@ export function saveRunNote(note: RunNote): RunNote {
     source,
     sessionId,
     createdAt,
-    note.updatedAt
+    note.updatedAt,
+    rev
   );
+  clearSyncTombstone('run_note', note.id);
   touchCoachContextUpdatedAt();
   return (
     getRunNoteById(note.id) ?? {
@@ -3522,9 +4227,10 @@ export function saveRunNote(note: RunNote): RunNote {
   );
 }
 
-export function deleteRunNote(id: string): boolean {
+export function deleteRunNote(id: string, deletedAt?: string): boolean {
   const res = db.prepare('DELETE FROM run_notes WHERE id = ?').run(id);
   if (res.changes > 0) {
+    recordSyncTombstone('run_note', id, deletedAt);
     touchCoachContextUpdatedAt();
   }
   return res.changes > 0;
@@ -3546,6 +4252,7 @@ interface ShoeRow {
   image_filename: string | null;
   image_mime: string | null;
   image_updated_at: string | null;
+  image_hash: string | null;
   notes: string | null;
   accent_color: string | null;
   curated_image_at: string | null;
@@ -3587,6 +4294,7 @@ function rowToShoe(row: ShoeRow): Shoe {
     ...(row.retired_at ? { retiredAt: row.retired_at } : {}),
     hasImage,
     ...(hasImage && row.image_updated_at ? { imageUpdatedAt: row.image_updated_at } : {}),
+    ...(hasImage && row.image_hash ? { imageHash: row.image_hash } : {}),
     ...(row.notes ? { notes: row.notes } : {}),
     ...(row.accent_color ? { accentColor: row.accent_color } : {}),
     ...(hasImage && pendingShoeCurations.has(row.id) ? { curationPending: true } : {}),
@@ -3713,12 +4421,13 @@ export function saveShoe(input: SaveShoeInput): Shoe {
         )
       : null;
 
+    const rev = nextSyncRev();
     if (existingRow) {
       db.prepare(
         `UPDATE shoes
          SET name = ?, brand = ?, initial_distance_meters = ?, max_distance_meters = ?,
              is_default = ?, retired = ?, retired_at = ?, notes = ?, accent_color = ?,
-             sort_order = COALESCE(?, sort_order), updated_at = ?
+             sort_order = COALESCE(?, sort_order), updated_at = ?, sync_rev = ?
          WHERE id = ?`
       ).run(
         cleanName,
@@ -3732,6 +4441,7 @@ export function saveShoe(input: SaveShoeInput): Shoe {
         input.accentColor !== undefined ? accentColor : existingRow.accent_color,
         frontSortOrder,
         nowIso,
+        rev,
         id
       );
     } else {
@@ -3739,9 +4449,9 @@ export function saveShoe(input: SaveShoeInput): Shoe {
         `INSERT INTO shoes (
            id, name, brand, initial_distance_meters, max_distance_meters,
            is_default, retired, retired_at, image_filename, image_mime, image_updated_at,
-           notes, accent_color, sort_order, created_at, updated_at
+           notes, accent_color, sort_order, created_at, updated_at, sync_rev
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?,
-           COALESCE(?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM shoes)), ?, ?)`
+           COALESCE(?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM shoes)), ?, ?, ?)`
       ).run(
         id,
         cleanName,
@@ -3755,9 +4465,11 @@ export function saveShoe(input: SaveShoeInput): Shoe {
         accentColor,
         frontSortOrder,
         nowIso,
-        nowIso
+        nowIso,
+        rev
       );
     }
+    clearSyncTombstone('shoe', id);
 
     const saved = getShoeById(id);
     if (!saved) throw new Error('Failed to load saved shoe.');
@@ -3767,7 +4479,7 @@ export function saveShoe(input: SaveShoeInput): Shoe {
 
 export function setShoeImageMeta(
   id: string,
-  meta: { filename: string; mime: string; updatedAt: string } | null
+  meta: { filename: string; mime: string; updatedAt: string; hash?: string } | null
 ): Shoe | null {
   const existing = db
     .prepare('SELECT id, image_filename FROM shoes WHERE id = ?')
@@ -3775,21 +4487,23 @@ export function setShoeImageMeta(
   if (!existing) return null;
 
   const nowIso = new Date().toISOString();
+  const rev = nextSyncRev();
   if (meta === null) {
     if (existing.image_filename) {
       deleteShoeImageFile(existing.image_filename);
     }
     db.prepare(
       `UPDATE shoes
-       SET image_filename = NULL, image_mime = NULL, image_updated_at = NULL, updated_at = ?
+       SET image_filename = NULL, image_mime = NULL, image_updated_at = NULL, image_hash = NULL, updated_at = ?, sync_rev = ?
        WHERE id = ?`
-    ).run(nowIso, id);
+    ).run(nowIso, rev, id);
   } else {
+    const hash = meta.hash ?? hashShoeImageFile(meta.filename);
     db.prepare(
       `UPDATE shoes
-       SET image_filename = ?, image_mime = ?, image_updated_at = ?, updated_at = ?
+       SET image_filename = ?, image_mime = ?, image_updated_at = ?, image_hash = ?, updated_at = ?, sync_rev = ?
        WHERE id = ?`
-    ).run(meta.filename, meta.mime, meta.updatedAt, nowIso, id);
+    ).run(meta.filename, meta.mime, meta.updatedAt, hash, nowIso, rev, id);
   }
   return getShoeById(id);
 }
@@ -3869,10 +4583,11 @@ export function applyShoeCuration(
       own[field] = next;
       return next;
     };
+    const rev = nextSyncRev();
     db.prepare(
       `UPDATE shoes
        SET name = ?, brand = ?, notes = ?, accent_color = ?,
-           curated_image_at = ?, curated_json = COALESCE(?, curated_json), updated_at = ?
+           curated_image_at = ?, curated_json = COALESCE(?, curated_json), updated_at = ?, sync_rev = ?
        WHERE id = ?`
     ).run(
       pick(row.name, 'name'),
@@ -3882,6 +4597,7 @@ export function applyShoeCuration(
       imageUpdatedAt,
       details ? JSON.stringify(own) : null,
       new Date().toISOString(),
+      rev,
       id
     );
   });
@@ -3910,19 +4626,37 @@ export function reorderShoes(shoeIds: ReadonlyArray<string>): void {
     for (const id of existing) {
       if (!seen.has(id)) ordered.push(id);
     }
-    const update = db.prepare('UPDATE shoes SET sort_order = ? WHERE id = ?');
-    ordered.forEach((id, index) => update.run(index, id));
+    const rev = nextSyncRev();
+    const nowIso = new Date().toISOString();
+    const update = db.prepare('UPDATE shoes SET sort_order = ?, updated_at = ?, sync_rev = ? WHERE id = ?');
+    ordered.forEach((id, index) => update.run(index, nowIso, rev, id));
   });
 }
 
-export function deleteShoe(id: string): boolean {
+/** With `keepsPhotoFile`, the caller removes the photo once the change is certain. */
+export function deleteShoe(
+  id: string,
+  { keepsPhotoFile = false, deletedAt }: { keepsPhotoFile?: boolean; deletedAt?: string } = {}
+): boolean {
   const meta = getShoeImageMeta(id);
   const deleted = withTransaction(() => {
+    const affectedRunIds = (
+      db.prepare('SELECT run_id FROM run_shoes WHERE shoe_id = ?').all(id) as unknown as Array<{
+        run_id: string;
+      }>
+    ).map((r) => r.run_id);
     db.prepare('DELETE FROM run_shoes WHERE shoe_id = ?').run(id);
     const res = db.prepare('DELETE FROM shoes WHERE id = ?').run(id);
+    if (Number(res.changes) > 0) {
+      const tombAt = deletedAt ?? new Date().toISOString();
+      for (const runId of affectedRunIds) {
+        recordSyncTombstone('run_shoe', runId, tombAt);
+      }
+      recordSyncTombstone('shoe', id, tombAt);
+    }
     return Number(res.changes) > 0;
   });
-  if (deleted && meta?.filename) {
+  if (deleted && meta?.filename && !keepsPhotoFile) {
     deleteShoeImageFile(meta.filename);
   }
   return deleted;
@@ -3939,6 +4673,24 @@ export function listRunShoeAssignments(): RunShoeAssignment[] {
   }));
 }
 
+export function getRunShoeAssignment(runId: string): RunShoeAssignment | null {
+  const row = db.prepare('SELECT shoe_id, assigned_at FROM run_shoes WHERE run_id = ?').get(runId) as unknown as
+    | { shoe_id: string; assigned_at: string }
+    | undefined;
+  return row ? { runId, shoeId: row.shoe_id, assignedAt: row.assigned_at } : null;
+}
+
+/** When a shoe was last changed or put on a run. */
+export function getShoeLastTouchedAt(id: string): string | null {
+  const row = db
+    .prepare(
+      `SELECT MAX(shoes.updated_at, COALESCE((SELECT MAX(assigned_at) FROM run_shoes WHERE shoe_id = shoes.id), '')) AS at
+       FROM shoes WHERE id = ?`
+    )
+    .get(id) as { at: string } | undefined;
+  return row?.at ?? null;
+}
+
 export function getRunShoeId(runId: string): string | null {
   const row = db
     .prepare('SELECT shoe_id FROM run_shoes WHERE run_id = ?')
@@ -3946,13 +4698,14 @@ export function getRunShoeId(runId: string): string | null {
   return row?.shoe_id ?? null;
 }
 
-export function setRunShoe(runId: string, shoeId: string | null): void {
+export function setRunShoe(runId: string, shoeId: string | null, deletedAt?: string): void {
   const cleanRunId = runId.trim();
   if (!cleanRunId) {
     throw new Error('Run ID is required.');
   }
   if (shoeId === null || shoeId.trim() === '') {
-    db.prepare('DELETE FROM run_shoes WHERE run_id = ?').run(cleanRunId);
+    const res = db.prepare('DELETE FROM run_shoes WHERE run_id = ?').run(cleanRunId);
+    if (res.changes > 0) recordSyncTombstone('run_shoe', cleanRunId, deletedAt);
     return;
   }
   const cleanShoeId = shoeId.trim();
@@ -3963,13 +4716,16 @@ export function setRunShoe(runId: string, shoeId: string | null): void {
     throw new Error('Shoe not found.');
   }
   const nowIso = new Date().toISOString();
+  const rev = nextSyncRev();
   db.prepare(
-    `INSERT INTO run_shoes (run_id, shoe_id, assigned_at)
-     VALUES (?, ?, ?)
+    `INSERT INTO run_shoes (run_id, shoe_id, assigned_at, sync_rev)
+     VALUES (?, ?, ?, ?)
      ON CONFLICT(run_id) DO UPDATE SET
        shoe_id = excluded.shoe_id,
-       assigned_at = excluded.assigned_at`
-  ).run(cleanRunId, cleanShoeId, nowIso);
+       assigned_at = excluded.assigned_at,
+       sync_rev = excluded.sync_rev`
+  ).run(cleanRunId, cleanShoeId, nowIso, rev);
+  clearSyncTombstone('run_shoe', cleanRunId);
 }
 
 export function listShoesWithStats(options?: {
@@ -4022,7 +4778,18 @@ export function markChatSummaryPending(sessionId: string, pending: boolean): voi
 }
 
 export function saveCoachChatMessageSummary(messageId: string, summary: string): void {
-  db.prepare('UPDATE coach_chat_messages SET summary = ? WHERE id = ?').run(summary, messageId);
+  const rev = nextSyncRev();
+  db.prepare('UPDATE coach_chat_messages SET summary = ?, sync_rev = ? WHERE id = ?').run(
+    summary,
+    rev,
+    messageId
+  );
+  const row = db
+    .prepare('SELECT session_id FROM coach_chat_messages WHERE id = ?')
+    .get(messageId) as { session_id: string | null } | undefined;
+  if (row?.session_id) {
+    db.prepare('UPDATE coach_chat_sessions SET sync_rev = ? WHERE id = ?').run(rev, row.session_id);
+  }
 }
 
 /** Plain text for a one-line chat preview: drops Markdown markers the clients would show raw. */
@@ -4086,10 +4853,12 @@ export function createCoachChatSession(title = 'New Chat'): CoachChatSession {
   const nowIso = new Date().toISOString();
   const id = crypto.randomUUID();
   const cleanTitle = title.replace(/\s+/g, ' ').trim() || 'New Chat';
+  const rev = nextSyncRev();
   db.prepare(
-    `INSERT INTO coach_chat_sessions (id, title, created_at, updated_at)
-     VALUES (?, ?, ?, ?)`
-  ).run(id, cleanTitle, nowIso, nowIso);
+    `INSERT INTO coach_chat_sessions (id, title, created_at, updated_at, sync_rev)
+     VALUES (?, ?, ?, ?, ?)`
+  ).run(id, cleanTitle, nowIso, nowIso, rev);
+  clearSyncTombstone('coach_chat_session', id);
   return {
     id,
     title: cleanTitle,
@@ -4112,9 +4881,10 @@ export function updateCoachChatSession(
   const nextUpdatedAt = patch.updatedAt ?? new Date().toISOString();
   const nextArchivedAt =
     patch.archivedAt !== undefined ? patch.archivedAt : (existing.archivedAt ?? null);
+  const rev = nextSyncRev();
   db.prepare(
-    'UPDATE coach_chat_sessions SET title = ?, updated_at = ?, archived_at = ? WHERE id = ?'
-  ).run(nextTitle, nextUpdatedAt, nextArchivedAt, id);
+    'UPDATE coach_chat_sessions SET title = ?, updated_at = ?, archived_at = ?, sync_rev = ? WHERE id = ?'
+  ).run(nextTitle, nextUpdatedAt, nextArchivedAt, rev, id);
   // Putting a chat away settles it: nothing would lead to its unread reply any more.
   if (patch.archivedAt) setCoachChatSessionUnread(id, false);
   return getCoachChatSessionById(id);
@@ -4122,14 +4892,29 @@ export function updateCoachChatSession(
 
 /** Leaves `updated_at` alone: reading a chat doesn't move it in the list. */
 export function setCoachChatSessionUnread(id: string, unread: boolean): void {
-  db.prepare('UPDATE coach_chat_sessions SET unread = ? WHERE id = ?').run(unread ? 1 : 0, id);
+  const rev = nextSyncRev();
+  db.prepare('UPDATE coach_chat_sessions SET unread = ?, sync_rev = ? WHERE id = ?').run(
+    unread ? 1 : 0,
+    rev,
+    id
+  );
 }
 
 export function deleteCoachChatSession(id: string): boolean {
   return withTransaction(() => {
+    const messageIds = (
+      db
+        .prepare('SELECT id FROM coach_chat_messages WHERE session_id = ?')
+        .all(id) as unknown as Array<{ id: string }>
+    ).map((r) => r.id);
     db.prepare('UPDATE run_notes SET session_id = NULL WHERE session_id = ?').run(id);
     db.prepare('DELETE FROM coach_chat_messages WHERE session_id = ?').run(id);
     const res = db.prepare('DELETE FROM coach_chat_sessions WHERE id = ?').run(id);
+    if (res.changes > 0) {
+      const nowIso = new Date().toISOString();
+      for (const msgId of messageIds) recordSyncTombstone('coach_chat_message', msgId, nowIso);
+      recordSyncTombstone('coach_chat_session', id, nowIso);
+    }
     return res.changes > 0;
   });
 }
@@ -4180,10 +4965,11 @@ export function listCoachChatMessages(sessionId: string): CoachChatMessage[] {
 }
 
 export function appendCoachChatMessage(message: CoachChatMessage): CoachChatMessage {
+  const rev = nextSyncRev();
   db.prepare(
     `INSERT INTO coach_chat_messages (
-      id, session_id, role, content, created_at, model_used, generator_mode, report_id, actions_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      id, session_id, role, content, created_at, model_used, generator_mode, report_id, actions_json, sync_rev
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     message.id,
     message.sessionId ?? null,
@@ -4193,12 +4979,14 @@ export function appendCoachChatMessage(message: CoachChatMessage): CoachChatMess
     message.modelUsed ?? null,
     message.generatorMode ?? null,
     message.reportId ?? null,
-    message.actions ? JSON.stringify(message.actions) : null
+    message.actions ? JSON.stringify(message.actions) : null,
+    rev
   );
+  clearSyncTombstone('coach_chat_message', message.id);
   if (message.sessionId) {
     db.prepare(
-      'UPDATE coach_chat_sessions SET updated_at = ?, archived_at = NULL WHERE id = ?'
-    ).run(message.createdAt, message.sessionId);
+      'UPDATE coach_chat_sessions SET updated_at = ?, archived_at = NULL, sync_rev = ? WHERE id = ?'
+    ).run(message.createdAt, rev, message.sessionId);
   }
   return message;
 }
@@ -4214,9 +5002,10 @@ export function updateCoachChatMessageActions(
   id: string,
   actions: CoachChatActions | undefined
 ): CoachChatMessage | null {
+  const rev = nextSyncRev();
   const res = db
-    .prepare('UPDATE coach_chat_messages SET actions_json = ? WHERE id = ?')
-    .run(actions ? JSON.stringify(actions) : null, id);
+    .prepare('UPDATE coach_chat_messages SET actions_json = ?, sync_rev = ? WHERE id = ?')
+    .run(actions ? JSON.stringify(actions) : null, rev, id);
   if (res.changes === 0) return null;
   return getCoachChatMessageById(id);
 }
@@ -4764,7 +5553,7 @@ export function recordApnsDeliveryResult(id: string, result: { ok: boolean; erro
 
 /**
  * Permanently deletes all user training data (synced runs & corrections, weekly plans & reviews,
- * roadmaps & assessments, coach notes/memories, chat sessions & messages, races, courses,
+ * roadmaps & assessments, coach notes/memories, chat sessions & messages, races, courses, saved workouts,
  * live runs cache, and scheduler run logs) while preserving connections, settings, and auth sessions.
  */
 export function deleteAllUserData(): DeletedDataCounts {
@@ -4786,9 +5575,14 @@ export function deleteAllUserData(): DeletedDataCounts {
     const runShoes = Number(db.prepare('DELETE FROM run_shoes').run().changes) || 0;
     const shoes = Number(db.prepare('DELETE FROM shoes').run().changes) || 0;
     const courses = Number(db.prepare('DELETE FROM courses').run().changes) || 0;
+    const savedWorkouts = Number(db.prepare('DELETE FROM saved_workouts').run().changes) || 0;
 
     deleteAllShoeImageFiles();
 
+    db.prepare('DELETE FROM planned_workouts').run();
+    db.prepare('DELETE FROM workout_matches').run();
+    db.prepare('DELETE FROM blobs').run();
+    db.prepare('DELETE FROM sync_tombstones').run();
     db.prepare('DELETE FROM vdot_history').run();
     db.prepare('DELETE FROM coach_runs').run();
     db.prepare('DELETE FROM decision_cache').run();
@@ -4800,6 +5594,10 @@ export function deleteAllUserData(): DeletedDataCounts {
     forgetGarminSyncState();
     // Reset workout reminder dedup markers so fresh plans can notify again
     db.prepare("DELETE FROM kv_store WHERE key LIKE 'push_workout_sent:%'").run();
+    // Mark a sync reset epoch so paired local-first clients wipe and resync cleanly.
+    const resetRev = nextSyncRev();
+    setSyncMeta('sync_reset_epoch', String(getSyncResetEpoch() + 1));
+    setSyncMeta('sync_reset_rev', String(resetRev));
 
     return {
       syncedRuns,
@@ -4818,6 +5616,480 @@ export function deleteAllUserData(): DeletedDataCounts {
       shoes,
       runShoes,
       courses,
+      savedWorkouts,
     };
   });
+}
+
+// ---------------------------------------------------------------------------
+// Normalized Planned Workouts, Content-Addressed Blobs & Delta Sync Helpers
+// ---------------------------------------------------------------------------
+
+interface PlannedWorkoutRow {
+  id: string;
+  date: string;
+  report_id: string | null;
+  data_source: DataSourceMode;
+  origin: 'manual' | 'coach';
+  workout_json: string;
+  created_at: string;
+  updated_at: string;
+  sync_rev: number;
+}
+
+function rowToSyncPlannedWorkout(row: PlannedWorkoutRow, todayIso: string): SyncPlannedWorkout {
+  const parsed = JSON.parse(row.workout_json) as PlannedWorkout;
+  return {
+    id: row.id,
+    date: row.date,
+    reportId: row.report_id,
+    dataSource: row.data_source,
+    origin: row.origin === 'coach' ? 'coach' : 'manual',
+    workout: normalizeStoredWorkout(parsed, todayIso),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    syncRev: row.sync_rev,
+  };
+}
+
+export function listPlannedWorkouts(options?: {
+  dataSource?: DataSourceMode;
+  sinceRev?: number;
+}): SyncPlannedWorkout[] {
+  const clauses: string[] = [];
+  const params: Array<string | number> = [];
+  if (options?.dataSource) {
+    clauses.push(`data_source IN (${historySourcePlaceholders(options.dataSource)})`);
+    params.push(...historySourcesFor(options.dataSource));
+  } else if (!isDemoDataAvailable()) {
+    clauses.push("data_source != 'demo'");
+  }
+  if (typeof options?.sinceRev === 'number') {
+    clauses.push('sync_rev > ?');
+    params.push(options.sinceRev);
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  const rows = db
+    .prepare(`SELECT * FROM planned_workouts ${where} ORDER BY date ASC, id ASC`)
+    .all(...params) as unknown as PlannedWorkoutRow[];
+  const todayIso = getLocalTodayIso(getScheduleConfig().timezone);
+  return rows.map((row) => rowToSyncPlannedWorkout(row, todayIso));
+}
+
+export function getPlannedWorkoutById(id: string): SyncPlannedWorkout | null {
+  const row = db
+    .prepare('SELECT * FROM planned_workouts WHERE id = ?')
+    .get(id) as unknown as PlannedWorkoutRow | undefined;
+  if (!row) return null;
+  return rowToSyncPlannedWorkout(row, getLocalTodayIso(getScheduleConfig().timezone));
+}
+
+export function upsertPlannedWorkoutDirect(item: SyncPlannedWorkout): SyncPlannedWorkout {
+  const rev = nextSyncRev();
+  const updatedAt = item.updatedAt || new Date().toISOString();
+  const createdAt = item.createdAt || updatedAt;
+  writePlannedWorkoutRow(item.workout, {
+    // Swift leaves out what is nil.
+    reportId: item.reportId ?? null,
+    dataSource: item.dataSource,
+    origin: item.origin,
+    createdAt,
+    updatedAt,
+    syncRev: rev,
+  });
+  return { ...item, createdAt, updatedAt, syncRev: rev };
+}
+
+export function deletePlannedWorkoutDirect(id: string, deletedAt = new Date().toISOString()): boolean {
+  return withTransaction(() => {
+    db.prepare('DELETE FROM workout_matches WHERE planned_workout_id = ?').run(id);
+    const res = db.prepare('DELETE FROM planned_workouts WHERE id = ?').run(id);
+    if (res.changes > 0) {
+      recordSyncTombstone('planned_workout', id, deletedAt);
+      return true;
+    }
+    return false;
+  });
+}
+
+export interface StoredBlobRecord {
+  hash: string;
+  mime: string;
+  sizeBytes: number;
+  filename: string;
+  createdAt: string;
+}
+
+export function upsertBlobRecord(record: StoredBlobRecord): void {
+  db.prepare(
+    `INSERT INTO blobs (hash, mime, size_bytes, filename, created_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(hash) DO UPDATE SET
+       mime = excluded.mime,
+       size_bytes = excluded.size_bytes,
+       filename = excluded.filename`
+  ).run(record.hash, record.mime, record.sizeBytes, record.filename, record.createdAt);
+}
+
+export function getBlobRecord(hash: string): StoredBlobRecord | null {
+  const row = db.prepare('SELECT * FROM blobs WHERE hash = ?').get(hash) as unknown as
+    | { hash: string; mime: string; size_bytes: number; filename: string; created_at: string }
+    | undefined;
+  if (!row) return null;
+  return {
+    hash: row.hash,
+    mime: row.mime,
+    sizeBytes: row.size_bytes,
+    filename: row.filename,
+    createdAt: row.created_at,
+  };
+}
+
+export function listShoesByImageHash(hash: string): Array<{ id: string; imageFilename: string | null }> {
+  const rows = db
+    .prepare('SELECT id, image_filename FROM shoes WHERE image_hash = ?')
+    .all(hash) as unknown as Array<{ id: string; image_filename: string | null }>;
+  return rows.map((r) => ({ id: r.id, imageFilename: r.image_filename }));
+}
+
+export function linkShoeToBlobHash(
+  shoeId: string,
+  meta: { hash: string; filename: string; mime: string; updatedAt: string }
+): void {
+  const rev = nextSyncRev();
+  db.prepare(
+    `UPDATE shoes
+     SET image_filename = ?, image_mime = ?, image_updated_at = ?, image_hash = ?, sync_rev = ?
+     WHERE id = ?`
+  ).run(meta.filename, meta.mime, meta.updatedAt, meta.hash, rev, shoeId);
+}
+
+export function listSyncTombstonesSince(cursor: number): SyncTombstone[] {
+  const rows = db
+    .prepare('SELECT entity_type, entity_id, deleted_at, sync_rev FROM sync_tombstones WHERE sync_rev > ? ORDER BY sync_rev ASC')
+    .all(cursor) as unknown as Array<{
+    entity_type: SyncEntityType;
+    entity_id: string;
+    deleted_at: string;
+    sync_rev: number;
+  }>;
+  return rows.map((r) => ({
+    entityType: r.entity_type,
+    entityId: r.entity_id,
+    deletedAt: r.deleted_at,
+    syncRev: r.sync_rev,
+  }));
+}
+
+export function listSavedWorkoutsSince(cursor: number): SavedWorkout[] {
+  const rows = db
+    .prepare('SELECT * FROM saved_workouts WHERE sync_rev > ? ORDER BY COALESCE(last_used_at, updated_at) DESC, id ASC')
+    .all(cursor) as unknown as SavedWorkoutRow[];
+  return rows.map((row) => ({
+    id: row.id,
+    workout: JSON.parse(row.workout_json) as WorkoutTemplate,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    ...(row.last_used_at ? { lastUsedAt: row.last_used_at } : {}),
+  }));
+}
+
+export function listShoesSince(cursor: number): Shoe[] {
+  const rows = db
+    .prepare('SELECT * FROM shoes WHERE sync_rev > ? ORDER BY sort_order ASC, created_at ASC')
+    .all(cursor) as unknown as ShoeRow[];
+  return rows.map(rowToShoe);
+}
+
+export function listCoursesSince(cursor: number): MeasuredCourse[] {
+  const rows = db
+    .prepare('SELECT * FROM courses WHERE sync_rev > ? ORDER BY name COLLATE NOCASE ASC')
+    .all(cursor) as unknown as CourseRow[];
+  return rows.map(rowToCourse);
+}
+
+export function listRacesSince(cursor: number): RaceEvent[] {
+  const rows = db
+    .prepare('SELECT * FROM races WHERE sync_rev > ? ORDER BY date ASC')
+    .all(cursor) as unknown as RaceRow[];
+  return rows.map(rowToRace);
+}
+
+export function listVdotHistorySince(cursor: number): VdotHistoryEntry[] {
+  const rows = db
+    .prepare('SELECT * FROM vdot_history WHERE sync_rev > ? ORDER BY recorded_at DESC, seq DESC')
+    .all(cursor) as unknown as VdotHistoryRow[];
+  return rows.map(rowToVdotHistoryEntry);
+}
+
+export function listRunShoeAssignmentsSince(cursor: number): RunShoeAssignment[] {
+  const rows = db
+    .prepare('SELECT run_id, shoe_id, assigned_at FROM run_shoes WHERE sync_rev > ?')
+    .all(cursor) as unknown as Array<{ run_id: string; shoe_id: string; assigned_at: string }>;
+  return rows.map((r) => ({ runId: r.run_id, shoeId: r.shoe_id, assignedAt: r.assigned_at }));
+}
+
+export function listRunNotesSince(cursor: number): RunNote[] {
+  const rows = db
+    .prepare('SELECT * FROM run_notes WHERE sync_rev > ? ORDER BY created_at ASC')
+    .all(cursor) as unknown as RunNoteRow[];
+  return rows.map(rowToRunNote);
+}
+
+export function listRunCorrectionsSince(cursor: number): RunCorrection[] {
+  const rows = db
+    .prepare('SELECT * FROM run_corrections WHERE sync_rev > ? ORDER BY updated_at DESC')
+    .all(cursor) as unknown as RunCorrectionRow[];
+  return rows.map(rowToRunCorrection);
+}
+
+export function listSyncWeeklyReviewsSince(cursor: number): SyncWeeklyReview[] {
+  const demoFilter = isDemoDataAvailable() ? '' : "AND data_source != 'demo'";
+  const rows = db
+    .prepare(
+      `SELECT *, COALESCE(unread, 0) AS unread_flag FROM weekly_reports
+       WHERE sync_rev > ? AND generator_mode != 'manual' ${demoFilter}
+       ORDER BY created_at DESC`
+    )
+    .all(cursor) as unknown as Array<ReportRow & { unread_flag: number; sync_rev: number }>;
+  return rows.map((row) => {
+    const analysis = JSON.parse(row.analysis_json) as WeeklyReviewAnalysis;
+    return {
+      id: row.id,
+      createdAt: row.created_at,
+      ...(row.amended_at ? { amendedAt: row.amended_at } : {}),
+      ...(row.assessment_id ? { assessmentId: row.assessment_id } : {}),
+      weekStartDate: row.week_start_date,
+      weekEndDate: row.week_end_date,
+      planStartDate: row.plan_start_date,
+      planEndDate: row.plan_end_date,
+      dataSource: row.data_source,
+      generatorMode: row.generator_mode,
+      modelUsed: row.model_used,
+      triggerType: row.trigger_type,
+      runsCount: row.runs_count,
+      totalDistanceKm: row.total_distance_km,
+      totalMovingSeconds: row.total_moving_seconds,
+      totalElevationMeters: row.total_elevation_meters,
+      avgHeartrate: row.avg_heartrate,
+      reviewMarkdown: analysis.reviewMarkdown ?? '',
+      ...(analysis.nextWeekTargetDistanceKm !== undefined
+        ? { nextWeekTargetDistanceKm: analysis.nextWeekTargetDistanceKm }
+        : {}),
+      ...(analysis.nextWeekTargetMinutes !== undefined
+        ? { nextWeekTargetMinutes: analysis.nextWeekTargetMinutes }
+        : {}),
+      ...(analysis.followUpQuestions ? { followUpQuestions: analysis.followUpQuestions } : {}),
+      ...(row.plan_vdot_json ? { planVdot: JSON.parse(row.plan_vdot_json) as VdotRecord | null } : {}),
+      unread: Boolean(row.unread_flag),
+      syncRev: row.sync_rev,
+    };
+  });
+}
+
+export function listAssessmentsSince(cursor: number): Array<AssessmentRecord & { unread?: boolean }> {
+  const demoFilter = isDemoDataAvailable() ? '' : "AND data_source != 'demo'";
+  const rows = db
+    .prepare(
+      `SELECT *, COALESCE(unread, 0) AS unread_flag FROM assessments
+       WHERE sync_rev > ? ${demoFilter} ORDER BY created_at DESC`
+    )
+    .all(cursor) as unknown as Array<AssessmentRow & { unread_flag: number }>;
+  return rows.map((row) => ({
+    ...rowToAssessment(row),
+    unread: Boolean(row.unread_flag),
+  }));
+}
+
+export function listRoadmapsSince(cursor: number): MacrocycleRoadmap[] {
+  const demoFilter = isDemoDataAvailable() ? '' : "AND data_source != 'demo'";
+  const rows = db
+    .prepare(`SELECT * FROM roadmaps WHERE sync_rev > ? ${demoFilter} ORDER BY end_date DESC, created_at DESC`)
+    .all(cursor) as unknown as RoadmapRow[];
+  return rows.map(rowToRoadmap);
+}
+
+export function listCoachMemoriesSince(cursor: number): CoachMemory[] {
+  const rows = db
+    .prepare('SELECT * FROM coach_memories WHERE sync_rev > ? ORDER BY updated_at DESC')
+    .all(cursor) as unknown as CoachMemoryRow[];
+  return rows.map(rowToCoachMemory);
+}
+
+export function listCoachChatSessionsSince(cursor: number): CoachChatSession[] {
+  const rows = db
+    .prepare(`${COACH_CHAT_SESSION_SELECT} WHERE s.sync_rev > ? ORDER BY s.updated_at DESC`)
+    .all(cursor) as unknown as CoachChatSessionRow[];
+  return rows.map(rowToCoachChatSession);
+}
+
+export function listCoachChatMessagesSince(cursor: number): CoachChatMessage[] {
+  const rows = db
+    .prepare('SELECT * FROM coach_chat_messages WHERE sync_rev > ? ORDER BY created_at ASC')
+    .all(cursor) as unknown as CoachChatMessageRow[];
+  return rows.map(rowToCoachChatMessage);
+}
+
+export function listSyncedRunsSince(cursor: number): SyncedRun[] {
+  const demoFilter = isDemoDataAvailable() ? '' : "AND source != 'demo'";
+  const rows = db
+    .prepare(`SELECT * FROM synced_runs WHERE sync_rev > ? ${demoFilter} ORDER BY start_date DESC`)
+    .all(cursor) as unknown as SyncedRunRow[];
+  const runs: SyncedRun[] = [];
+  for (const row of rows) {
+    try {
+      runs.push(JSON.parse(row.run_json) as SyncedRun);
+    } catch {
+      // skip malformed
+    }
+  }
+  return runs;
+}
+
+/** Lightweight non-run health workouts (strips raw 1 Hz time series for compact sync). */
+export function listOtherHealthWorkoutsSince(
+  cursor: number
+): Array<{ source: 'apple_health' | 'garmin'; workout: HealthWorkoutUpload; updatedAt: string }> {
+  const rows = db
+    .prepare('SELECT source, workout_json, updated_at FROM health_workouts WHERE is_run = 0 AND sync_rev > ? ORDER BY start_date DESC')
+    .all(cursor) as unknown as Array<{ source: 'apple_health' | 'garmin'; workout_json: string; updated_at: string }>;
+  const out: Array<{ source: 'apple_health' | 'garmin'; workout: HealthWorkoutUpload; updatedAt: string }> = [];
+  for (const row of rows) {
+    try {
+      const parsed = JSON.parse(row.workout_json) as HealthWorkoutUpload;
+      const { series: _series, ...summary } = parsed;
+      out.push({ source: row.source, workout: summary, updatedAt: row.updated_at });
+    } catch {
+      // skip malformed
+    }
+  }
+  return out;
+}
+
+export function listDailyMetricsSince(
+  cursor: number
+): Array<{ source: 'apple_health' | 'garmin'; metrics: HealthDailyMetrics; updatedAt: string }> {
+  const rows = db
+    .prepare('SELECT source, metrics_json, updated_at FROM health_daily_metrics WHERE sync_rev > ? ORDER BY date ASC')
+    .all(cursor) as unknown as Array<{ source: 'apple_health' | 'garmin'; metrics_json: string; updated_at: string }>;
+  const out: Array<{ source: 'apple_health' | 'garmin'; metrics: HealthDailyMetrics; updatedAt: string }> = [];
+  for (const row of rows) {
+    try {
+      out.push({
+        source: row.source,
+        metrics: JSON.parse(row.metrics_json) as HealthDailyMetrics,
+        updatedAt: row.updated_at,
+      });
+    } catch {
+      // skip malformed
+    }
+  }
+  return out;
+}
+
+export function upsertVdotEntryFromSync(entry: VdotHistoryEntry): boolean {
+  const existing = db
+    .prepare('SELECT id FROM vdot_history WHERE id = ?')
+    .get(entry.id) as { id: string } | undefined;
+  if (existing) return false;
+  const rev = nextSyncRev();
+  db.prepare(
+    `INSERT INTO vdot_history (id, recorded_at, set_by, value, source, detail, effort_date, run_id, sync_rev)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    entry.id,
+    entry.recordedAt,
+    entry.setBy,
+    entry.value ?? null,
+    entry.source ?? null,
+    entry.detail ?? null,
+    entry.effortDate ?? null,
+    entry.runId ?? null,
+    rev
+  );
+  clearSyncTombstone('vdot_entry', entry.id);
+  return true;
+}
+
+export function upsertShoeFromSync(shoe: Shoe): boolean {
+  const existing = db.prepare('SELECT * FROM shoes WHERE id = ?').get(shoe.id) as unknown as
+    | ShoeRow
+    | undefined;
+  if (existing && existing.updated_at >= shoe.updatedAt) {
+    return false;
+  }
+  const rev = nextSyncRev();
+  if (existing) {
+    // A phone that removed the photo says when. One that just hasn't seen this photo doesn't.
+    const removedAt = shoe.hasImage === false && !shoe.imageHash ? shoe.imageUpdatedAt : undefined;
+    if (removedAt && removedAt > (existing.image_updated_at ?? '')) {
+      db.prepare(
+        'UPDATE shoes SET image_filename = NULL, image_mime = NULL, image_updated_at = NULL, image_hash = NULL WHERE id = ?'
+      ).run(shoe.id);
+    }
+    db.prepare(
+      `UPDATE shoes
+       SET name = ?, brand = ?, initial_distance_meters = ?, max_distance_meters = ?,
+           is_default = 0, retired = ?, retired_at = ?, notes = ?, accent_color = ?,
+           sort_order = ?, image_hash = COALESCE(?, image_hash), updated_at = ?, sync_rev = ?
+       WHERE id = ?`
+    ).run(
+      shoe.name.slice(0, 80),
+      shoe.brand?.slice(0, 60) ?? null,
+      Math.max(0, shoe.initialDistanceMeters ?? 0),
+      shoe.maxDistanceMeters ?? null,
+      shoe.retired ? 1 : 0,
+      shoe.retired ? (shoe.retiredAt ?? shoe.updatedAt) : null,
+      shoe.notes?.slice(0, 500) ?? null,
+      shoe.accentColor ?? null,
+      shoe.sortOrder ?? existing.sort_order ?? 0,
+      shoe.imageHash ?? null,
+      shoe.updatedAt,
+      rev,
+      shoe.id
+    );
+  } else {
+    db.prepare(
+      `INSERT INTO shoes (
+         id, name, brand, initial_distance_meters, max_distance_meters,
+         is_default, retired, retired_at, image_filename, image_mime, image_updated_at, image_hash,
+         notes, accent_color, sort_order, created_at, updated_at, sync_rev
+       ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      shoe.id,
+      shoe.name.slice(0, 80),
+      shoe.brand?.slice(0, 60) ?? null,
+      Math.max(0, shoe.initialDistanceMeters ?? 0),
+      shoe.maxDistanceMeters ?? null,
+      shoe.retired ? 1 : 0,
+      shoe.retired ? (shoe.retiredAt ?? shoe.updatedAt) : null,
+      shoe.imageHash ?? null,
+      shoe.notes?.slice(0, 500) ?? null,
+      shoe.accentColor ?? null,
+      shoe.sortOrder ?? 0,
+      shoe.createdAt || shoe.updatedAt,
+      shoe.updatedAt,
+      rev
+    );
+  }
+  clearSyncTombstone('shoe', shoe.id);
+  return true;
+}
+
+export function upsertRunShoeFromSync(assignment: RunShoeAssignment): boolean {
+  const existing = db
+    .prepare('SELECT assigned_at FROM run_shoes WHERE run_id = ?')
+    .get(assignment.runId) as { assigned_at: string } | undefined;
+  if (existing && existing.assigned_at >= assignment.assignedAt) return false;
+  const rev = nextSyncRev();
+  db.prepare(
+    `INSERT INTO run_shoes (run_id, shoe_id, assigned_at, sync_rev)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(run_id) DO UPDATE SET
+       shoe_id = excluded.shoe_id,
+       assigned_at = excluded.assigned_at,
+       sync_rev = excluded.sync_rev`
+  ).run(assignment.runId, assignment.shoeId, assignment.assignedAt, rev);
+  clearSyncTombstone('run_shoe', assignment.runId);
+  return true;
 }

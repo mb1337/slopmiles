@@ -20,6 +20,24 @@
 			</array>
 		</dict>
 	</array>
+	<!-- Workouts are shared as JSON files, which open here from Messages, Mail and Files. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>SlopMiles Workout</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.json</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<false/>
 	<!-- How Siri may hear the app's name. -->
 	<key>INAlternativeAppNames</key>
 	<array>
@@ -37,6 +55,10 @@
 	<!-- The workout on Apple Watch, on the Lock Screen and in the Dynamic Island. -->
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

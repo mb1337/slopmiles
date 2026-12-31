@@ -1,0 +1,228 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, beforeEach, describe, it } from 'node:test';
+import type { PlannedWorkout, WeeklyReportRecord, WorkoutTemplate } from '../shared/types.js';
+import { readWorkoutFile, WorkoutFileError, writeWorkoutFile } from '../shared/workoutFiles.js';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-plan-editing-test-'));
+process.env.DATA_DIR = tmpDir;
+
+const db = await import('../server/db.js');
+const { trainingRoutes, TrainingRequestError } = await import('../server/trainingRoutes.js');
+const { addDaysIso, getWeekStartDow, getWeekStartForDate } = await import('../shared/trainingWeeks.js');
+const { getLocalDateIso } = await import('../shared/workoutUtils.js');
+
+after(() => {
+  db.closeDb();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+let nextId = 0;
+const routes = trainingRoutes({ newId: () => `id-${++nextId}` });
+const changeDays = async (...days: unknown[]): Promise<WeeklyReportRecord[]> => {
+  const route = routes.find(({ method, path: p }) => method === 'put' && p === '/api/plan-days');
+  assert.ok(route);
+  const { body } = await route.handle({ params: {}, query: {}, body: { days } });
+  return (body as { reports: WeeklyReportRecord[] }).reports;
+};
+const rejects = (message: RegExp, ...days: unknown[]) =>
+  assert.rejects(
+    changeDays(...days),
+    (err) => err instanceof TrainingRequestError && err.status === 400 && message.test(err.message)
+  );
+
+const TIMEZONE = 'America/New_York';
+const today = getLocalDateIso(new Date(), TIMEZONE);
+const week = getWeekStartForDate(addDaysIso(today, 7), getWeekStartDow(0));
+const [mon, tue, wed, thu] = [0, 1, 2, 3].map((n) => addDaysIso(week, n));
+
+const easy: WorkoutTemplate = { title: 'Easy 40', workoutType: 'easy', targetDurationMinutes: 40 };
+const long: WorkoutTemplate = { title: 'Long', workoutType: 'long', targetDurationMinutes: 90 };
+const lift: WorkoutTemplate = {
+  title: 'Lift',
+  workoutType: 'strength',
+  strengthStructure: { blocks: [{ repeat: 3, steps: [{ purpose: 'work', name: 'Squat', reps: '8' }] }] },
+};
+
+const planned = (id: string, date: string, extra: Partial<PlannedWorkout> = {}): PlannedWorkout => ({
+  id,
+  date,
+  dayOfWeek: '',
+  title: id,
+  workoutType: 'easy',
+  targetDistanceKm: 0,
+  targetDurationMinutes: 45,
+  targetPaceDescription: '',
+  targetHrZone: '',
+  details: 'Relaxed',
+  rationale: 'Because',
+  ...extra,
+});
+
+function saveCoachPlan(id: string, plan: PlannedWorkout[], createdAt = new Date().toISOString()) {
+  db.saveWeeklyReport({
+    id,
+    createdAt,
+    weekStartDate: addDaysIso(plan[0].date, -7),
+    weekEndDate: addDaysIso(plan[0].date, -1),
+    planStartDate: plan[0].date,
+    planEndDate: plan[plan.length - 1].date,
+    dataSource: 'apple_health',
+    generatorMode: 'codex_cli',
+    modelUsed: 'm',
+    triggerType: 'scheduled',
+    runsCount: 0,
+    totalDistanceKm: 0,
+    totalMovingSeconds: 0,
+    totalElevationMeters: 0,
+    avgHeartrate: null,
+    runsSnapshot: [],
+    analysis: { reviewMarkdown: 'Good week', nextWeekTargetMinutes: 300, plan },
+  });
+}
+
+describe('planning by hand', () => {
+  beforeEach(() => {
+    db.deleteAllUserData();
+    db.saveScheduleConfig({ timezone: TIMEZONE, dayOfWeek: 0 });
+    db.saveDataSource('apple_health');
+  });
+
+  it('builds a week, moves and swaps days, and ends with nothing when it is cleared', async () => {
+    let [report, ...others] = await changeDays({ date: mon, workout: easy }, { date: wed, workout: long });
+    assert.equal(others.length, 0);
+    assert.equal(report.generatorMode, 'manual');
+    assert.deepEqual([report.planStartDate, report.planEndDate], [week, addDaysIso(week, 6)]);
+    const [first, second] = report.analysis.plan;
+    db.updateWorkoutCompletion(report.id, first.id, { athleteNotes: 'With Sam' });
+
+    // Two days trade places, keeping their identity and notes.
+    [report] = await changeDays({ date: mon, from: wed }, { date: wed, from: mon });
+    assert.deepEqual(
+      report.analysis.plan.map((w) => [w.date, w.id, w.athleteNotes]),
+      [
+        [mon, second.id, undefined],
+        [wed, first.id, 'With Sam'],
+      ]
+    );
+    // A copy is a workout of its own.
+    [report] = await changeDays({ date: thu, from: wed });
+    const copy = report.analysis.plan.find((w) => w.date === thu);
+    assert.equal(copy?.title, 'Easy 40');
+    assert.notEqual(copy?.id, first.id);
+    assert.equal(copy?.athleteNotes, undefined);
+
+    // Copying a standalone structured strength workout keeps its exercises and strips completion.
+    [report] = await changeDays({ date: mon, workout: lift });
+    const origStrength = report.analysis.plan.find((w) => w.date === mon)!;
+    db.updateWorkoutCompletion(report.id, origStrength.id, { completed: true });
+    [report] = await changeDays({ date: tue, from: mon });
+    const copiedStrength = report.analysis.plan.find((w) => w.date === tue);
+    assert.equal(copiedStrength?.workoutType, 'strength');
+    assert.deepEqual(copiedStrength?.strengthStructure, lift.strengthStructure);
+    assert.notEqual(copiedStrength?.id, origStrength.id);
+    assert.equal(copiedStrength?.completed, undefined);
+
+    // Adding strength to a completed run while copying it elsewhere never duplicates ID or completion,
+    // and copying one cleared day to two targets gives each its own ID.
+    [report] = await changeDays({ date: wed, workout: easy }, { date: thu, clear: true });
+    const wedRun = report.analysis.plan.find((w) => w.date === wed)!;
+    db.updateWorkoutCompletion(report.id, wedRun.id, { completed: true });
+    [report] = await changeDays(
+      { date: wed, strength: lift },
+      { date: thu, from: wed }
+    );
+    const wedAfter = report.analysis.plan.find((w) => w.date === wed)!;
+    const thuAfter = report.analysis.plan.find((w) => w.date === thu)!;
+    assert.equal(wedAfter.id, wedRun.id);
+    assert.notEqual(thuAfter.id, wedRun.id);
+    assert.equal(thuAfter.completed, undefined);
+
+    const fri = addDaysIso(mon, 4);
+    [report] = await changeDays(
+      { date: thu, clear: true },
+      { date: fri, from: thu },
+      { date: addDaysIso(mon, 5), from: thu }
+    );
+    const dupA = report.analysis.plan.find((w) => w.date === fri)!;
+    const dupB = report.analysis.plan.find((w) => w.date === addDaysIso(mon, 5))!;
+    assert.notEqual(dupA.id, dupB.id);
+
+    assert.deepEqual(
+      await changeDays(
+        ...[tue, fri, addDaysIso(mon, 5)].map((date) => ({ date, clear: true }))
+      ).then((reports) => reports[0]?.analysis.plan.map((w) => w.date)),
+      [mon, wed]
+    );
+  });
+
+  it('keeps strength next to a run, whichever comes first', async () => {
+    let [report] = await changeDays({ date: mon, workout: lift });
+    [report] = await changeDays({ date: mon, workout: easy });
+    assert.equal(report.analysis.plan[0].workoutType, 'easy');
+    assert.equal(report.analysis.plan[0].strengthAddon, 'Lift');
+    assert.ok(report.analysis.plan[0].strengthStructure);
+    [report] = await changeDays({ date: mon, workout: null });
+    assert.equal(report.analysis.plan[0].workoutType, 'strength');
+    [report] = await changeDays({ date: tue, workout: easy, strength: lift });
+    [report] = await changeDays({ date: tue, strength: null });
+    const day = report.analysis.plan.find((w) => w.date === tue);
+    assert.deepEqual([day?.title, day?.strengthAddon, day?.strengthStructure], ['Easy 40', '', undefined]);
+  });
+
+  it("changes the coach's plan in place, and an older plan never shows through a cleared day", async () => {
+    saveCoachPlan('old', [planned('old-tue', tue)], '2026-01-01T00:00:00.000Z');
+    saveCoachPlan('coach', [planned('c-tue', tue), planned('c-wed', wed)]);
+    // The coach's plan begins on Tuesday; Monday joins it, so no second plan hides it.
+    let reports = await changeDays({ date: mon, workout: easy }, { date: tue, clear: true });
+    assert.deepEqual(reports.map((r) => r.id).sort(), ['coach', 'old']);
+    const coach = reports.find((r) => r.id === 'coach');
+    assert.deepEqual(coach?.analysis.plan.map((w) => w.date), [mon, wed]);
+    assert.equal(coach?.analysis.reviewMarkdown, 'Good week');
+    assert.equal(coach?.analysis.nextWeekTargetMinutes, undefined);
+    assert.deepEqual(reports.find((r) => r.id === 'old')?.analysis.plan, []);
+
+    reports = await changeDays({ date: wed, workout: { ...easy, title: 'Shorter' }, editing: 'c-wed' });
+    const edited = reports.find((r) => r.id === 'coach')?.analysis.plan.find((w) => w.date === wed);
+    assert.deepEqual([edited?.id, edited?.title, edited?.rationale], ['c-wed', 'Shorter', '']);
+  });
+
+  it('changes nothing when one of the days is wrong', async () => {
+    const before = await changeDays({ date: mon, workout: easy });
+    await rejects(/over/, { date: tue, workout: easy }, { date: addDaysIso(today, -1), workout: easy });
+    await rejects(/only once/, { date: tue, workout: easy }, { date: tue, clear: true });
+    await rejects(/date/, { date: '2026-02-31', workout: easy });
+    await rejects(/title/, { date: tue, workout: { workoutType: 'easy' } });
+    await rejects(/strength workout/, { date: tue, workout: lift, strength: lift });
+    saveCoachPlan('done', [planned('done', wed, { completed: true, completionSource: 'synced_run' })]);
+    await rejects(/already done/, { date: tue, workout: easy }, { date: wed, from: mon });
+    assert.deepEqual(db.listWeeklyReports().filter((r) => r.id !== 'done'), before);
+  });
+
+  it('lets runs be checked off by hand only while none arrive', async () => {
+    const [report] = await changeDays({ date: mon, workout: easy }, { date: tue, workout: easy });
+    const [first, second] = report.analysis.plan;
+    const check = (id: string, completed: boolean) =>
+      db.updateWorkoutCompletion(report.id, id, { completed })?.analysis.plan.find((w) => w.id === id)?.completed;
+    assert.equal(check(first.id, true), true);
+    db.upsertHealthDailyMetrics([{ date: today, steps: 1 }]);
+    assert.ok(!check(second.id, true));
+    assert.equal(check(first.id, false), false);
+  });
+});
+
+describe('workout files', () => {
+  // ios/SlopMilesTests reads the same cases, so a file means the same on the iPhone and on the web.
+  const cases = JSON.parse(
+    fs.readFileSync(new URL('./fixtures/workout-files/cases.json', import.meta.url), 'utf8')
+  ) as Array<{ name: string; file: unknown; reads: unknown }>;
+  for (const { name, file, reads } of cases) {
+    it(`${reads ? 'reads' : 'refuses'} ${name}`, () => {
+      const read = () => readWorkoutFile(JSON.stringify(file));
+      if (reads) assert.deepEqual(JSON.parse(writeWorkoutFile(read())), reads);
+      else assert.throws(read, WorkoutFileError);
+    });
+  }
+});

@@ -41,7 +41,7 @@ import {
   syncGarminInbound,
 } from '../server/services/garminSync.js';
 import { isHealthStrengthActivity } from '../shared/workoutUtils.js';
-import { syncMatchedRunsToReports } from '../server/services/reviewEngine.js';
+import { syncMatchedRunsToReports } from '../server/services/runSync.js';
 
 const NOW = new Date('2026-10-12T15:00:00.000Z');
 const daysLater = (days: number) => new Date(NOW.getTime() + days * 86_400_000);

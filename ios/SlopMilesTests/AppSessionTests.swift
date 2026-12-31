@@ -187,12 +187,115 @@ struct RunSourceTests {
     }
 }
 
+@Suite("Syncing with a server, and without one")
+struct SyncTransportTests {
+    private struct Sent: Decodable { var cursor: Int; var changes: SyncMutationBatch }
+
+    /// Apple Health and the watch stay on, or off, as they were on the server.
+    @Test func leavingAServerKeepsHealthAndWatchAsTheyWere() throws {
+        let name = "slopmiles-leave-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let folder = URL.temporaryDirectory.appending(path: name, directoryHint: .isDirectory)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let phone = APIClient.localBaseURL
+        let keys = { (url: URL) in ["appleHealth", "watchWorkouts"].map { "\($0).\(url.absoluteString).enabled" } }
+        for isOn in [true, false] {
+            let server = try #require(URL(string: "https://gone-\(isOn).test"))
+            defaults.set(server.absoluteString, forKey: "serverURL")
+            for key in keys(server) { defaults.set(isOn, forKey: key) }
+            for key in keys(phone) { defaults.set(!isOn, forKey: key) }
+            let store = LocalTrainingStore(db: LocalDatabase(folder: folder))
+            AppModel(defaults: defaults, localStore: store, sync: SyncCoordinator(store: store)).useWithoutServer()
+            #expect(keys(phone).allSatisfy { defaults.bool(forKey: $0) == isOn })
+        }
+    }
+
+    /// A server this device doesn't know gets everything, and one that can't be reached isn't connected to.
+    @Test func theFirstSyncWithAServerSendsEverything() async throws {
+        let folder = URL.temporaryDirectory.appending(path: "slopmiles-first-sync-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = LocalTrainingStore(db: LocalDatabase(folder: folder))
+        _ = try await store.createRace(RaceDraft(name: "Race", date: "2027-05-01"))
+        let deleted = try await store.createRace(RaceDraft(name: "Gone", date: "2027-06-01")).last
+        // As another server left it.
+        try await store.db.markSent(try await store.db.collectDirtyMutations())
+        try await store.db.setServerCursor(50)
+        try await store.db.setSyncMetaString("server_url", "https://other.test")
+        _ = try await store.deleteRace(id: #require(deleted).id)
+
+        let server = StubServer(host: "first-sync.test")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubProtocol.self]
+        let client = APIClient(baseURL: URL(string: "https://first-sync.test")!, token: "t", session: URLSession(configuration: configuration))
+        let route = "POST /api/sync"
+        server.fail(route, URLError(.timedOut))
+        let coordinator = SyncCoordinator(store: store)
+        await #expect(throws: APIError.self) { try await coordinator.transitionToServer(client: client) }
+        #expect(coordinator.transport == .none)
+        #expect(await coordinator.knowsServer(client) == false)
+
+        var answer = #"{"cursor":7,"serverTime":"","tombstones":[],"conflicts":[],"serverState":{"coachEnabled":true,"dataSource":"apple_health","garminConnected":false,"onboardingCompleted":true},"upserts":{"plannedWorkouts":[],"savedWorkouts":[],"shoes":[],"courses":[],"races":[],"vdotEntries":[],"runShoes":[],"runNotes":[],"runCorrections":[],"activityRuns":[],"activityOthers":[],"dailyMetrics":[],"weeklyReviews":[],"assessments":[],"roadmaps":[],"coachMemories":[],"coachChatSessions":[],"coachChatMessages":[]}}"#
+        server.set(route, answer)
+        let backend = ServerSyncBackend(store: store)
+        try await backend.sync(client: client, deviceId: nil)
+        var sent = try server.sent(route, as: Sent.self)
+        #expect(sent.cursor == 0)
+        #expect(sent.changes.races?.map(\.name) == ["Race"])
+        #expect(sent.changes.tombstones == nil)
+
+        try await backend.sync(client: client, deviceId: nil)
+        sent = try server.sent(route, as: Sent.self)
+        #expect(sent.cursor == 7)
+        #expect(sent.changes.isEmpty)
+
+        // The server started over with an empty database: retry drops old coach copies and sends no tombstones.
+        let staleReview = SyncWeeklyReview(
+            id: "old-coach-review", createdAt: "2026-12-01T00:00:00Z", amendedAt: nil, assessmentId: nil,
+            weekStartDate: "2026-11-23", weekEndDate: "2026-11-29", planStartDate: "2026-11-30", planEndDate: "2026-12-06",
+            dataSource: "apple_health", generatorMode: "codex", modelUsed: "test", triggerType: "manual",
+            runsCount: 0, totalDistanceKm: 0, totalMovingSeconds: 0, totalElevationMeters: 0, avgHeartrate: nil,
+            reviewMarkdown: "old", nextWeekTargetDistanceKm: nil, nextWeekTargetMinutes: nil, followUpQuestions: nil,
+            planVdot: nil, unread: false
+        )
+        try await store.db.saveWeeklyReview(staleReview)
+        let extra = try await store.createRace(RaceDraft(name: "DeletedBeforeReset", date: "2027-07-01")).last
+        try await store.db.markSent(try await store.db.collectDirtyMutations())
+        _ = try await store.deleteRace(id: #require(extra).id)
+        answer.replace(#""cursor":7"#, with: #""cursor":2"#)
+        server.set(route, answer)
+        try await backend.sync(client: client, deviceId: nil)
+        let resent = try server.sent(route, as: Sent.self)
+        #expect(resent.cursor == 0)
+        #expect(resent.changes.races?.map(\.name) == ["Race"])
+        #expect(resent.changes.tombstones == nil)
+        #expect(try await store.db.listWeeklyReviews().isEmpty)
+    }
+
+    /// Defaults with the current time would replace what the athlete set on another device.
+    @Test func startingWithoutAServerSavesNoDefaults() async throws {
+        let folder = URL.temporaryDirectory.appending(path: "slopmiles-first-run-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = LocalTrainingStore(db: LocalDatabase(folder: folder))
+        let session = AppSession(
+            client: .onThisPhone(store), localStore: store, sync: SyncCoordinator(store: store), onAuthLost: {}
+        )
+        await session.refreshAll()
+        #expect(session.settings?.onboardingCompleted == true)
+        #expect(try await store.db.loadSyncedSettings().isEmpty)
+        session.stop()
+    }
+}
+
 /// Canned JSON responses per "METHOD /path" (or "METHOD /path?query"), for one host.
 nonisolated final class StubServer: @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var servers: [String: StubServer] = [:]
 
     private var requests: [String] = []
+    private var bodies: [String: Data] = [:]
     private var failures: [String: any Error] = [:]
     private var responses: [String: (Int, String)] = [
         "GET /api/reports": (200, #"{"reports":[]}"#),
@@ -214,7 +317,11 @@ nonisolated final class StubServer: @unchecked Sendable {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubProtocol.self]
         let client = APIClient(baseURL: url, token: "test", session: URLSession(configuration: configuration))
-        return (AppSession(client: client, onAuthLost: {}), server)
+        let dbFolder = FileManager.default.temporaryDirectory.appendingPathComponent("slopmiles-session-\(UUID().uuidString)", isDirectory: true)
+        let db = LocalDatabase(folder: dbFolder)
+        let store = LocalTrainingStore(db: db)
+        let sync = SyncCoordinator(store: store)
+        return (AppSession(client: client, localStore: store, sync: sync, onAuthLost: {}), server)
     }
 
     init(host: String) { Self.lock.withLock { Self.servers[host] = self } }
@@ -230,13 +337,29 @@ nonisolated final class StubServer: @unchecked Sendable {
         Self.lock.withLock { failures[route] = error }
     }
 
+    /// What the last request to a route sent.
+    func sent<T: Decodable>(_ route: String, as _: T.Type) throws -> T {
+        try JSONDecoder().decode(T.self, from: Self.lock.withLock { bodies[route] } ?? Data())
+    }
+
     func count(_ route: String) -> Int { Self.lock.withLock { requests.count { $0 == route } } }
+
+    private static func read(_ stream: InputStream) -> Data {
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 { data.append(contentsOf: buffer[..<count]) }
+        return data
+    }
 
     static func respond(to request: URLRequest) -> Result<(Int, String), any Error> {
         let route = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
+        let body = request.httpBody ?? request.httpBodyStream.map(read)
         return lock.withLock {
             guard let server = servers[request.url?.host() ?? ""] else { return .success((500, "{}")) }
             server.requests.append(route)
+            server.bodies[route] = body
             let query = request.url?.query.map { "\(route)?\($0)" }
             if let error = query.flatMap({ server.failures[$0] }) ?? server.failures[route] {
                 return .failure(error)

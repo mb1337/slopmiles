@@ -57,10 +57,12 @@ nonisolated struct MacrocycleRoadmap: Codable, Sendable, Hashable, Identifiable 
     }
 
     /// The `weeks` of `buildMacrocycles`: the training weeks this roadmap touches, aligned to the
-    /// review day like the Training tab, so the first and last can reach past the roadmap's dates.
+    /// review day like the Training tab. Logged minutes are clamped to `[startDate, statsCutoff]` so
+    /// phase totals match the cycle header when a roadmap begins mid-week.
     /// `runs` are those from the active data source.
-    func weeks(runs: [SyncedRun], reviewDayOfWeek: Int, today: String, timeZone: TimeZone = .current) -> [RoadmapWeek] {
+    func weeks(runs: [SyncedRun], reviewDayOfWeek: Int, today: String, cutoff: String? = nil, timeZone: TimeZone = .current) -> [RoadmapWeek] {
         let logged = runs.map { (day: $0.localDay(in: timeZone), seconds: $0.movingTimeSeconds) }
+        let statsCutoff = cutoff ?? min(today, endDate)
         let weekStartDow = TrainingWeekBuilder.weekStartDow(reviewDayOfWeek: reviewDayOfWeek)
         let last = TrainingWeekBuilder.weekStart(for: endDate, weekStartDow: weekStartDow)
         var cursor = TrainingWeekBuilder.weekStart(for: startDate, weekStartDow: weekStartDow)
@@ -68,7 +70,11 @@ nonisolated struct MacrocycleRoadmap: Codable, Sendable, Hashable, Identifiable 
         while cursor <= last, weeks.count < 60 {
             let start = cursor, end = TrainingWeekBuilder.addDays(cursor, 6)
             let phase = phase(forWeekFrom: start, to: end)
-            let minutes = (logged.filter { $0.day >= start && $0.day <= end }.reduce(0) { $0 + $1.seconds } / 60).rounded()
+            let floor = max(start, startDate)
+            let ceiling = min(end, statsCutoff)
+            let minutes = floor <= ceiling
+                ? (logged.filter { $0.day >= floor && $0.day <= ceiling }.reduce(0) { $0 + $1.seconds } / 60).rounded()
+                : 0
             let targetMin = phase?.targetWeeklyMinutesMin ?? 0
             weeks.append(RoadmapWeek(
                 number: weeks.count + 1,
@@ -77,7 +83,7 @@ nonisolated struct MacrocycleRoadmap: Codable, Sendable, Hashable, Identifiable 
                 phaseID: phase?.id,
                 targetMin: targetMin,
                 targetMax: max(targetMin, phase?.targetWeeklyMinutesMax ?? 0),
-                loggedMinutes: start > today && minutes == 0 ? nil : minutes
+                loggedMinutes: start > statsCutoff ? nil : minutes
             ))
             cursor = TrainingWeekBuilder.addDays(cursor, 7)
         }
@@ -94,7 +100,7 @@ nonisolated struct RoadmapWeek: Sendable, Hashable, Identifiable {
     var phaseID: String?
     var targetMin: Double
     var targetMax: Double
-    /// Nil for a future week with nothing logged.
+    /// Nil for a week after the cycle's last counted day: still ahead, or past an early assessment.
     var loggedMinutes: Double?
 
     var id: Int { number }

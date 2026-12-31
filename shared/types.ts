@@ -8,7 +8,8 @@ export type DataSourceMode = 'demo' | 'apple_health' | 'garmin';
 export type HealthDataSource = 'apple_health' | 'garmin';
 // Supported local AI CLI providers
 export type AiProviderMode = 'antigravity_cli' | 'codex_cli' | 'pi_cli' | 'claude_cli';
-export type GeneratorMode = AiProviderMode | 'demo_fallback';
+/** What wrote a review or plan: an AI provider, the preview without one, or the athlete by hand. */
+export type GeneratorMode = AiProviderMode | 'demo_fallback' | 'manual';
 export type ThemeColorId = 'tangerine' | 'cobalt' | 'matcha' | 'berry' | 'grape' | 'slate';
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type UnitPreference = 'mi' | 'km';
@@ -132,6 +133,8 @@ export interface SyncedRun {
   shoeId?: string;
   /** Extra metrics recorded by Apple Health or Garmin Connect. */
   health?: HealthRunSummary;
+  /** The workout it was started as on the watch, when that wasn't the plan's. It never completes a planned one. */
+  adHocWorkout?: WorkoutTemplate;
 }
 
 export interface Shoe {
@@ -149,6 +152,8 @@ export interface Shoe {
   retiredAt?: string;
   hasImage: boolean;
   imageUpdatedAt?: string;
+  /** SHA-256 hex digest of the stored image file for content-addressed blob sync (`/api/blobs/:hash`). */
+  imageHash?: string;
   notes?: string;
   /** The shoe's most distinctive color as `#rrggbb`, picked from its photo or by the athlete. */
   accentColor?: string;
@@ -240,6 +245,8 @@ export interface HealthWorkoutUpload {
   estimatedEffortScore?: number; // Apple Watch estimated effort, 1–10
   heartRateRecoveryBpm?: number; // HR drop one minute after the workout
   shoeId?: string; // Shoe the athlete picked in the watch app when starting the run
+  /** What the watch app recorded, when it was a workout started by itself and not the plan's. */
+  adHocWorkout?: WorkoutTemplate;
   stats?: {
     heartRate?: HealthStat;
     runningPower?: HealthStat;
@@ -609,6 +616,45 @@ export interface PlannedWorkout {
   athleteNotes?: string;
 }
 
+/**
+ * A workout by itself, on no day: what the athlete builds, saves, shares, and starts when they like.
+ * Its fields mean the same as in `PlannedWorkout`. Read one from outside with `parseWorkoutTemplate`.
+ */
+export type WorkoutTemplate = Pick<
+  PlannedWorkout,
+  'title' | 'workoutType' | 'structure' | 'treadmill' | 'track' | 'strengthStructure'
+> &
+  Partial<
+    Pick<
+      PlannedWorkout,
+      'targetDurationMinutes' | 'targetDistanceKm' | 'targetPaceDescription' | 'targetHrZone'
+    >
+  > & {
+    /** The measured course to run it on, one of the athlete's own. Shared files leave it out. */
+    courseId?: string;
+  };
+
+export interface SavedWorkout {
+  id: string;
+  workout: WorkoutTemplate;
+  createdAt: string;
+  updatedAt: string;
+  /** When it was last started or put on a day. */
+  lastUsedAt?: string;
+}
+
+/** `GET /api/saved-workouts`, and the answer to every change of one. */
+export interface SavedWorkoutsResponse {
+  workouts: SavedWorkout[];
+}
+
+/** A strength workout started by itself, for the day it was done on. */
+export interface AdHocStrength extends MatchedHealthStrength {
+  /** Local YYYY-MM-DD. */
+  date: string;
+  title: string;
+}
+
 export type AssessmentTriggerType =
   | 'initial'
   | 'scheduled'
@@ -740,6 +786,7 @@ export interface RaceEvent {
   finishRunId?: string;
   notes?: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 /** What the current VDOT and the logged runs say about one race. */
@@ -814,6 +861,7 @@ export interface LiveRunsSyncState {
 }
 
 export interface ScheduleConfig {
+  /** The same as `coachEnabled`, which turns the weekly review on and off. Setting it does nothing. */
   enabled: boolean;
   dayOfWeek: number; // 0 (Sunday) - 6 (Saturday)
   hour: number; // 0-23
@@ -974,6 +1022,8 @@ export interface AppSettings {
   garmin?: GarminStatus;
   /** False until first-run setup is finished (or skipped); apps show onboarding while false. */
   onboardingCompleted: boolean;
+  /** Whether the AI coach is on. Missing from servers that always have it on. */
+  coachEnabled?: boolean;
 }
 
 export interface SchedulerLogEntry {
@@ -1349,6 +1399,7 @@ export interface DeletedDataCounts {
   shoes?: number;
   runShoes?: number;
   courses?: number;
+  savedWorkouts?: number;
 }
 
 export interface DeleteAllDataResponse {

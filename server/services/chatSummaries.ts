@@ -22,6 +22,7 @@ import {
 import { getModelDisplayLabel } from './agyCli.js';
 import { getClaudeModelDisplayLabel } from './claudeCli.js';
 import { runWorkspaceCoachPrompt, type WorkspaceCoachAvailability } from './aiProvider.js';
+import { CoachOffError } from './coachSwitch.js';
 import { CoachUsageLimitError } from './usageLimits.js';
 import { CoachRunStoppedError } from './cliRuntime.js';
 import { getCodexModelDisplayLabel } from './codexCli.js';
@@ -249,7 +250,7 @@ const PROVIDER_REFUSAL_RE =
   /\b(?:401|403|forbidden|unauthori[sz]ed|not signed in|not logged in|quota|usage limit|rate limit)\b/i;
 
 export function isProviderRefusal(err: unknown): boolean {
-  if (err instanceof CoachUsageLimitError) return true;
+  if (err instanceof CoachUsageLimitError || err instanceof CoachOffError) return true;
   return PROVIDER_REFUSAL_RE.test(err instanceof Error ? err.message : String(err));
 }
 
@@ -312,7 +313,7 @@ async function runTitlePrompt(
       const response = await runSmallPrompt(availability, prompt, logLabel, TITLE_OUTPUT_SCHEMA, { signal });
       return response === null ? null : cleanGeneratedTitle(response);
     } catch (err) {
-      if (err instanceof CoachRunStoppedError) return null;
+      if (err instanceof CoachRunStoppedError || err instanceof CoachOffError) return null;
       const delay = retryDelaysMs[attempt];
       if (delay === undefined || !isRetryableTitleFailure(err)) {
         warnFailed(logLabel, err);

@@ -9,6 +9,7 @@
  * `context/health/` files.
  */
 import type {
+  AdHocStrength,
   AppleHealthSyncRequest,
   HealthCharacteristics,
   HealthDailyMetrics,
@@ -22,7 +23,13 @@ import type {
   WeeklyReportRecord,
 } from '../../shared/types.js';
 import { addDaysIso, getDayOfWeekName } from '../../shared/trainingWeeks.js';
-import { getLocalDateIso } from '../../shared/workoutUtils.js';
+import { parseWorkoutTemplate } from '../../shared/workoutTemplates.js';
+import {
+  getHealthWorkoutLocalDateIso,
+  getLocalDateIso,
+  isEligibleHealthStrengthWorkout,
+  toMatchedHealthStrength,
+} from '../../shared/workoutUtils.js';
 import {
   deleteHealthWorkouts,
   getAppleHealthMeta,
@@ -192,6 +199,8 @@ export function sanitizeHealthWorkout(raw: unknown): HealthWorkoutUpload | null 
     }
   }
 
+  const adHocWorkout = w.adHocWorkout ? parseWorkoutTemplate(w.adHocWorkout) : undefined;
+
   return compact({
     id,
     activityType,
@@ -215,6 +224,7 @@ export function sanitizeHealthWorkout(raw: unknown): HealthWorkoutUpload | null 
     estimatedEffortScore: num(w.estimatedEffortScore, 0, 10),
     heartRateRecoveryBpm: num(w.heartRateRecoveryBpm, 0, 150),
     shoeId: str(w.shoeId, 100),
+    adHocWorkout: adHocWorkout?.ok ? adHocWorkout.workout : undefined,
     stats: Object.keys(cleanedStats).length ? cleanedStats : undefined,
     events: events?.length ? events : undefined,
     activities: activities?.length ? activities : undefined,
@@ -864,4 +874,19 @@ export function buildHealthCoachContext(options: {
     ...(device ? { device } : {}),
     ...(options.seriesDays !== undefined ? { seriesDays: options.seriesDays } : {}),
   });
+}
+
+/** Strength workouts started as a workout of their own, newest first. No plan lists them. */
+export function listAdHocStrength(
+  source: HealthDataSource,
+  range: { startDate?: string; endDate?: string } = {}
+): AdHocStrength[] {
+  const { timezone } = getScheduleConfig();
+  return listHealthWorkouts({ ...range, source, nonRunsOnly: true, adHocOnly: true })
+    .filter(isEligibleHealthStrengthWorkout)
+    .flatMap((workout) => {
+      const date = getHealthWorkoutLocalDateIso(workout, timezone);
+      if (!date || !workout.adHocWorkout) return [];
+      return [{ ...toMatchedHealthStrength(workout), date, title: workout.adHocWorkout.title }];
+    });
 }

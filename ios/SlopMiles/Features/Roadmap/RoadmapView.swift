@@ -56,6 +56,7 @@ struct RoadmapView: View {
                                 runs: session.runs.from(source: session.settings?.dataSource),
                                 reviewDayOfWeek: session.settings?.schedule.dayOfWeek ?? 0,
                                 today: today,
+                                cutoff: cycle.assessment?.windowEndDate,
                                 timeZone: session.timeZone
                             )
                             details(roadmap, cycle: cycle)

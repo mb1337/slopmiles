@@ -7,6 +7,11 @@ nonisolated enum RunFormat {
         let total = Int(seconds.rounded())
         return total < 100 ? "\(total)" : String(format: "%d:%02d", total / 60, total % 60)
     }
+    /// How long a completed workout lasted: "43" + "s" under a minute, "1:13" from a minute up.
+    static func summaryDuration(_ seconds: Double) -> (value: String, unit: String?) {
+        let total = max(0, Int(seconds.rounded()))
+        return total < 60 ? ("\(total)", "s") : (String(format: "%d:%02d", total / 60, total % 60), nil)
+    }
     /// How long a run is planned to be: "95 min", to go with its clock.
     static func minutes(_ minutes: Double) -> String { String(localized: "\(Int(minutes.rounded())) min") }
     /// "38.4", "99.6" or "1:40.2", for track splits and short reps.
@@ -99,6 +104,27 @@ nonisolated enum RunFormat {
 
     static func incline(_ percent: Double) -> String {
         percent.formatted(.number.precision(.fractionLength(0...1)))
+    }
+
+    /// The plan with repeats together: "4 × 1200 m in 4:48–4:54".
+    static func lines(of plan: RunPlan, units: UnitPreference) -> [String] {
+        func text(_ step: RunStep) -> String { summary(of: step, units: units, isTreadmill: plan.isTreadmill) }
+        guard let structure = plan.structure else {
+            return [text(RunStep.steps(for: plan, units: units)[0]), plan.heartRateCue].compactMap(\.self)
+        }
+        var lines: [String] = []
+        if let warmup = structure.warmup { lines.append(text(RunStep(kind: .warmup, target: warmup, row: ""))) }
+        for (index, block) in structure.blocks.enumerated() {
+            for step in RunStep.steps(of: block, index: index, iteration: 0, units: units) {
+                let times = block.repeat > 1 && step.kind == .work ? "\(block.repeat) × " : ""
+                lines.append(times + text(step))
+            }
+            if let optional = block.optional {
+                lines.append(String(localized: "+\(optional.repeat) if \(optional.condition)"))
+            }
+        }
+        if let cooldown = structure.cooldown { lines.append(text(RunStep(kind: .cooldown, target: cooldown, row: ""))) }
+        return lines
     }
 
     /// One line on what a step asks for: "800 m in 3:12–3:17", "200 m in 38–40 s", "2 min easy".

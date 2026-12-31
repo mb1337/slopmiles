@@ -121,8 +121,8 @@ export function CoursesSection({
         </button>
       </div>
       <p className="mt-1 text-xs text-stone-600 dark:text-stone-400">
-        Your coach plans runs by distance only on a track or a course you measured yourself. All other
-        runs go by time.
+        Pick one for a workout, and your watch follows it. The AI coach, if it&rsquo;s on, plans runs by
+        distance only on a track or a course you measured, and all others by time.
       </p>
 
       {error && (
@@ -189,8 +189,8 @@ export function CoursesSection({
       >
         <p className="text-sm text-stone-600 dark:text-stone-300">
           {pendingDelete?.track
-            ? "Your watch won't find its lines any more. Your coach can still plan runs on a track."
-            : "Your coach won't plan new runs on it. Runs already planned there stay as they are."}
+            ? "Your watch won't find its lines any more. Workouts can still be on a track."
+            : "New workouts can't use it. Runs already planned there stay as they are."}
         </p>
       </ConfirmDialog>
     </section>
@@ -501,7 +501,7 @@ function CourseForm({ course, units, titleId, onClose, onSubmit }: CourseFormPro
 
         <div>
           <label htmlFor={`${id}-notes`} className={LABEL_CLASS}>
-            Notes for Your Coach
+            Notes
           </label>
           <textarea
             id={`${id}-notes`}

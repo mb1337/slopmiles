@@ -2,6 +2,7 @@ import { dataSourceLabel, sharesHistory } from '../shared/dataSources';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LogOut, Moon, RefreshCw, Sun, WifiOff, X } from 'lucide-react';
 import type {
+  AdHocStrength,
   AppSettings,
   AssessmentRecord,
   LiveRunsSyncState,
@@ -16,6 +17,7 @@ import type {
   WeeklyReportRecord,
 } from '../shared/types';
 import { computeShoesWithStats, sortShoesForDisplay } from '../shared/runShoes';
+import type { PlanDayChange } from '../shared/planEditing';
 import { mergeRunsById } from '../shared/trainingWeeks';
 import {
   api,
@@ -25,6 +27,7 @@ import {
   setOnAuthRequired,
 } from './lib/api';
 import { getScrollBehavior } from './lib/browser';
+import { countHandBuilt } from './lib/planDays';
 import { clearCoachDraft } from './lib/coachDraft';
 import { lazyView } from './lib/lazyView';
 import { useHideOnScroll } from './lib/hideOnScroll';
@@ -70,9 +73,10 @@ const LoginView = lazyView(() => import('./components/LoginView').then((m) => m.
 const RacesView = lazyView(() => import('./components/RacesView').then((m) => m.RacesView));
 const SettingsView = lazyView(() => import('./components/SettingsView').then((m) => m.SettingsView));
 const OnboardingView = lazyView(() => import('./components/OnboardingView').then((m) => m.OnboardingView));
+const WorkoutsView = lazyView(() => import('./components/workouts/WorkoutsView').then((m) => m.WorkoutsView));
 const TrainingView = lazyView(() => import('./components/TrainingView').then((m) => m.TrainingView));
 
-type TabKey = 'training' | 'roadmap' | 'coach' | 'races' | 'settings';
+type TabKey = 'training' | 'workouts' | 'roadmap' | 'coach' | 'races' | 'settings';
 
 interface AppRoute {
   tab: TabKey;
@@ -96,6 +100,7 @@ function parseRouteFromPathname(pathname: string): AppRoute {
   }
   if (first === 'chat' || first === 'coach') return { tab: 'coach', settingsTab: 'general' };
   if (first === 'races') return { tab: 'races', settingsTab: 'general' };
+  if (first === 'workouts') return { tab: 'workouts', settingsTab: 'general' };
   if (first === 'settings') {
     const second = segments[1] ?? '';
     if (second === 'coach') {
@@ -120,6 +125,8 @@ function routeToPathname(route: AppRoute): string {
       return '/chat';
     case 'races':
       return '/races';
+    case 'workouts':
+      return '/workouts';
     case 'settings':
       if (route.settingsTab === 'coach') return '/settings/coach';
       if (route.settingsTab === 'notifications') return '/settings/notifications';
@@ -140,6 +147,8 @@ function getDocumentTitle(authState: 'checking' | 'authenticated' | 'unauthentic
       return 'Chat | SlopMiles';
     case 'races':
       return 'Races | SlopMiles';
+    case 'workouts':
+      return 'Workouts | SlopMiles';
     case 'settings':
       if (route.settingsTab === 'coach') return 'Coach · Settings | SlopMiles';
       if (route.settingsTab === 'notifications') return 'Notifications · Settings | SlopMiles';
@@ -222,10 +231,13 @@ const NAV_ITEMS: ReadonlyArray<{
   id: TabKey;
   label: string;
   icon: NavIconId;
+  /** Hidden while the coach is off. */
+  needsCoach?: boolean;
 }> = [
   { id: 'training', label: 'Training', icon: 'training' },
-  { id: 'roadmap', label: 'Roadmap', icon: 'roadmap' },
-  { id: 'coach', label: 'Chat', icon: 'chat' },
+  { id: 'workouts', label: 'Workouts', icon: 'workouts' },
+  { id: 'roadmap', label: 'Roadmap', icon: 'roadmap', needsCoach: true },
+  { id: 'coach', label: 'Chat', icon: 'chat', needsCoach: true },
   { id: 'races', label: 'Races', icon: 'races' },
   { id: 'settings', label: 'Settings', icon: 'settings' },
 ];
@@ -265,6 +277,7 @@ export default function App() {
   const [roadmaps, setRoadmaps] = useState<MacrocycleRoadmap[]>([]);
   const [selectedMacrocycleId, setSelectedMacrocycleId] = useState<string | null>(null);
   const [persistedRuns, setPersistedRuns] = useState<SyncedRun[]>([]);
+  const [adHocStrength, setAdHocStrength] = useState<AdHocStrength[]>([]);
   const [races, setRaces] = useState<RaceEvent[]>([]);
   const [shoes, setShoes] = useState<ShoeWithStats[]>([]);
   const [scheduler, setScheduler] = useState<SchedulerStatus | null>(null);
@@ -297,6 +310,7 @@ export default function App() {
     try {
       const [res, shoesRes] = await Promise.all([api.getRuns(), api.getShoes()]);
       setPersistedRuns(res.runs);
+      setAdHocStrength(res.adHocStrength);
       setShoes(shoesRes.shoes);
     } catch (err) {
       if (err instanceof AuthRequiredError) return;
@@ -313,6 +327,7 @@ export default function App() {
     setAssessments(snapshot.assessments);
     setRoadmaps([]);
     setPersistedRuns(snapshot.runs);
+    setAdHocStrength(snapshot.adHocStrength ?? []);
     setRaces(snapshot.races);
     setShoes(snapshot.shoes ?? []);
     setLiveSync(snapshot.liveSync);
@@ -435,6 +450,7 @@ export default function App() {
       }
       setRaces(racesRes.races);
       setPersistedRuns(runsRes.runs);
+      setAdHocStrength(runsRes.adHocStrength);
       setShoes(shoesRes.shoes);
       setLiveSync(runsRes.liveSync);
       setIsOfflineMode(false);
@@ -467,6 +483,7 @@ export default function App() {
     setRoadmaps([]);
     setSelectedMacrocycleId(null);
     setPersistedRuns([]);
+    setAdHocStrength([]);
     setRaces([]);
     setShoes([]);
     setHasUnreadChat(false);
@@ -627,6 +644,12 @@ export default function App() {
   useEffect(() => {
     if (authState === 'authenticated' && !isOfflineModeRef.current) void refreshUnread();
   }, [authState, writtenByCoachKey, refreshUnread]);
+
+  // Servers from before the switch always have a coach.
+  const hasCoach = settings?.coachEnabled !== false;
+  const navItems = NAV_ITEMS.filter((item) => hasCoach || !item.needsCoach);
+  // The bar at the bottom fits five. Training links to the workouts there.
+  const mobileNavItems = navItems.filter((item) => !hasCoach || item.id !== 'workouts');
 
   const unreadTabs: Partial<Record<TabKey, string>> = {
     ...(unread.reportIds.length > 0 ? { training: 'New review' } : {}),
@@ -1058,6 +1081,7 @@ export default function App() {
         assessments,
         persistedRuns,
         races,
+        adHocStrength,
         shoes,
         liveSync,
         todayIso,
@@ -1069,6 +1093,7 @@ export default function App() {
     }, 800);
     return () => window.clearTimeout(timer);
   }, [
+    adHocStrength,
     authRequired,
     authState,
     assessments,
@@ -1234,6 +1259,11 @@ export default function App() {
   const handleToggleStrength = (reportId: string, workoutId: string, strengthCompleted: boolean) =>
     updateWorkoutCompletion(reportId, workoutId, { strengthCompleted });
 
+  /** Rejects when the plan wasn't changed, so whoever asked can show why. */
+  const handleChangePlan = async (days: PlanDayChange[]) => {
+    setReports((await api.changePlanDays(days)).reports);
+  };
+
   const handleUpdateWorkoutTime = async (
     reportId: string,
     workoutId: string,
@@ -1294,6 +1324,7 @@ export default function App() {
     setRoadmaps([]);
     setSelectedMacrocycleId(null);
     setPersistedRuns([]);
+    setAdHocStrength([]);
     setRaces([]);
     setShoes([]);
     setLiveSync(null);
@@ -1583,7 +1614,7 @@ export default function App() {
           ? formatTimeAgo(liveSync.fetchedAt)
           : 'Not synced';
 
-  const isCoachFullScreen = tab === 'coach' && !isOfflineMode && !loading && Boolean(settings);
+  const isCoachFullScreen = tab === 'coach' && hasCoach && !isOfflineMode && !loading && Boolean(settings);
   const mobileHeaderRef = useRef<HTMLElement | null>(null);
   const mobileKeyboard = useMobileKeyboard({ trackViewportGeometry: isCoachFullScreen });
   // Coach pins <main> below the header and never scrolls the window, so keep the header there.
@@ -1682,6 +1713,10 @@ export default function App() {
       <Suspense fallback={viewLoadingFallback}>
         <OnboardingView
           settings={settings}
+          handBuiltCount={countHandBuilt(
+            reports.filter((r) => sharesHistory(r.dataSource, settings.dataSource)),
+            todayIso
+          )}
           notice={
             errorBanner
               ? { type: 'err', text: errorBanner }
@@ -1689,9 +1724,10 @@ export default function App() {
                 ? { type: 'ok', text: infoBanner }
                 : null
           }
-          onSettingsUpdated={(next) => {
+          onSettingsUpdated={(next, nextScheduler) => {
             const runsChanged = haveRunsChanged(settings, next);
             setSettings(next);
+            if (nextScheduler) setScheduler(nextScheduler);
             if (runsChanged) {
               reloadRuns();
             }
@@ -1753,7 +1789,7 @@ export default function App() {
             {/* Primary Navigation */}
             <nav aria-label="Primary">
               <ul className="space-y-1">
-                {NAV_ITEMS.map((item) => {
+                {navItems.map((item) => {
                   const active = tab === item.id;
                   // Settings lists its pages below it while it's open, and the open page is the current one.
                   const isExpanded = active && item.id === 'settings';
@@ -2050,6 +2086,7 @@ export default function App() {
                   reports={reports}
                   assessments={assessments}
                   persistedRuns={persistedRuns}
+                  adHocStrength={adHocStrength}
                   shoes={shoes}
                   settings={settings}
                   races={races}
@@ -2073,6 +2110,8 @@ export default function App() {
                   onDeleteRunNote={handleDeleteRunNote}
                   onSelectRunShoe={handleSelectRunShoe}
                   onSaveShoe={handleSaveShoe}
+                  onChangePlan={handleChangePlan}
+                  onOpenWorkouts={() => switchTab('workouts')}
                   onOpenShoes={openShoeSettings}
                   onOpenSettings={(settingsTab) => navigate({ tab: 'settings', settingsTab })}
                 />
@@ -2093,6 +2132,8 @@ export default function App() {
                         ? 'Roadmap'
                         : tab === 'races'
                           ? 'Races'
+                          : tab === 'workouts'
+                            ? 'Workouts'
                           : 'Settings'}{' '}
                     needs a connection to your SlopMiles server. Your current training week remains available to view offline.
                   </p>
@@ -2117,7 +2158,33 @@ export default function App() {
                 </section>
               )}
 
-              {tab === 'roadmap' && !isOfflineMode && (
+              {tab === 'workouts' && !isOfflineMode && (
+                <WorkoutsView
+                  todayIso={todayIso}
+                  reports={reports}
+                  settings={settings}
+                  onChangePlan={handleChangePlan}
+                />
+              )}
+
+              {(tab === 'roadmap' || tab === 'coach') && !hasCoach && !isOfflineMode && (
+                <section className="mx-auto max-w-lg py-14 text-center">
+                  <h1 className="font-display text-xl font-bold text-slop-ink">The AI coach is off</h1>
+                  <p className="mt-2 text-sm text-stone-600 dark:text-stone-400">
+                    {tab === 'coach' ? 'Chat' : 'The roadmap'} comes from the coach. Nothing you had was
+                    deleted, and it comes back when you turn the coach on.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate({ tab: 'settings', settingsTab: 'coach' })}
+                    className="slop-btn bg-slop-accent mt-5 inline-flex min-h-11 items-center justify-center rounded-xl px-4 py-2 text-sm font-bold text-white"
+                  >
+                    Coach Settings
+                  </button>
+                </section>
+              )}
+
+              {tab === 'roadmap' && hasCoach && !isOfflineMode && (
                 <RoadmapView
                   unreadAssessmentIds={unread.assessmentIds}
                   onAssessmentRead={markAssessmentRead}
@@ -2141,7 +2208,7 @@ export default function App() {
                 />
               )}
 
-              {tab === 'coach' && !isOfflineMode && (
+              {tab === 'coach' && hasCoach && !isOfflineMode && (
                 <CoachChatView
                   settings={settings}
                   onSettingsUpdated={(next) => {
@@ -2216,13 +2283,18 @@ export default function App() {
                 <SettingsView
                   settings={settings}
                   scheduler={scheduler}
+                  handBuiltCount={countHandBuilt(
+                    reports.filter((r) => sharesHistory(r.dataSource, settings.dataSource)),
+                    todayIso
+                  )}
                   isGenerating={effectiveIsBusy}
                   authRequired={authRequired}
                   activeTab={settingsTab}
                   onTabChange={switchSettingsTab}
-                  onUpdated={(next, updatedReports) => {
+                  onUpdated={(next, updatedReports, nextScheduler) => {
                     const runsChanged = haveRunsChanged(settings, next);
                     setSettings(next);
+                    if (nextScheduler) setScheduler(nextScheduler);
                     if (updatedReports && updatedReports.length > 0) {
                       const byId = new Map(updatedReports.map((r) => [r.id, r]));
                       setReports((prev) => prev.map((r) => byId.get(r.id) ?? r));
@@ -2271,9 +2343,11 @@ export default function App() {
               : 'fixed inset-x-0 bottom-0 z-30 border-t border-black/[0.08] bg-slop-ground/95 px-1.5 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-24 after:bg-slop-ground dark:border-white/[0.08] lg:hidden'
           }
         >
-          <ul className="grid min-h-[58px] grid-cols-5 items-center">
-            {NAV_ITEMS.map((item) => {
-              const active = tab === item.id;
+          <ul
+            className={`grid min-h-[58px] items-center ${mobileNavItems.length === 4 ? 'grid-cols-4' : 'grid-cols-5'}`}
+          >
+            {mobileNavItems.map((item) => {
+              const active = tab === item.id || (tab === 'workouts' && hasCoach && item.id === 'training');
               const href = routeToPathname({
                 tab: item.id,
                 settingsTab: item.id === 'settings' ? settingsTab : 'general',

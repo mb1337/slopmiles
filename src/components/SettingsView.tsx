@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -42,7 +42,7 @@ import {
   useHarnesses,
 } from '../lib/useHarnesses';
 import { ConfirmDialog } from './ConfirmDialog';
-import { DAYS_OF_WEEK, formatShortDate } from '../lib/format';
+import { DAYS_OF_WEEK, formatShortDate, listTimeZones } from '../lib/format';
 import {
   applyThemeColor,
   applyThemeMode,
@@ -63,6 +63,7 @@ import { MobilePairingDialog } from './MobilePairingDialog';
 import { NotificationsView } from './NotificationsView';
 import { AppleHealthSummary } from './AppleHealthSummary';
 import { GarminSection } from './GarminSection';
+import { CoachSwitch } from './CoachSwitch';
 import { ScheduleView } from './ScheduleView';
 import { CoachMemoriesSection } from './CoachMemoriesSection';
 import { SummaryModelPicker } from './SummaryModelPicker';
@@ -79,11 +80,17 @@ const AI_PROVIDER_OPTIONS: readonly AiProviderMode[] = [
 interface SettingsViewProps {
   settings: AppSettings;
   scheduler: SchedulerStatus | null;
+  /** Workouts planned by hand from today on. */
+  handBuiltCount: number;
   isGenerating: boolean;
   authRequired: boolean;
   activeTab: SettingsTab;
   onTabChange: (next: SettingsTab) => void;
-  onUpdated: (next: AppSettings, updatedReports?: WeeklyReportRecord[]) => void;
+  onUpdated: (
+    next: AppSettings,
+    updatedReports?: WeeklyReportRecord[],
+    scheduler?: SchedulerStatus
+  ) => void;
   onSaveSchedule: (schedule: ScheduleConfig) => Promise<void>;
   onRunNow: () => void;
   onDeleteAllData: () => Promise<void>;
@@ -108,6 +115,7 @@ const PROFILE_AUTOSAVE_DEBOUNCE_MS = 500;
 export function SettingsView({
   settings,
   scheduler,
+  handBuiltCount,
   isGenerating,
   authRequired,
   activeTab,
@@ -128,12 +136,13 @@ export function SettingsView({
   onReorderShoes,
   onPlanChanged,
 }: SettingsViewProps) {
-
+  const hasCoach = settings.coachEnabled !== false;
   const nameId = useId();
   const goalEventId = useId();
   const runDaysId = useId();
   const longRunDayId = useId();
   const weekStartId = useId();
+  const timezoneId = useId();
   const unitsId = useId();
   const locationId = useId();
   const philosophyId = useId();
@@ -517,6 +526,18 @@ export function SettingsView({
     });
   };
 
+  const timeZones = useMemo(
+    () => listTimeZones(settings.schedule.timezone),
+    [settings.schedule.timezone]
+  );
+
+  const handleSelectTimezone = (next: string) => {
+    onSaveSchedule({ ...settings.schedule, timezone: next }).catch((err: unknown) => {
+      if (err instanceof AuthRequiredError) return;
+      showToast('err', err instanceof Error ? err.message : String(err));
+    });
+  };
+
   const handleUpdateDefaultWorkoutTimes = (patch: Partial<DefaultWorkoutTimes>) =>
     persistInstant({ defaultWorkoutTimes: patch });
 
@@ -762,9 +783,38 @@ export function SettingsView({
                   id={`${weekStartId}-hint`}
                   className="mt-1 text-xs text-stone-600 dark:text-stone-400"
                 >
-                  Your coach reviews the week {DAYS_OF_WEEK[(weekStartDow + 6) % 7]} night.
+                  {hasCoach
+                    ? `Your coach reviews the week ${DAYS_OF_WEEK[(weekStartDow + 6) % 7]} night.`
+                    : 'The day your training week begins.'}
                 </p>
               </div>
+
+              {!hasCoach && (
+                <div className="min-w-0">
+                  <label
+                    htmlFor={timezoneId}
+                    className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                  >
+                    Time Zone
+                  </label>
+                  <select
+                    id={timezoneId}
+                    name="timezone"
+                    value={settings.schedule.timezone}
+                    onChange={(e) => handleSelectTimezone(e.target.value)}
+                    className="slop-input mt-1 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
+                  >
+                    {timeZones.map((tz) => (
+                      <option key={tz} value={tz}>
+                        {tz}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1 text-xs text-stone-600 dark:text-stone-400">
+                    Used for training days and workout reminders.
+                  </p>
+                </div>
+              )}
 
               <div className="min-w-0">
                 <label
@@ -863,31 +913,34 @@ export function SettingsView({
                   id={`${locationId}-hint`}
                   className="mt-1 text-xs text-stone-600 dark:text-stone-400"
                 >
-                  Your coach searches the web for the forecast here when planning your week. Leave
-                  blank to plan without weather.
+                  {hasCoach
+                    ? 'Your coach searches the web for the forecast here when planning your week. Leave blank to plan without weather.'
+                    : 'Only the AI coach uses this, for the forecast.'}
                 </p>
               </div>
 
-              <div className="min-w-0 sm:col-span-2 lg:col-span-3">
-                <label
-                  htmlFor={philosophyId}
-                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-                >
-                  Coaching Style &amp; Philosophy
-                </label>
-                <textarea
-                  id={philosophyId}
-                  name="coachingPhilosophy"
-                  rows={3}
-                  value={athlete.coachingPhilosophy}
-                  onChange={(e) =>
-                    updateAthlete({ coachingPhilosophy: e.target.value }, 'debounced')
-                  }
-                  onBlur={() => void flushAthleteSave()}
-                  placeholder="Describe your training methodology and preferred coaching tone (e.g. polarized 80/20, time-on-feet progression, direct and data-focused)..."
-                  className="slop-input mt-1 max-h-72 w-full rounded-xl px-3 py-2 text-base [field-sizing:content] sm:text-sm"
-                />
-              </div>
+              {hasCoach && (
+                <div className="min-w-0 sm:col-span-2 lg:col-span-3">
+                  <label
+                    htmlFor={philosophyId}
+                    className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                  >
+                    Coaching Style &amp; Philosophy
+                  </label>
+                  <textarea
+                    id={philosophyId}
+                    name="coachingPhilosophy"
+                    rows={3}
+                    value={athlete.coachingPhilosophy}
+                    onChange={(e) =>
+                      updateAthlete({ coachingPhilosophy: e.target.value }, 'debounced')
+                    }
+                    onBlur={() => void flushAthleteSave()}
+                    placeholder="Describe your training methodology and preferred coaching tone (e.g. polarized 80/20, time-on-feet progression, direct and data-focused)..."
+                    className="slop-input mt-1 max-h-72 w-full rounded-xl px-3 py-2 text-base [field-sizing:content] sm:text-sm"
+                  />
+                </div>
+              )}
 
               <div className="min-w-0 sm:col-span-2 lg:col-span-3">
                 <label
@@ -1148,17 +1201,26 @@ export function SettingsView({
         </div>
       )}
 
-      {/* ==================== TAB 2: COACH (AUTO-REVIEW, AI PROVIDER, MEMORIES) ==================== */}
+      {/* ==================== TAB 2: COACH (SWITCH, WEEKLY REVIEW, AI PROVIDER, MEMORIES) ==================== */}
       {activeTab === 'coach' && (
         <div className="slop-msg-in space-y-8">
-          <ScheduleView
+          <CoachSwitch
             settings={settings}
-            scheduler={scheduler}
-            isGenerating={isGenerating}
-            onUpdated={onUpdated}
-            onSaveSchedule={onSaveSchedule}
-            onRunNow={onRunNow}
+            handBuiltCount={handBuiltCount}
+            onUpdated={(next, nextScheduler) => onUpdated(next, undefined, nextScheduler)}
           />
+          {hasCoach && (
+            <div className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
+              <ScheduleView
+                settings={settings}
+                scheduler={scheduler}
+                isGenerating={isGenerating}
+                onUpdated={onUpdated}
+                onSaveSchedule={onSaveSchedule}
+                onRunNow={onRunNow}
+              />
+            </div>
+          )}
 
           {/* AI Provider */}
           <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
@@ -1522,10 +1584,12 @@ export function SettingsView({
                       placeholder={`Auto-detect (${cliName})`}
                       className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base text-slop-ink sm:text-sm"
                     />
-                    <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
-                      Choose {field.choose} directly in <strong>Chat</strong> and in{' '}
-                      <strong>Weekly Review Model</strong> above.
-                    </p>
+                    {hasCoach && (
+                      <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
+                        Choose {field.choose} directly in <strong>Chat</strong> and in{' '}
+                        <strong>Weekly Review Model</strong> above.
+                      </p>
+                    )}
                     {aiProvider === 'pi_cli' && (
                       <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
                         pi lists models from the providers it&rsquo;s signed in to (
@@ -1549,11 +1613,13 @@ export function SettingsView({
             })()}
           </section>
 
-          <CoachMemoriesSection
-            className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]"
-            focusSignal={focusMemoriesSignal}
-            onFocused={onMemoriesFocused}
-          />
+          {hasCoach && (
+            <CoachMemoriesSection
+              className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]"
+              focusSignal={focusMemoriesSignal}
+              onFocused={onMemoriesFocused}
+            />
+          )}
         </div>
       )}
 
@@ -1563,7 +1629,7 @@ export function SettingsView({
           <NotificationsView
             settings={settings}
             onUpdated={onUpdated}
-            onOpenScheduleTab={() => handleSelectTab('coach')}
+            onOpenScheduleTab={() => handleSelectTab(hasCoach ? 'coach' : 'general')}
             onOpenProfileTab={() => handleSelectTab('general')}
           />
         </div>
@@ -1779,7 +1845,7 @@ export function SettingsView({
                 <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-stone-600 dark:text-stone-400 sm:text-sm">
                   Permanently remove all synced runs, synced watch &amp; health data (Apple Health and
                   Garmin), training plans, weekly reviews, roadmaps, assessments, coach notes, chat
-                  history, shoes, races, and VDOT. Your Garmin and AI connections, training profile,
+                  history, shoes, races, saved workouts, and VDOT. Your Garmin and AI connections, training profile,
                   theme, and schedule settings will stay intact.
                 </p>
               </div>
@@ -1838,11 +1904,12 @@ export function SettingsView({
             <li>Coach notes &amp; chat history</li>
             <li>Shoes &amp; their photos</li>
             <li>Tracks and measured courses</li>
+            <li>Saved workouts</li>
             <li>Races, VDOT history &amp; review logs</li>
           </ul>
           <p className="border-l-2 border-black/[0.12] pl-3 text-xs text-stone-600 dark:border-white/[0.15] dark:text-stone-300">
             <strong className="font-semibold text-slop-ink">Kept:</strong> AI connections,
-            signed-in devices, theme, training profile, and auto-review schedule
+            signed-in devices, theme, training profile, and weekly review schedule
             settings.
           </p>
         </div>

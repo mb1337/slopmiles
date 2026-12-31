@@ -16,6 +16,7 @@ struct ConnectView: View {
     @State private var errorText: String?
     @State private var copied: String?
     @State private var showingScanner = false
+    @State private var confirmingLocal = false
 
     @FocusState private var focus: Field?
     private enum Field { case address, code, device }
@@ -24,32 +25,13 @@ struct ConnectView: View {
         ScrollView {
             VStack(spacing: 32) {
                 header
-                VStack(alignment: .leading, spacing: 24) {
-                    if let reason = model.signedOutReason {
-                        callout(reason, hue: .amber)
-                    }
-                    if let errorText {
-                        callout(errorText, hue: .rose)
-                    }
-                    scanQRSection
-                    sectionDivider(String(localized: "or enter manually"))
-                    addressField
-                    if let server {
-                        if server.meta.authRequired {
-                            commands
-                            sectionDivider(String(localized: "Then paste the code"))
-                            codeFields
-                        } else {
-                            Label("This server has sign-in turned off, so no code is needed.", systemImage: "lock.open")
-                                .labelStyle(TightLabelStyle())
-                                .bodyFont(13)
-                                .foregroundStyle(SlopTheme.secondary)
-                        }
-                    }
-                    submitButton
+                if let move = model.pendingMove {
+                    MoveTrainingView(move: move)
+                        .padding(.top, 24)
+                        .overlay(alignment: .top) { Hairline() }
+                } else {
+                    form
                 }
-                .padding(.top, 24)
-                .overlay(alignment: .top) { Hairline() }
             }
             .frame(maxWidth: 448)
             .padding(.horizontal, 16)
@@ -57,6 +39,19 @@ struct ConnectView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if model.pendingMove == nil {
+                VStack(spacing: 0) {
+                    Hairline()
+                    submitButton
+                        .frame(maxWidth: 448)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity)
+                }
+                .background(theme.ground)
+            }
+        }
         .slopScreenBackground()
         .fullScreenCover(isPresented: $showingScanner) {
             QRScannerSheet { payload in
@@ -66,6 +61,8 @@ struct ConnectView: View {
         .onAppear {
             if address.isEmpty, let last = model.lastServerURL { address = last.absoluteString }
         }
+        // The code was used up, also when the athlete didn't connect after all.
+        .onChange(of: model.pendingMove == nil) { code = "" }
         .onChange(of: model.pendingPairing, initial: true) { _, payload in
             guard let payload else { return }
             model.pendingPairing = nil
@@ -74,6 +71,47 @@ struct ConnectView: View {
     }
 
     // MARK: Pieces
+
+    private var form: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            if let reason = model.signedOutReason {
+                callout(reason, hue: .amber)
+            }
+            if let errorText {
+                callout(errorText, hue: .rose)
+            }
+            scanQRSection
+            sectionDivider(String(localized: "or enter manually"))
+            addressField
+            if let server {
+                if server.meta.authRequired {
+                    commands
+                    sectionDivider(String(localized: "Then paste the code"))
+                    codeFields
+                } else {
+                    Label("This server has sign-in turned off, so no code is needed.", systemImage: "lock.open")
+                        .labelStyle(TightLabelStyle())
+                        .bodyFont(13)
+                        .foregroundStyle(SlopTheme.secondary)
+                }
+            }
+            if case .onboarding = model.phase {
+                Button("Use Without a Server") { confirmingLocal = true }
+                    .buttonStyle(GhostButtonStyle(color: SlopTheme.muted))
+                    .frame(maxWidth: .infinity)
+                    .disabled(isWorking)
+                    .confirmationDialog(
+                        "Start without your training?", isPresented: $confirmingLocal, titleVisibility: .visible
+                    ) {
+                        Button("Use Without a Server") { model.useWithoutServer() }
+                    } message: {
+                        Text("Your plans, races and shoes stay on \(model.lastServerURL?.host() ?? String(localized: "the server")). To have them here, sign in again. To take them along, choose Keep a Copy when you sign out.")
+                    }
+            }
+        }
+        .padding(.top, 24)
+        .overlay(alignment: .top) { Hairline() }
+    }
 
     private var header: some View {
         VStack(spacing: 0) {

@@ -186,9 +186,10 @@ struct LiveStrengthSummary: View {
     var engine: StrengthEngine
 
     var body: some View {
+        let duration = RunFormat.summaryDuration(engine.seconds)
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                LiveNumber(value: RunFormat.clock(engine.seconds), size: 60, color: .yellow)
+                LiveNumber(value: duration.value, unit: duration.unit, size: 60, color: .yellow)
                 if let average = engine.averageHeartRate {
                     Text("\(Int(average.rounded())) bpm average").bodyFont(17).foregroundStyle(.secondary)
                 }

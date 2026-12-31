@@ -206,6 +206,7 @@ nonisolated struct HealthKitReader: HealthDataReading, Sendable {
             estimatedEffortScore: effort.estimated,
             heartRateRecoveryBpm: await heartRateRecovery(after: workout),
             shoeId: isRun ? metadata[WatchShoe.healthKey] as? String : nil,
+            adHocWorkout: WorkoutTemplate(healthValue: metadata[WorkoutTemplate.healthKey]),
             stats: stats,
             events: events.isEmpty ? nil : events,
             activities: activities.isEmpty ? nil : activities,

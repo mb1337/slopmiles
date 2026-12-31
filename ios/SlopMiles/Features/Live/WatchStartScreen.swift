@@ -29,7 +29,8 @@ struct WatchStartButton: View {
 /// and neither heart rate nor GPS has to be found first.
 struct WatchStartScreen: View {
     @Environment(\.verticalSizeClass) private var height
-    @Environment(AppSession.self) private var session
+    /// Nil without a server, where there are no shoes.
+    @Environment(AppSession.self) private var session: AppSession?
     private var starter: WatchStarter { .shared }
 
     var body: some View {
@@ -57,8 +58,8 @@ struct WatchStartScreen: View {
     /// Which shoe the run is in, as on Training. It can also be picked on the watch, or left out.
     @ViewBuilder
     private func shoes(isLost: Bool) -> some View {
-        let shoes = session.shoes.filter { !$0.retired }
-        if starter.phase == .ready, starter.readiness.takesShoe == true, !shoes.isEmpty {
+        let shoes = (session?.shoes ?? []).filter { !$0.retired }
+        if let session, starter.phase == .ready, starter.readiness.takesShoe == true, !shoes.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 if starter.hasMissedShoe {
                     Text("Your watch didn't get the shoe. Try again, or pick it on the watch.")

@@ -45,6 +45,7 @@ function noteButtons(patch: Partial<TrainingDay>, canSave = true): string[] {
     workoutReportId: 'report-1',
     runs: [],
     races: [],
+    adHocStrength: [],
     loggedDistanceMeters: 0,
     loggedMovingSeconds: 0,
     ...patch,

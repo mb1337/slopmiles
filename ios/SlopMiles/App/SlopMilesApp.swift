@@ -31,6 +31,16 @@ struct RootView: View {
     /// A `slopmiles://pair` link opened from outside the app. Any web page or message can open
     /// one, so it is never acted on until the user confirms the server it points at.
     @State private var pendingLinkPayload: PairingPayload?
+    @State private var importing: ImportedFile?
+    /// A file came while the watch's screen covered the app.
+    @State private var hasWaited = false
+    @State private var error: ErrorMessage?
+
+    private var isCovered: Bool { LiveWorkoutStore.shared.isShown || WatchStarter.shared.plan != nil }
+
+    private var units: UnitFormatter {
+        model.session?.units ?? UnitFormatter(units: Locale.current.measurementSystem == .metric ? .km : .mi)
+    }
 
     private var isSignedIn: Bool {
         if case .signedIn = model.phase { return true }
@@ -44,16 +54,40 @@ struct RootView: View {
             .task(id: scenePhase == .active ? cachedTheme : nil) {
                 if scenePhase == .active { await cachedTheme.useAppIcon() }
             }
+            .environment(model.library)
             .onOpenURL { url in
+                if url.isFileURL { return model.openedFile = url }
                 if url == LiveWorkoutAttributes.url { return LiveWorkoutStore.shared.open() }
                 if let route = NotificationRoute(appURL: url) {
                     // A widget tap: `MainTabView` opens the tab it points at.
-                    if isSignedIn { PushRegistrar.shared.pendingRoute = route }
+                    if model.session != nil { PushRegistrar.shared.pendingRoute = route }
                     return
                 }
                 guard let payload = PairingPayload.parse(url: url) else { return }
                 pendingLinkPayload = payload
             }
+            .task(id: OpenRequest(file: model.openedFile, isCovered: isCovered)) { await openFile() }
+            .sheet(item: $importing) { imported in
+                Group {
+                    switch imported.content {
+                    case .workout(let workout): WorkoutImportSheet(workout: workout)
+                    case .week(let week):
+                        if let session = model.session, session.canEditPlan {
+                            WeekImportSheet(file: week).environment(session)
+                        } else {
+                            MascotEmptyState(
+                                String(localized: "This is a training week"),
+                                message: String(localized: "Connect to your server, or update it, to add the week to your plan.")
+                            )
+                        }
+                    }
+                }
+                    .environment(\.units, units)
+                    .environment(\.slop, SlopTheme(cachedTheme))
+                    .environment(model.library)
+                    .tint(cachedTheme.accent)
+            }
+            .errorAlert($error)
             .alert(
                 isSignedIn
                     ? String(localized: "Pair with another server?")
@@ -86,6 +120,25 @@ struct RootView: View {
             }
     }
 
+    /// Shows what's in a workout file. Nothing is kept until the athlete saves it.
+    private func openFile() async {
+        guard let url = model.openedFile else { return }
+        if isCovered { return hasWaited = true }
+        if hasWaited {
+            // While the watch's screen slides away, a sheet would come up as dark as it is.
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else { return }
+            hasWaited = false
+        }
+        // Last, since it's what this task goes by.
+        defer { model.openedFile = nil }
+        await $error.capture("Couldn't open the file") {
+            importing = ImportedFile(content: try await WorkoutFile.read(url))
+        }
+        // iOS puts a copy of what other apps send here.
+        if url.path.contains("/Documents/Inbox/") { try? FileManager.default.removeItem(at: url) }
+    }
+
     @ViewBuilder
     private var content: some View {
         switch model.phase {
@@ -95,7 +148,7 @@ struct RootView: View {
                 .environment(\.slop, SlopTheme(cachedTheme))
                 .tint(cachedTheme.accent)
                 .transition(.opacity)
-        case .signedIn(let session):
+        case .local(let session), .signedIn(let session):
             MainTabView()
                 .environment(session)
                 .environment(session.coach)
@@ -106,4 +159,14 @@ struct RootView: View {
                 .transition(.opacity)
         }
     }
+}
+
+private struct OpenRequest: Equatable {
+    var file: URL?
+    var isCovered: Bool
+}
+
+private struct ImportedFile: Identifiable {
+    let id = UUID()
+    var content: SharedFile
 }

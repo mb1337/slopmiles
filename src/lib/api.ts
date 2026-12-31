@@ -42,8 +42,12 @@ import type {
   VdotRecord,
   VdotSource,
   WeeklyReportRecord,
+  AdHocStrength,
+  SavedWorkoutsResponse,
+  WorkoutTemplate,
 } from '../../shared/types';
 import type { CourseFields } from '../../shared/courses';
+import type { PlanDayChange } from '../../shared/planEditing';
 import type { WorkoutEffortResponse } from '../../shared/workoutEffort';
 import type { WorkoutComparisonResponse } from '../../shared/workoutComparison';
 
@@ -129,6 +133,10 @@ export const api = {
       `/api/reports/${encodeURIComponent(reportId)}/workouts/${encodeURIComponent(workoutId)}/comparison`
     ),
 
+  /** The steps of a workout started by itself, next to what was run for each. */
+  getAdHocComparison: (runId: string) =>
+    apiRequest<WorkoutComparisonResponse>(`/api/runs/${encodeURIComponent(runId)}/comparison`),
+
   getWorkoutEffort: (reportId: string, workoutId: string) =>
     apiRequest<WorkoutEffortResponse>(
       `/api/reports/${encodeURIComponent(reportId)}/workouts/${encodeURIComponent(workoutId)}/effort`
@@ -172,6 +180,9 @@ export const api = {
   updateSettings: (
     payload: {
       dataSource?: DataSourceMode;
+      coachEnabled?: boolean;
+      /** When turning the coach on, saves the workouts planned by hand to the library first. */
+      keepPlannedWorkouts?: boolean;
       aiProvider?: AiProviderMode;
       themeColor?: ThemeColorId;
       themeMode?: ThemeMode;
@@ -277,6 +288,7 @@ export const api = {
       runs: SyncedRun[];
       totalCount: number;
       liveSync: LiveRunsSyncState | null;
+      adHocStrength: AdHocStrength[];
     }>(
       `/api/runs${query ? `?${query}` : ''}`
     );
@@ -470,6 +482,27 @@ export const api = {
   markAssessmentRead: (id: string) =>
     apiRequest<UnreadResponse>(`/api/assessments/${encodeURIComponent(id)}/read`, {
       method: 'POST',
+    }),
+
+  getSavedWorkouts: () => apiRequest<SavedWorkoutsResponse>('/api/saved-workouts'),
+
+  /** Adds a workout to the library, or changes the one with this ID. */
+  saveWorkout: (id: string, workout: WorkoutTemplate, lastUsedAt?: string) =>
+    apiRequest<SavedWorkoutsResponse>(`/api/saved-workouts/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ workout, ...(lastUsedAt ? { lastUsedAt } : {}) }),
+    }),
+
+  deleteSavedWorkout: (id: string) =>
+    apiRequest<SavedWorkoutsResponse>(`/api/saved-workouts/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  /** Changes days of the plan, all of them or none. */
+  changePlanDays: (days: PlanDayChange[]) =>
+    apiRequest<{ reports: WeeklyReportRecord[] }>('/api/plan-days', {
+      method: 'PUT',
+      body: JSON.stringify({ days }),
     }),
 
   getReports: () => apiRequest<{ reports: WeeklyReportRecord[] }>('/api/reports'),

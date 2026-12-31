@@ -25,6 +25,7 @@ const tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-roadmaps-te
 process.env.DATA_DIR = tempDataDir;
 
 const dbModule = await import('../server/db.js');
+dbModule.saveCoachEnabled(true);
 const coachChatModule = await import('../server/services/coachChat.js');
 
 after(() => {
@@ -283,6 +284,57 @@ describe('buildMacrocycles pairing (assessments are to roadmaps what weekly revi
     assert.equal(macrocycles[2].roadmap, null);
     assert.equal(macrocycles[2].assessment?.id, 'assess-init');
     assert.equal(macrocycles[2].isInitialBaseline, true);
+  });
+
+  it('clamps week logged minutes to the roadmap start date on a mid-week start', () => {
+    const roadmap = makeRoadmap({
+      id: 'rm-midweek',
+      startDate: '2026-12-09',
+      endDate: '2026-12-29',
+      phases: [
+        {
+          id: 'p1',
+          name: 'Base',
+          phaseType: 'base',
+          startDate: '2026-12-09',
+          endDate: '2026-12-29',
+          weeksCount: 3,
+          targetWeeklyMinutesMin: 90,
+          targetWeeklyMinutesMax: 120,
+          details: '',
+        },
+      ],
+    });
+    const runs = [
+      makeRun('before-start', '2026-12-08', 30),
+      makeRun('after-start', '2026-12-10', 45),
+    ];
+    const [active] = buildMacrocycles({
+      roadmaps: [roadmap],
+      assessments: [],
+      runs,
+      todayIso: '2026-12-10',
+      reviewDayOfWeek: 0,
+      timezone: 'America/Chicago',
+      dataSource: 'apple_health',
+    });
+    assert.equal(active.stats.totalMovingSeconds, 45 * 60);
+    assert.equal(active.weeks[0].actualMinutes, 45);
+    assert.deepEqual(active.weeks.slice(1).map((week) => week.actualMinutes), [null, null, null]);
+
+    // Assessed early, the weeks after the assessment aren't counted, which isn't the same as no running.
+    const assessed = buildMacrocycles({
+      roadmaps: [roadmap],
+      assessments: [
+        makeAssessment({ id: 'early', triggerType: 'manual', roadmapId: roadmap.id, windowEndDate: '2026-12-15' }),
+      ],
+      runs: [...runs, makeRun('after-assessment', '2026-12-22', 50)],
+      todayIso: '2027-01-10',
+      reviewDayOfWeek: 0,
+      timezone: 'America/Chicago',
+      dataSource: 'apple_health',
+    }).find((cycle) => cycle.roadmap?.id === roadmap.id);
+    assert.deepEqual(assessed?.weeks.map((week) => week.actualMinutes), [45, 0, null, null]);
   });
 });
 

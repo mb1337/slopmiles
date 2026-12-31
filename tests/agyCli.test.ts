@@ -45,6 +45,7 @@ process.env.DATA_DIR = tmpDir;
 process.env.AGY_CLI_PATH = mockAgyPath;
 
 const db = await import('../server/db.js');
+db.saveCoachEnabled(true);
 const agyCli = await import('../server/services/agyCli.js');
 const aiProvider = await import('../server/services/aiProvider.js');
 

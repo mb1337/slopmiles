@@ -218,14 +218,9 @@ private extension String {
 }
 
 extension AppModel {
-    var session: AppSession? {
-        if case .signedIn(let session) = phase { return session }
-        return nil
-    }
-
     fileprivate func requireSession() throws -> AppSession {
         guard let session else {
-            throw IntentFailure(String(localized: "Open SlopMiles and connect to your server first."))
+            throw IntentFailure(String(localized: "Open SlopMiles to finish setting up first."))
         }
         return session
     }

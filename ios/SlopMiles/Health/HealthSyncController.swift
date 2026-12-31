@@ -7,6 +7,11 @@ protocol HealthChangeObserving: AnyObject {
     var isObserving: Bool { get }
     func start(onUpdate: @escaping @MainActor @Sendable () async -> Void)
     func stop()
+    func stop(keepBackgroundDelivery: Bool)
+}
+
+extension HealthChangeObserving {
+    func stop(keepBackgroundDelivery: Bool) { stop() }
 }
 
 private final class HealthKitChangeObserver: HealthChangeObserving {
@@ -44,10 +49,14 @@ private final class HealthKitChangeObserver: HealthChangeObserving {
         }
     }
 
-    func stop() {
+    func stop() { stop(keepBackgroundDelivery: false) }
+
+    func stop(keepBackgroundDelivery: Bool) {
         for query in observerQueries { store.stop(query) }
         observerQueries.removeAll()
-        store.disableAllBackgroundDelivery { _, _ in }
+        if !keepBackgroundDelivery {
+            store.disableAllBackgroundDelivery { _, _ in }
+        }
     }
 }
 
@@ -124,6 +133,13 @@ final class HealthSyncController {
         lastSyncedAt = defaults.object(forKey: keyPrefix + "lastSyncedAt") as? Date
     }
 
+    /// The next server, or this phone by itself, gets Apple Health if the last one did, and doesn't if it was turned
+    /// off there. Before its session starts. Another device that already uploads there goes on, and this one turns itself off.
+    static func carryOver(from old: URL, to new: URL, defaults: UserDefaults = .standard) {
+        guard let wasEnabled = defaults.object(forKey: "appleHealth.\(old.absoluteString).enabled") as? Bool else { return }
+        defaults.set(wasEnabled, forKey: "appleHealth.\(new.absoluteString).enabled")
+    }
+
     var isAvailable: Bool { reader.isAvailable }
 
     private var anchorData: Data? {
@@ -151,11 +167,11 @@ final class HealthSyncController {
         Task { try? await sync(reason: .foreground) }
     }
 
-    /// Called on sign-out.
-    func stop() {
+    /// Called on sign-out or session handoff.
+    func stop(keepBackgroundDelivery: Bool = false) {
         isStopped = true
         currentSync?.task.cancel()
-        stopObserving()
+        observer.stop(keepBackgroundDelivery: keepBackgroundDelivery)
     }
 
     func refreshStatus() async {
@@ -175,7 +191,8 @@ final class HealthSyncController {
     }
 
     private func isOtherDevice(_ uploader: AppleHealthStatus.Uploader?) -> Bool {
-        guard let id = uploader?.id, let own = deviceID() else { return false }
+        // Without a server, only this device writes to the local database (even after backup restore).
+        guard session?.isLocal != true, let id = uploader?.id, let own = deviceID() else { return false }
         return id != own
     }
 
@@ -234,6 +251,9 @@ final class HealthSyncController {
         _ = await currentSync?.task.result
         clearLocalSyncState(clearStatus: true)
     }
+
+    /// What was read is gone, as after restoring a backup without it: the next sync reads everything again.
+    func forgetProgress() { clearLocalSyncState(clearStatus: true) }
 
     private func clearLocalSyncState(clearStatus: Bool) {
         anchorData = nil
@@ -343,7 +363,8 @@ final class HealthSyncController {
                 progress: { done, total in
                     await MainActor.run { [weak self] in
                         guard total > 3 else { return }
-                        self?.progress = String(localized: "Uploading workouts \(done)/\(total)…")
+                        self?.progress = session.isLocal ? String(localized: "Reading workouts \(done)/\(total)…")
+                            : String(localized: "Uploading workouts \(done)/\(total)…")
                     }
                 },
                 send: { [weak self] batch in try await self?.upload(batch, takeOver: takeOver) }
@@ -359,7 +380,9 @@ final class HealthSyncController {
             progress = String(localized: "Reading sleep and recovery…")
             let daily = await reader.dailyMetrics(from: dailyStart, to: today)
             try Task.checkCancellation()
-            if reason == .enable, takeOver || !serverStatus.hasData, changes.uploadedCount == 0, daily.isEmpty {
+            let isEmpty = (takeOver || !serverStatus.hasData) && changes.uploadedCount == 0 && daily.isEmpty
+            // Without a server there's nothing to switch from, so it waits for the first workout.
+            if reason == .enable, isEmpty, !session.isLocal {
                 throw APIError.server(status: 400, message: String(localized: "No Apple Health data found. Check Health access and sync again."))
             }
             let dailyBatches = daily.chunked(into: Self.dailyBatchSize)
@@ -375,7 +398,7 @@ final class HealthSyncController {
 
             progress = String(localized: "Updating your plan…")
             let request = AppleHealthSyncRequest(
-                enable: reason == .enable ? true : nil,
+                enable: reason == .enable && !isEmpty ? true : nil,
                 takeOver: takeOver ? true : nil,
                 device: device,
                 characteristics: await reader.characteristics(),
@@ -398,15 +421,25 @@ final class HealthSyncController {
             session.applySettings(response.settings)
             // HealthKit also reports new workouts while the app is open, so show them right away.
             // In the background the reload waits until the app is opened again; only the Fitness
-            // widget and the watch are brought up to date.
-            if reason != .background || sourceChanged || !isAppInBackground() {
+            // widget and the watch are brought up to date (plus local reminders without a server).
+            if reason == .background, isAppInBackground() {
+                if session.isLocal {
+                    await session.finishLocalBackgroundSync()
+                } else if sourceChanged {
+                    await session.reloadAfterHealthSync(
+                        autoAmendmentStarted: response.autoAmendmentStarted == true,
+                        sourceChanged: true
+                    )
+                    await session.refreshWatchInBackground()
+                } else {
+                    await session.loadFitness()
+                    await session.refreshWatchInBackground()
+                }
+            } else {
                 await session.reloadAfterHealthSync(
                     autoAmendmentStarted: response.autoAmendmentStarted == true,
                     sourceChanged: sourceChanged
                 )
-            } else {
-                await session.loadFitness()
-                await session.refreshWatchInBackground()
             }
         } catch where error.isCancellation {
             throw CancellationError()

@@ -17,14 +17,32 @@ struct StartView: View {
                 ForEach(today) { plan in
                     NavigationLink(value: plan) { PlanRow(plan: plan) }
                 }
-                if today.isEmpty {
+                let saved = phone.saved
+                if today.isEmpty, !later.isEmpty || saved.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Nothing planned today").font(.headline)
                         if later.isEmpty {
-                            Text("Open SlopMiles on your iPhone to send your plan.").font(.footnote).foregroundStyle(.secondary)
+                            Text("Open SlopMiles on your iPhone to send your workouts.").font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                     .listRowBackground(Color.clear)
+                }
+                if today.isEmpty, later.isEmpty {
+                    // Without a plan, the athlete's own workouts are what the app is for.
+                    if !saved.isEmpty {
+                        Section("Workouts") {
+                            ForEach(saved) { plan in
+                                NavigationLink(value: plan) { PlanRow(plan: plan) }
+                            }
+                        }
+                    }
+                } else if !saved.isEmpty {
+                    NavigationLink { SavedView() } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("My Workouts").font(.headline)
+                            Text(saved.count == 1 ? "1 workout" : "\(saved.count) workouts").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 if let next = later.first {
                     NavigationLink { LaterView() } label: {
@@ -34,16 +52,18 @@ struct StartView: View {
                         }
                     }
                 }
-                Button { Task { await run.prepare(plan: nil, units: phone.units) } } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Easy Run")
-                            GPSStatus()
-                        }
-                    } icon: { Image(systemName: "figure.run") }
-                }
-                Button { Task { await run.prepare(plan: nil, units: phone.units, on: .treadmill) } } label: {
-                    Label("Easy Treadmill", systemImage: "figure.run.treadmill")
+                Section("Quick Start") {
+                    Button { Task { await run.prepare(plan: nil, units: phone.units) } } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Easy Run")
+                                GPSStatus()
+                            }
+                        } icon: { Image(systemName: "figure.run") }
+                    }
+                    Button { Task { await run.prepare(plan: nil, units: phone.units, on: .treadmill) } } label: {
+                        Label("Easy Treadmill", systemImage: "figure.run.treadmill")
+                    }
                 }
             }
             .navigationTitle {
@@ -83,6 +103,18 @@ private struct LaterView: View {
             NavigationLink { WatchPlanView(plan: plan) } label: { PlanRow(plan: plan, showsDay: true) }
         }
         .navigationTitle("Coming Up")
+    }
+}
+
+/// The athlete's own workouts, on a day that also has a plan.
+private struct SavedView: View {
+    @Environment(PhoneLink.self) private var phone
+
+    var body: some View {
+        List(phone.saved) { plan in
+            NavigationLink { WatchPlanView(plan: plan) } label: { PlanRow(plan: plan) }
+        }
+        .navigationTitle("My Workouts")
     }
 }
 
@@ -130,7 +162,8 @@ private struct PlanRow: View {
     private var facts: String {
         let facts: [String?] = switch plan {
         case .run(let plan): [
-            plan.minutes > 0 ? RunFormat.minutes(plan.minutes) : nil,
+            plan.minutes > 0 ? RunFormat.minutes(plan.minutes)
+                : plan.meters > 0 ? UnitFormatter(units: phone.units).distance(meters: plan.meters) : nil,
             plan.isTreadmill ? String(localized: "Treadmill") : plan.isTrack ? String(localized: "Track") : plan.course?.name,
             plan.optionalRepeats > 0 ? String(localized: "+\(plan.optionalRepeats) optional") : nil,
         ]
@@ -174,7 +207,7 @@ struct StrengthPlanView: View {
 
     var body: some View {
         List {
-            Button { Task { await run.prepare(strength: plan) } } label: {
+            Button { Task { await run.prepare(strength: plan.toStart) } } label: {
                 Label("Get Ready", systemImage: "dumbbell.fill").frame(maxWidth: .infinity)
             }
             .listItemTint(.slop)
@@ -217,7 +250,7 @@ struct PlanView: View {
         List {
             Button {
                 let selected: RunSession.Surface? = if chosen == nil || (chosen == .track && track == nil) { nil } else { surface }
-                Task { await run.prepare(plan: plan, units: phone.units, on: selected) }
+                Task { await run.prepare(plan: plan.toStart, units: phone.units, on: selected) }
             } label: {
                 Label("Get Ready", systemImage: "figure.run").frame(maxWidth: .infinity)
             }
@@ -251,7 +284,7 @@ struct PlanView: View {
             }
 
             Section("Steps") {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in Text(line).font(.footnote) }
+                ForEach(Array(RunFormat.lines(of: plan, units: phone.units).enumerated()), id: \.offset) { _, line in Text(line).font(.footnote) }
             }
         }
         .navigationTitle(plan.title)
@@ -265,26 +298,19 @@ struct PlanView: View {
         case .road: .road
         }
     }
+}
 
-    /// The plan with repeats together: "4 × 1200 m in 4:48–4:54".
-    private var lines: [String] {
-        let units = phone.units
-        func text(_ step: RunStep) -> String { RunFormat.summary(of: step, units: units, isTreadmill: plan.isTreadmill) }
-        guard let structure = plan.structure else {
-            return [text(RunStep.steps(for: plan, units: units)[0]), plan.heartRateCue].compactMap(\.self)
-        }
-        var lines: [String] = []
-        if let warmup = structure.warmup { lines.append(text(RunStep(kind: .warmup, target: warmup, row: ""))) }
-        for (index, block) in structure.blocks.enumerated() {
-            for step in RunStep.steps(of: block, index: index, iteration: 0, units: units) {
-                let times = block.repeat > 1 && step.kind == .work ? "\(block.repeat) × " : ""
-                lines.append(times + text(step))
-            }
-            if let optional = block.optional {
-                lines.append(String(localized: "+\(optional.repeat) if \(optional.condition)"))
-            }
-        }
-        if let cooldown = structure.cooldown { lines.append(text(RunStep(kind: .cooldown, target: cooldown, row: ""))) }
-        return lines
+/// One of the athlete's own workouts is started as a new one every time, so it's never already done.
+private extension RunPlan {
+    var toStart: RunPlan {
+        guard adHoc != nil, case .run(let plan) = WatchPlan.run(self).fresh(on: PhoneLink.day(of: .now)) else { return self }
+        return plan
+    }
+}
+
+private extension StrengthPlan {
+    var toStart: StrengthPlan {
+        guard isAdHoc == true, case .strength(let plan) = WatchPlan.strength(self).fresh(on: PhoneLink.day(of: .now)) else { return self }
+        return plan
     }
 }

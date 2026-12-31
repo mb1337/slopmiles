@@ -38,6 +38,21 @@ nonisolated struct WorkoutStructure: Codable, Sendable, Hashable {
         var `repeat`: Int
         var steps: [WorkoutStep]
         var optional: Extra?
+
+        enum CodingKeys: String, CodingKey { case `repeat`, steps, optional }
+
+        init(repeat: Int, steps: [WorkoutStep], optional: Extra? = nil) {
+            self.repeat = `repeat`
+            self.steps = steps
+            self.optional = optional
+        }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.repeat = try c.decodeIfPresent(Int.self, forKey: .repeat) ?? 1
+            self.steps = try c.decode([WorkoutStep].self, forKey: .steps)
+            self.optional = try c.decodeIfPresent(Extra.self, forKey: .optional)
+        }
     }
 
     var warmup: WorkoutStep?

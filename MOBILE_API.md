@@ -11,7 +11,7 @@ Public, no auth. Use it when the user types a server URL, to confirm it is a Slo
 ```json
 {
   "app": "slopmiles",
-  "apiVersion": 3,
+  "apiVersion": 4,
   "minSupportedApiVersion": 3,
   "authRequired": true,
   "authMethods": ["cookie", "bearer"],
@@ -24,6 +24,8 @@ Public, no auth. Use it when the user types a server URL, to confirm it is a Slo
 - `authRequired: false` means the server runs with `AUTH_DISABLED=true`; skip pairing.
 
 `API_VERSION` lives in [`shared/apiVersion.ts`](./shared/apiVersion.ts). Bump it when a response shape or endpoint the app relies on changes in a way an older app could not handle. Adding endpoints or optional fields needs no bump.
+
+**API v4** adds local-first delta sync (`POST /api/sync`) and content-addressed shoe photo blobs (`GET` and `PUT /api/blobs/:hash`), replacing `GET /api/export` and `POST /api/import`. Planned workouts are now normalized in `planned_workouts` (decoupled from `weekly_reports`), shoes include an optional SHA-256 `imageHash`, and races include an optional `updatedAt`. Existing v3 REST routes remain supported so `minSupportedApiVersion` stays 3.
 
 **API v3** connects Garmin with a Personal API key instead of a password. `POST /api/garmin/connect` replaces `/api/garmin/login` and `/api/garmin/mfa`. Garmin's API is read-only, so `PUT /api/garmin/settings`, `POST /api/garmin/workouts/push` and `DELETE /api/garmin/workouts` are gone, as are `mfaPending`, `autoPushWorkouts`, `lastWorkoutPushAt`, `lastWorkoutPushError`, `pushedWorkoutsCount` and `domain` in `GarminStatus`. v2 apps required two of those fields, so the server's minimum is v3.
 
@@ -111,9 +113,12 @@ Endpoints a companion app is most likely to use:
 | Purpose | Endpoint |
 | --- | --- |
 | Weekly plans & reviews | `GET /api/reports`, `GET /api/reports/:id` (see [Matched runs](#matched-runs)) |
+| Plan days by hand | `PUT /api/plan-days` (see [Planning by hand](#planning-by-hand)) |
 | Mark a workout done / adjust it | `PATCH /api/reports/:reportId/workouts/:workoutId` |
 | Effort against the plan | `GET /api/reports/:reportId/workouts/:workoutId/effort` → `{ effort: { score, confidence } \| null }`. `score` runs from 0 (much easier than planned) through 2 (as planned) to 4 (much harder) and can fall between levels; `confidence` is 0–1, and below 0.5 the answer is hard to tell. The workout's matched runs are judged together. `null` means scoring is off on the server or the workout has no matched run. `502` means the scoring service failed. |
 | Parts of a structured workout | `GET /api/reports/:reportId/workouts/:workoutId/comparison` → `{ comparison: { steps, estimated } \| null }` (see [Structured workouts](#structured-workouts)) |
+| Delta sync & blobs | `POST /api/sync`, `GET /api/blobs/:hash`, `PUT /api/blobs/:hash` (see [Local-first delta sync](#local-first-delta-sync)) |
+| Saved workouts | `GET /api/saved-workouts`, `PUT /api/saved-workouts/:id`, `DELETE /api/saved-workouts/:id` (see [Saved and ad hoc workouts](#saved-and-ad-hoc-workouts)) |
 | Runs | `GET /api/runs`, `GET /api/runs/live` (re-reads what the phone uploaded, syncs Garmin Connect when `force=true` and Garmin is active, or demo runs). `splits` are per kilometer; `mileSplits`, when present, are per mile; show the set in the athlete's units. On Apple Health and Garmin runs, `health.laps` can hold watch laps or kilometer/mile segments; when tagged with `unit`, show the series in the athlete's units (or the other one if that is all there is). |
 | Apple Health | `GET /api/apple-health/status`, `POST /api/apple-health/sync`, `POST /api/apple-health/disable`, `DELETE /api/apple-health/data` (see [Apple Health & Garmin](#5-apple-health--garmin)) |
 | Garmin Connect | `GET /api/garmin/status`, `POST /api/garmin/connect`, `POST /api/garmin/disconnect`, `POST /api/garmin/sync`, `DELETE /api/garmin/data` (see [Garmin Connect](#garmin-connect)) |
@@ -129,6 +134,7 @@ Endpoints a companion app is most likely to use:
 | Following and stopping a chat reply | Send your own `turnId` (8 to 64 letters, digits or hyphens, such as a UUID) with `POST /api/coach/chat`. While that request waits, poll `GET /api/coach/chat/turns/:turnId` about once a second → `{ turn: { id, startedAt, activity, text } \| null }`. `activity` is the coach's latest step in words (`null` before the first one); `text` is Markdown of its latest message so far, which can be a remark the reply replaces. How much shows depends on the AI CLI: Claude Code and Antigravity write the reply out bit by bit, Codex sends each message whole, and Pi reports nothing until it is done. `turn` is `null` before the server has the message and after the turn ends. `POST /api/coach/chat/turns/:turnId/stop` → `{ stopped }` works with every CLI: the waiting request then fails with `409` and `"code": "TURN_STOPPED"`, and nothing is saved, not even the message, so put it back in the text box. `stopped` is `false` when there is nothing to stop or the reply is already being saved. Servers without these routes ignore `turnId` and answer `404`. |
 | Review follow-up questions | `POST /api/reports/:id/follow-up-answers` |
 | Settings | `GET /api/settings`; `PUT /api/settings` takes partial updates (for example `{ "themeColor": "grape" }`, `{ "athlete": {…} }`, `{ "schedule": {…} }`, `{ "defaultWorkoutTimes": { "monday": "06:30" } }`, `{ "aiProvider": "codex_cli" }` or `{ "codexModel": "gpt-6.2-sol" }`). The small model behind chat titles and reply summaries is `agySummaryModel`/`agySummaryReasoningEffort`, `codexSummaryModel`/`codexSummaryReasoningEffort`, `piSummaryModel`/`piSummaryThinkingLevel` and `claudeSummaryModel`/`claudeSummaryEffort`; saving a blank model picks a small one automatically and a blank effort uses the model's lowest. Every model and effort in `settings` is the real one a run uses, never a placeholder: a blank or unsupported saved value comes back as the model or effort it stands for, and `max`, `ultra` or `persistent` as the highest level still offered. A model is blank only when Pi has none to offer, and an effort only when the model takes none. `athlete` and `schedule` are merged into the stored values, so send `"runDaysPerWeek": null` to mean "Flexible" rather than leaving the key out. `athlete.location` is optional free text (up to 200 characters, such as `"Denver, CO"`) the coach uses to look up the forecast; `""` turns that off. The response is `{ settings, scheduler, updatedReports? }` (plans whose workout times moved). |
+| AI coach on or off | `settings.coachEnabled`, changed with `PUT /api/settings { "coachEnabled": true }` (see [The coach is optional](#the-coach-is-optional)). Servers without the field always have a coach |
 | Onboarding | `settings.onboardingCompleted` is `false` on a fresh server until first-run setup is finished or skipped; apps show their onboarding flow while it is `false`. `PUT /api/settings { "onboardingCompleted": true }` finishes it for every app; `false` shows it again. A fresh server's training profile starts blank (empty name, coaching style and strength fields, 0 strength sessions). |
 | AI models | `GET /api/agy/models`, `GET /api/codex/models`, `GET /api/pi/models`, `GET /api/claude/models` → `{ models, live, error? }`. The server asks the CLI each time, so new models show up without an update to SlopMiles. If the CLI can't answer, `models` is the last list it gave, or a built-in one. `reasoningEfforts` leaves out `max`, `ultra` and `persistent`; when it is empty the model has no effort to choose. `live` is `false` when it isn't signed in or didn't answer. `aiProvider` is `antigravity_cli`, `codex_cli`, `pi_cli` or `claude_cli`; a client that doesn't know a value should show it as unknown rather than fail. Claude Code's settings are `claudeModel`, `claudeChatModel`, `claudeEffort`, `claudeChatEffort` and `claudeCliAvailable`. |
 | AI harnesses | `GET /api/harnesses` (`?checkUpdates=true` checks for newer `codex`/`pi` versions) → `{ harnesses, harnessesDir, inDocker, checkedAt }`. `POST /api/harnesses/:provider/install` (optional `{ "select": true }`, HTTP `202`) installs a managed harness into `HARNESS_DIR`; `POST /api/harnesses/:provider/update` (HTTP `202`) updates it; `DELETE /api/harnesses/:provider` removes a managed harness. Poll `GET /api/harnesses` while `job.status === "running"`, then reload `GET /api/settings`. |
@@ -193,6 +199,62 @@ A distance step's total target time is its `distanceMeters` divided by `maxSpeed
 For a workout with a `structure`, don't compare the session's overall pace or heart rate with the targets: it mixes easy and hard running. Show duration and distance, then each part (`comparisonRows` in [`shared/workoutComparison.ts`](./shared/workoutComparison.ts)).
 
 Standalone `strength` workouts and days with a `strengthAddon` can also carry an optional `strengthStructure` for Apple Watch: an optional `title`, `activity` (`traditional`, `functional` or `core`), optional `warmup` and `cooldown`, and `blocks` of `repeat` × `steps` (`purpose`: `work` or `recovery`). Timed holds and rests use `durationSeconds`; rep-based `work` steps omit it (open-ended on the watch) and carry a short `reps` label (e.g. `"10"`, `"8/leg"`), along with a short `name`. A step can also have a `description` of how to do it (up to 200 characters), which older plans leave out. On a day that has both a run and a `strengthAddon`, both `structure` (for the run) and `strengthStructure` (for the add-on) can be present; completion stays tracked separately (`completed` vs `strengthCompleted`).
+
+### Saved and ad hoc workouts
+
+Workouts the athlete built, apart from any plan. A `WorkoutTemplate` has a `title`, a `workoutType` (any but `rest`) and optional targets, `structure` or `strengthStructure`, `treadmill`, `track` and `courseId`.
+
+- `GET /api/saved-workouts` → `{ workouts: [{ id, workout, createdAt, updatedAt, lastUsedAt? }] }`.
+- `PUT /api/saved-workouts/:id` with `{ workout, lastUsedAt? }` creates or replaces one and returns the whole list. The client makes up the ID, so sending it again is safe. Unknown fields are dropped, and `400` says what's wrong with a workout that can't be followed.
+- `DELETE /api/saved-workouts/:id` returns the list without it, also when it was already gone.
+
+A run or strength workout started by itself has the template it was started from in `adHocWorkout`, both in `POST /api/apple-health/sync` and on the runs in `GET /api/runs`. It's never matched to a planned workout. Ad hoc strength comes in `adHocStrength` beside `runs`, as `{ date, title, … }` with the fields of a matched strength workout. `GET /api/runs/:runId/comparison` compares an ad hoc run's steps like the plan's [comparison](#structured-workouts), and is `404` for any other run.
+
+### Planning by hand
+
+`PUT /api/plan-days` with `{ days }` changes up to 14 days of the plan, all or none, and returns every report as `{ reports }`. Each day has a `date` (today up to 370 days ahead) and one of:
+
+- `workout` and/or `strength`: a [saved workout's](#saved-and-ad-hoc-workouts) `workout` object, `null` to remove that part, or left out to keep it. `strength` is added to the day's run. `editing: "<workout id>"` keeps the time and notes of the workout it replaces.
+- `from: "YYYY-MM-DD"`: what is planned on that day, as it was before this request. It's a move when that day changes too (with `clear`, or `from` to swap them), and otherwise a copy. The other day can be in the past.
+- `clear: true`: nothing.
+
+`400` says what's wrong. Days before today and workouts already done can't change. Days in a week that has a plan go into that plan. Other weeks get a report of their own with `generatorMode: "manual"`, an empty `reviewMarkdown` and no targets, which is deleted once nothing is left in it.
+
+Runs are normally checked off by their recordings. While none arrive (Apple Health chosen without any data, or Garmin not connected), `PATCH …/workouts/:workoutId` also takes `completed` for a run.
+
+### Local-first delta sync
+
+Native apps keep a local SQLite database at all times (never erasing it on pair) and sync incrementally with the server via `POST /api/sync` and content-addressed media endpoints (`GET`/`PUT /api/blobs/:hash`).
+
+```json
+{
+  "cursor": 0,
+  "deviceId": "<stable device ID>",
+  "check": false,
+  "includeHealth": true,
+  "changes": { "plannedWorkouts": [], "savedWorkouts": [], "shoes": [], "courses": [], "races": [], "vdotEntries": [], "runShoes": [], "runNotes": [], "runCorrections": [], "settings": {}, "tombstones": [] }
+}
+```
+
+- Every Tier 1 entity (user-authored planned workouts, saved workouts, shoes, courses, races, VDOT history, run overlays, and athlete settings) merges bidirectionally using `updatedAt` (LWW) and explicit tombstones. A row's time is when the athlete changed it, not when it was sent. Optional fields may be left out or `null`.
+- A day has one planned workout. When a pushed one lands on a day that has another on the server, a workout the coach planned stays, and otherwise the newer one does. Each is a `conflicts[]` entry with the `date` and a `resolution`: `server_kept` or `client_applied`. A new one that lost comes back in `tombstones`, so delete it. One that was moved there goes back to the day it had on the server, and comes back in `upserts` with the `updatedAt` you sent, so take a row that's as new as yours. Moves and swaps in one request are looked at together, and don't conflict with each other.
+- A tombstone's `deletedAt` is compared like `updatedAt`: an edit made after a deletion brings the row back, and an older one doesn't. Tombstones for activities and daily metrics only go from the server to the client (after Apple Health or Garmin data was deleted there). Delete health data with its own endpoints.
+- A cursor belongs to one server's database. Start again from `0` with all rows, and without tombstones, on another server or when the returned `cursor` is lower than the one sent.
+- With cursor `0` the athlete's profile is merged field by field: what one side left blank comes from the other. The merged one comes back in `upserts.settings`. Later syncs replace the whole profile, so a cleared field is cleared.
+- Changing the day, type, length or steps of a workout in the coach's week drops that week's `nextWeekTargetMinutes` and `nextWeekTargetDistanceKm`.
+- A finish time that `POST /api/races` would refuse is left out of its race, and a course that `POST /api/courses` would refuse isn't stored.
+- Set `"check": true` for a transactional dry-run preview (used on first pair to display any date conflicts before committing).
+- The server returns `{ cursor, serverTime, resetRequired?, upserts, tombstones, conflicts, serverState }` containing all Tier 1 changes, lightweight Tier 2 activity/daily-metric summaries (without 1 Hz series), and Tier 3 coach artifacts (`weeklyReviews`, `assessments`, `roadmaps`, `coachMemories`, `coachChatSessions`, `coachChatMessages`) since `cursor`.
+- To remove a shoe's photo, send the shoe with `hasImage: false`, no `imageHash`, and the time it was removed in `imageUpdatedAt`. Without that time, or with one before the photo's, the server keeps the photo.
+- Shoe photos sync lazily by SHA-256 content hash via `PUT /api/blobs/:hash` (binary image body, hash-verified) and `GET /api/blobs/:hash`. Uploading a blob automatically links any shoe referencing `imageHash` and queues AI shoe curation if enabled.
+
+### The coach is optional
+
+`settings.coachEnabled` is `false` on a fresh server, and stays on where SlopMiles was used before the setting existed. A missing field means on. While it's off, hide chat, reviews and roadmaps: nothing on the server asks an AI anything, scheduled reviews and auto-amendments don't run, and routes that need the coach (`POST /api/reviews/generate`, `POST /api/coach/chat`, applying a proposal, `POST /api/cron/weekly-review`) answer `403` with `"code": "COACH_OFF"`. What the coach wrote before stays readable, and AI CLIs can still be installed and signed in to.
+
+`PUT /api/settings { "coachEnabled": true }` hands planning to the coach. Its next plan replaces workouts planned by hand on the days it covers, so tell the athlete first. Add `"keepPlannedWorkouts": true` to save the ones from today on to the [saved workouts](#saved-and-ad-hoc-workouts). Its first run is the Initial Assessment, however many weeks were planned by hand. Turning it off answers `409` while a review or chat reply is being written, and deletes nothing.
+
+The weekly review has no switch of its own: it runs on schedule whenever the coach is on. `schedule.enabled` is kept for older apps and always equals `coachEnabled`; the server ignores it in a `PUT`.
 
 ## 5. Apple Health & Garmin
 

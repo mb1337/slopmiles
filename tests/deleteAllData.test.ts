@@ -202,6 +202,12 @@ describe('deleteAllUserData', () => {
       createdAt: '2026-11-28T00:00:00Z',
       updatedAt: '2026-11-28T00:00:00Z',
     });
+    db.saveSavedWorkout({
+      id: 'saved-1',
+      workout: { title: 'Easy Run', workoutType: 'easy', targetDurationMinutes: 30 },
+      createdAt: '2026-11-28T00:00:00Z',
+      updatedAt: '2026-11-28T00:00:00Z',
+    });
     const shoe1 = db.saveShoe({
       name: 'Pegasus 41',
       brand: 'Nike',
@@ -244,6 +250,7 @@ describe('deleteAllUserData', () => {
       shoes: 1,
       runShoes: 1,
       courses: 1,
+      savedWorkouts: 1,
     });
 
     assert.equal(db.listSyncedRuns({ source: 'apple_health' }).length, 0);
@@ -262,6 +269,7 @@ describe('deleteAllUserData', () => {
     assert.equal(db.listShoes().length, 0);
     assert.equal(db.listRunShoeAssignments().length, 0);
     assert.equal(db.listCourses().length, 0);
+    assert.equal(db.listSavedWorkouts().length, 0);
     assert.equal(db.listSchedulerLogs(50).length, 0);
     assert.equal(db.getKvUpdatedAt('coach_context_updated_at'), null);
     assert.equal(scheduler.getSchedulerStatus().recentLogs.length, 0);

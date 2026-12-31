@@ -21,6 +21,7 @@ struct SidebarBrand: View {
 struct SidebarSettingsPages: View {
     @Binding var page: SettingsView.Page
 
+    @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
 
     var body: some View {
@@ -30,7 +31,7 @@ struct SidebarSettingsPages: View {
                 Button {
                     page = item
                 } label: {
-                    Text(item.title)
+                    Text(item.title(isLocal: session.isLocal))
                         .bodyFont(15, weight: active ? .semibold : .regular)
                         .foregroundStyle(active ? theme.accent : SlopTheme.body)
                         // Lines up with the tab titles above.
@@ -58,12 +59,13 @@ struct SidebarStatus: View {
     @State private var error: ErrorMessage?
 
     var body: some View {
+        let showsSync = !session.isLocal || session.health.isEnabled
         VStack(alignment: .leading, spacing: 4) {
             if let race = session.upcomingRaces.first {
                 nextRace(race)
-                Hairline().padding(.horizontal, 12)
+                if showsSync { Hairline().padding(.horizontal, 12) }
             }
-            sync
+            if showsSync { sync }
         }
         .padding(.horizontal, 8)
         .padding(.bottom, 20)
@@ -154,7 +156,7 @@ struct AppCommands: Commands {
 
     var body: some Commands {
         CommandMenu("Go") {
-            ForEach(Array(MainTabView.Section.allCases.enumerated()), id: \.element) { index, item in
+            ForEach(Array(MainTabView.Section.shown(hasCoach: session?.hasCoach ?? true).enumerated()), id: \.element) { index, item in
                 Button(item.title) { section = item }
                     .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
                     .disabled(section == nil)

@@ -8,6 +8,7 @@ import { api } from './api';
  * when the workout has no steps; null when the steps can't be told apart in its runs.
  */
 export function useWorkoutComparison(
+  /** Null for a workout started by itself, which is compared by its run. */
   reportId: string | null,
   workout: PlannedWorkout | null,
   /** Keep the same array between renders: a new one asks the server again. */
@@ -15,16 +16,17 @@ export function useWorkoutComparison(
   isOffline: boolean
 ): WorkoutComparison | null | undefined {
   const [comparison, setComparison] = useState<WorkoutComparison | null>();
+  const adHocRunId = runs.length === 1 && 'adHocWorkout' in runs[0] && runs[0].adHocWorkout ? runs[0].id : null;
   const workoutId = workout?.structure && runs.length > 0 && !isOffline ? workout.id : null;
 
   useEffect(() => {
     let cancelled = false;
-    if (!reportId || !workoutId) {
+    const runId = reportId ? null : adHocRunId;
+    if (!workoutId || (!reportId && !runId)) {
       setComparison(undefined);
       return;
     }
-    api
-      .getWorkoutComparison(reportId, workoutId)
+    (reportId ? api.getWorkoutComparison(reportId, workoutId) : api.getAdHocComparison(runId!))
       .then((res) => {
         if (!cancelled) setComparison(res.comparison);
       })
@@ -34,7 +36,7 @@ export function useWorkoutComparison(
     return () => {
       cancelled = true;
     };
-  }, [reportId, workoutId, workout, runs]);
+  }, [reportId, workoutId, adHocRunId, workout, runs]);
 
   return comparison;
 }

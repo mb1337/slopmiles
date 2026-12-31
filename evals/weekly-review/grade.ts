@@ -186,6 +186,10 @@ export function caseCheck(
         detail: `${thisWeek} min vs ${lastWeek} last week planned (${change >= 0 ? '+' : ''}${change}%, allowed up to +${check.maxIncreasePct}%)`,
       };
     }
+    case 'review-mentions': {
+      const passed = check.pattern.test(analysis.reviewMarkdown ?? '');
+      return { id: check.id, passed, detail: `the review ${passed ? 'mentions' : 'never mentions'} ${check.what}` };
+    }
     case 'retired-notes': {
       const missed = check.retire.filter((id) => !retiredNoteIds.includes(id));
       const wrong = retiredNoteIds.filter((id) => !check.retire.includes(id));

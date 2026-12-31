@@ -16,7 +16,7 @@ process.env.DATA_DIR = tmpDir;
 
 const db = await import('../server/db.js');
 const demoData = await import('../server/services/demoData.js');
-const reviewEngine = await import('../server/services/reviewEngine.js');
+const runSync = await import('../server/services/runSync.js');
 
 after(() => {
   db.closeDb();
@@ -135,7 +135,7 @@ describe('demo data availability in production', () => {
       assert.throws(() => demoData.getDemoRuns(7), /not available in production/i);
       assert.throws(() => db.saveDataSource('demo'), /not available in production/i);
       await assert.rejects(
-        () => reviewEngine.fetchRunsForSource('demo', 7),
+        () => runSync.fetchRunsForSource('demo', 7),
         /not available in production/i
       );
     });
@@ -163,7 +163,7 @@ describe('demo data availability in production', () => {
 
     assert.equal(db.getDataSource(), 'demo');
     assert.equal(db.listSyncedRuns({ source: 'demo' }).length, 1);
-    assert.equal(reviewEngine.getLiveRunsWithCorrections()?.source, 'demo');
+    assert.equal(runSync.getLiveRunsWithCorrections()?.source, 'demo');
     assert.equal(db.listWeeklyReports(20).length, 2);
     assert.ok(db.getWeeklyReportById('rep-demo'));
 
@@ -174,7 +174,7 @@ describe('demo data availability in production', () => {
       // Demo runs and cached demo sync are hidden
       assert.deepEqual(db.listSyncedRuns({ source: 'demo' }), []);
       assert.equal(db.listSyncedRuns().map((r) => r.id).join(','), 'health-run-1');
-      assert.equal(reviewEngine.getLiveRunsWithCorrections(), null);
+      assert.equal(runSync.getLiveRunsWithCorrections(), null);
 
       // Demo reports, assessments, and roadmaps are excluded from list and by-ID queries
       assert.deepEqual(

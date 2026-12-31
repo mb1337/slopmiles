@@ -6,7 +6,8 @@ import { combineRuns, getSessionRuns } from '../shared/workoutSession.js';
 import { matchSyncedRunsToPlan } from '../shared/workoutUtils.js';
 
 const db = await import('../server/db.js');
-const { amendWeeklyReviewReport, syncMatchedRunsToReports } = await import('../server/services/reviewEngine.js');
+const { amendWeeklyReviewReport } = await import('../server/services/reviewEngine.js');
+const { syncMatchedRunsToReports } = await import('../server/services/runSync.js');
 
 const DATE = '2026-12-12';
 

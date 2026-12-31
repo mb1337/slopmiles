@@ -289,8 +289,8 @@ export function ShoeFormDialog({
 
               <div className="min-w-0 flex-1 space-y-2">
                 <p className="text-xs text-stone-600 dark:text-stone-400">
-                  Makes your shoes easy to spot when you tag a run. Your AI coach reads the photo to
-                  fill in the brand, model, notes and color you leave blank.
+                  Makes your shoes easy to spot when you tag a run. The AI coach, if it&rsquo;s on, reads the
+                  photo to fill in the brand, model, notes and color you leave blank.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <label

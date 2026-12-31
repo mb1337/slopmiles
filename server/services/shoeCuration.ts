@@ -5,6 +5,7 @@ import {
   clearPendingShoeCurations,
   getAthleteShoeHints,
   getShoeImageMeta,
+  isCoachEnabled,
   listAthleteNamedShoes,
   listShoeIdsToCurate,
   markShoeCurationPending,
@@ -188,6 +189,8 @@ async function drain(): Promise<void> {
 
 /** Reads a shoe's photo in the background, one shoe at a time. */
 export function queueShoeCuration(shoeId: string): void {
+  // Turning the coach on catches up.
+  if (!isCoachEnabled()) return;
   if (!queue.includes(shoeId)) queue.push(shoeId);
   markShoeCurationPending(shoeId, true);
   // Stop reading a replaced photo right away so the new one runs next.

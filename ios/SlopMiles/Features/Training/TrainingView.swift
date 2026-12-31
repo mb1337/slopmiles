@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 /// coach's review and a weekly volume chart. The open day sits beside the list where there is room
 /// (iPad) and below its row otherwise.
 struct TrainingView: View {
+    @Binding var path: [WorkoutRoute]
     @Environment(AppSession.self) private var session
     @Environment(\.units) private var units
     @Environment(\.slop) private var theme
@@ -25,6 +26,9 @@ struct TrainingView: View {
     @State private var copied = false
 
     private var today: String { session.today }
+
+    /// Shows the athlete's own workouts, which have a tab when there's no coach.
+    private func openWorkouts() { path = [.library] }
 
     var body: some View {
         let weeks = session.trainingWeeks
@@ -53,6 +57,8 @@ struct TrainingView: View {
 
                         if session.needsInitialAssessment {
                             GetStartedCallout()
+                        } else if session.isLocal, session.health.isAvailable, !session.health.isEnabled, session.runs.isEmpty {
+                            AppleHealthCallout()
                         }
 
                         weekSchedule(week, in: weeks, proxy: proxy)
@@ -75,8 +81,14 @@ struct TrainingView: View {
                             .frame(minHeight: 300)
                     } else if let loadError = session.loadError {
                         MascotEmptyState(String(localized: "Couldn't load your plan"), message: loadError) {
-                            Button("Try Again") { Task { await session.refreshAll() } }
-                                .buttonStyle(AccentButtonStyle(fullWidth: false))
+                            VStack(spacing: 8) {
+                                Button("Try Again") { Task { await session.refreshAll() } }
+                                    .buttonStyle(AccentButtonStyle(fullWidth: false))
+                                // These are on the phone, so they work without the server.
+                                Button("Workouts", systemImage: "stopwatch", action: openWorkouts)
+                                    .labelStyle(TightLabelStyle())
+                                    .buttonStyle(GhostButtonStyle())
+                            }
                         }
                     }
                 }
@@ -318,7 +330,19 @@ struct TrainingView: View {
                     }
                 }
             } else {
-                selector
+                HStack(spacing: 0) {
+                    selector
+                    Spacer(minLength: 0)
+                    // Up here, since the other actions are below a week that can get long.
+                    if session.hasCoach { Button(action: openWorkouts) { Label("Workouts", image: "NavIcon-workouts") }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(theme.accent)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
+                        .padding(.trailing, -10)
+                    }
+                }
             }
 
             WeekTotals(week: week, strength: strengthProgress(week.days.compactMap(\.workout)))
@@ -330,7 +354,7 @@ struct TrainingView: View {
                     .padding(.top, 4)
             }
 
-            if week.isReadyForEarlyReview {
+            if session.hasCoach, week.isReadyForEarlyReview {
                 RunReviewButton(title: "Run Review & Next Plan", systemImage: "calendar.badge.checkmark", fullWidth: !isSplit)
                     .padding(.top, 8)
             }
@@ -353,6 +377,14 @@ struct TrainingView: View {
                             UnreadDot()
                         }
                     }
+                }
+            }
+
+            if session.canEditPlan { WeekPlanMenu(week: week) }
+
+            if isSplit, session.hasCoach {
+                Button(action: openWorkouts) {
+                    Label("Workouts", systemImage: "stopwatch")
                 }
             }
 
@@ -601,6 +633,47 @@ private struct GetStartedCallout: View {
             RunReviewButton(fullWidth: !isSplit)
                 .padding(.top, 10)
         }
+    }
+}
+
+private struct AppleHealthCallout: View {
+    @Environment(AppSession.self) private var session
+    @Environment(\.isSplit) private var isSplit
+    @State private var isEnabling = false
+    @State private var error: ErrorMessage?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("See your Apple Watch workouts here")
+                .displayFont(20)
+            Text("Turn on Apple Health so runs and strength sessions you record on your watch show up on your calendar and check off your plan.")
+                .bodyFont(14)
+                .foregroundStyle(SlopTheme.secondary)
+            Button {
+                guard !isEnabling, !session.health.isEnabling else { return }
+                isEnabling = true
+                Task {
+                    defer { isEnabling = false }
+                    await $error.capture("Couldn't read Apple Health") {
+                        try await session.health.enable()
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    if isEnabling || session.health.isEnabling {
+                        ProgressView().tint(.white)
+                        Text("Connecting Apple Health…")
+                    } else {
+                        Image(systemName: "heart.fill")
+                        Text("Use Apple Health")
+                    }
+                }
+            }
+            .buttonStyle(AccentButtonStyle(fullWidth: !isSplit))
+            .disabled(isEnabling || session.health.isEnabling)
+            .padding(.top, 10)
+        }
+        .errorAlert($error)
     }
 }
 

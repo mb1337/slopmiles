@@ -109,6 +109,13 @@ export function PlanVsActual({
       : wholeRunRows
   ).filter((row) => row.planned || row.actual);
 
+  const hasPaceTarget = Boolean(
+    paceCue ||
+      workout.structure?.blocks.some((b) =>
+        b.steps.some((s) => s.purpose === 'work' && (s.minSpeedMps || s.maxSpeedMps))
+      )
+  );
+
   return (
     <>
       <table className="w-full max-w-xl table-fixed text-left text-sm">
@@ -149,7 +156,7 @@ export function PlanVsActual({
       {workout.structure && (comparison === null || comparison?.estimated) && (
         <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
           {comparison === null
-            ? `The planned parts couldn't be told apart in this run, so ${onTreadmill ? "they aren't" : "pace isn't"} compared.`
+            ? `The planned parts couldn't be told apart in this run, so ${onTreadmill || !hasPaceTarget ? "they aren't" : "pace isn't"} compared.`
             : 'Some parts were worked out from changes in your pace.'}
         </p>
       )}

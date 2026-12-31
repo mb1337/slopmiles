@@ -134,6 +134,7 @@ process.env.PI_CLI_PATH = mockPiPath;
 process.env.PI_CODING_AGENT_DIR = piAgentDir;
 
 const db = await import('../server/db.js');
+db.saveCoachEnabled(true);
 const piCli = await import('../server/services/piCli.js');
 const aiProvider = await import('../server/services/aiProvider.js');
 const coachChat = await import('../server/services/coachChat.js');

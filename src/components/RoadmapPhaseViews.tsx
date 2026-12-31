@@ -62,7 +62,7 @@ export function buildPhaseEntries({
       isCurrent: phase.id === currentPhaseId,
       isDone: phase.endDate < todayIso,
       plannedMinutes: phaseWeeks.reduce((sum, week) => sum + week.targetMinutesMid, 0),
-      loggedMinutes: phaseWeeks.reduce((sum, week) => sum + week.actualMinutes, 0),
+      loggedMinutes: phaseWeeks.reduce((sum, week) => sum + (week.actualMinutes ?? 0), 0),
     };
   });
 }

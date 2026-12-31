@@ -207,7 +207,9 @@ export function RacesView({
             </div>
             {upcoming.length === 0 ? (
               <p className="mt-3 text-sm text-stone-500 dark:text-stone-400">
-                No upcoming races. Add one and your coach will plan around it.
+                {settings.coachEnabled === false
+                  ? 'No upcoming races.'
+                  : 'No upcoming races. Add one and your coach will plan around it.'}
               </p>
             ) : (
               <div className="mt-1 divide-y divide-black/[0.07] dark:divide-white/[0.08]">

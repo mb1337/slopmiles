@@ -232,6 +232,44 @@ describe('piece by piece comparison', () => {
     assert.equal(cooldown.average?.durationSeconds, 600);
   });
 
+  it('keeps watch activity marks when a warm-up runs well past its planned time', () => {
+    const fartlek: WorkoutStructure = {
+      warmup: { durationSeconds: 30 },
+      blocks: [
+        {
+          repeat: 2,
+          steps: [
+            { purpose: 'work', durationSeconds: 30 },
+            { purpose: 'recovery', durationSeconds: 30 },
+          ],
+        },
+      ],
+      cooldown: { durationSeconds: 30 },
+    };
+    const stretches: Stretch[] = [
+      [62, EASY],
+      [30, FAST],
+      [30, JOG],
+      [30, FAST],
+      [30, JOG],
+      [11, EASY],
+    ];
+    const activities = boundsOf(stretches).map(([from, to]) => ({
+      activityType: 'running',
+      start: iso(from),
+      end: iso(to),
+    }));
+    const result = compare(fartlek, [makeUpload(stretches, { activities })]);
+    assert.ok(result);
+    assert.equal(result.estimated, false);
+    const [warmup, work, recovery, cooldown] = result.steps;
+    assert.equal(warmup.average?.durationSeconds, 62);
+    assert.equal(work.completed, 2);
+    assert.deepEqual(work.pieces.map((p) => p.durationSeconds), [30, 30]);
+    assert.equal(recovery.completed, 1);
+    assert.equal(cooldown.average?.durationSeconds, 41);
+  });
+
   it('repairs a watch step that runs on to the end of the workout', () => {
     const stretches = asPlanned();
     const bounds = boundsOf(stretches);
@@ -260,6 +298,34 @@ describe('piece by piece comparison', () => {
     const result = compare(intervals, [upload]);
     assert.equal(result?.estimated, false);
     assert.equal(result?.steps[1].completed, 4);
+  });
+
+  it('still finds reps by pace when some lap presses were missed', () => {
+    const structure: WorkoutStructure = {
+      ...intervals,
+      blocks: [
+        {
+          repeat: 6,
+          steps: [
+            { purpose: 'work', durationSeconds: 60 },
+            { purpose: 'recovery', durationSeconds: 60 },
+          ],
+        },
+      ],
+    };
+    const stretches: Stretch[] = [
+      [600, EASY],
+      ...Array.from({ length: 6 }, (): Stretch[] => [[60, FAST], [60, JOG]]).flat(),
+      [600, EASY],
+    ];
+    const presses = boundsOf(stretches).slice(1);
+    // Stopped pressing after the third rep, then forgot the first two presses.
+    for (const pressed of [presses.slice(0, 7), presses.slice(2)]) {
+      const events: HealthWorkoutEvent[] = pressed.map(([from]) => ({ type: 'marker', start: iso(from) }));
+      const result = compare(structure, [makeUpload(stretches, { events })]);
+      assert.equal(result?.steps[1].completed, 6);
+      assert.equal(result?.estimated, true);
+    }
   });
 
   it('finds the parts from pace when only automatic splits were recorded', () => {

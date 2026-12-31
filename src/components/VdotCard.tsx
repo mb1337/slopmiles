@@ -154,8 +154,7 @@ export function VdotCard({
           </div>
         ) : (
           <p className="mt-3 max-w-2xl text-sm text-stone-600 dark:text-stone-400">
-            No VDOT yet. Add a recent race result below, let your coach set one, or enter it now to
-            see predicted race times.
+            No VDOT yet. Add a recent race result below, or enter it now to see predicted race times.
           </p>
         ))}
 

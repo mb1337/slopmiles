@@ -71,7 +71,9 @@ private struct ThisDeviceSection: View {
     var body: some View {
         SettingsSection(
             String(localized: "Push Notifications"),
-            subtitle: String(localized: "Notifications on this \(UIDevice.current.model) for scheduled workouts, weekly coaching reviews, end-of-cycle assessments and coach replies."),
+            subtitle: session.hasCoach
+                ? String(localized: "Notifications on this \(UIDevice.current.model) for scheduled workouts, weekly coaching reviews, end-of-cycle assessments and coach replies.")
+                : String(localized: "Notifications on this \(UIDevice.current.model) for scheduled workouts."),
             showsRule: false
         ) {
             statusPill
@@ -217,16 +219,86 @@ private struct ThisDeviceSection: View {
     }
 }
 
-// MARK: - Alert preferences
+// MARK: - Reminders without a server
 
-private struct AlertPreferencesSection: View {
-    let config: PushNotificationConfig
+/// Workout reminders that this phone sets itself.
+struct RemindersPage: View {
     let onOpenProfile: () -> Void
-    let onOpenCoach: () -> Void
 
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
     @State private var error: ErrorMessage?
+
+    private var registrar: PushRegistrar { .shared }
+    private var isOn: Bool { registrar.isAuthorized && session.settings?.notifications?.workoutsEnabled == true }
+
+    var body: some View {
+        SettingsSection(String(localized: "Workout Reminders"), showsRule: false) {
+            Toggle(isOn: Binding(get: { isOn }, set: setOn)) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Remind Me About Workouts").bodyFont(14, weight: .bold).foregroundStyle(SlopTheme.ink)
+                    Text("For workouts you put on a day. Skipped once they're done.").bodyFont(12).foregroundStyle(SlopTheme.muted)
+                }
+            }
+            .tint(theme.accent)
+            .disabled(registrar.authorizationStatus == .denied)
+            if registrar.authorizationStatus == .denied {
+                RuledCallout(color: Hue.rose.solid) {
+                    Text("Notifications are turned off for SlopMiles").bodyFont(13, weight: .bold)
+                    Button {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                    } label: {
+                        Label("Open Settings", systemImage: "gear").labelStyle(TightLabelStyle())
+                    }
+                    .buttonStyle(OutlineButtonStyle())
+                }
+            }
+            if isOn, let config = session.settings?.notifications {
+                LeadTimePicker(minutes: config.workoutLeadMinutes) { save(PushConfigPatch(workoutLeadMinutes: $0)) }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Workout times: \(WorkoutTimeGroups.summary(session.settings?.defaultWorkoutTimes))")
+                        .bodyFont(12).foregroundStyle(SlopTheme.muted)
+                    Button("Edit", action: onOpenProfile)
+                        .bodyFont(12, weight: .bold).foregroundStyle(theme.accent).buttonStyle(.plain)
+                }
+            }
+        }
+        .task { await registrar.refreshAuthorizationStatus() }
+        .onChange(of: scenePhase) { _, phase in
+            // Back from the Settings app, where notifications may have been turned on or off.
+            guard phase == .active else { return }
+            Task {
+                await registrar.refreshAuthorizationStatus()
+                session.updateReminders()
+            }
+        }
+        .errorAlert($error)
+    }
+
+    private func setOn(_ on: Bool) {
+        Task {
+            await $error.capture("Couldn't change reminders") {
+                if on, !registrar.isAuthorized, try await !registrar.requestAuthorization() { return }
+                try await update(PushConfigPatch(workoutsEnabled: on))
+            }
+        }
+    }
+
+    private func save(_ patch: PushConfigPatch) {
+        Task { await $error.capture("Couldn't change reminders") { try await update(patch) } }
+    }
+
+    private func update(_ patch: PushConfigPatch) async throws {
+        session.applySettings(try await session.call { try await $0.updatePushConfig(patch) }.settings)
+        session.updateReminders()
+    }
+}
+
+private struct LeadTimePicker: View {
+    let minutes: Int
+    let onChange: (Int) -> Void
 
     /// The web's `WORKOUT_LEAD_TIME_OPTIONS`.
     static let leadTimeOptions: [(minutes: Int, label: LocalizedStringResource)] = [
@@ -241,6 +313,32 @@ private struct AlertPreferencesSection: View {
         (720, "12 hours before"),
         (1440, "1 day before"),
     ]
+
+    var body: some View {
+        FieldLabel(String(localized: "Notify Before Workout")) {
+            Picker("Notify Before Workout", selection: Binding(get: { minutes }, set: onChange)) {
+                if !Self.leadTimeOptions.contains(where: { $0.minutes == minutes }) {
+                    Text("\(minutes) minutes before").tag(minutes)
+                }
+                ForEach(Self.leadTimeOptions, id: \.minutes) { option in
+                    Text(option.label).tag(option.minutes)
+                }
+            }
+            .menuPickerField()
+        }
+    }
+}
+
+// MARK: - Alert preferences
+
+private struct AlertPreferencesSection: View {
+    let config: PushNotificationConfig
+    let onOpenProfile: () -> Void
+    let onOpenCoach: () -> Void
+
+    @Environment(AppSession.self) private var session
+    @Environment(\.slop) private var theme
+    @State private var error: ErrorMessage?
 
     var body: some View {
         SettingsSection(
@@ -261,6 +359,14 @@ private struct AlertPreferencesSection: View {
                         .padding(.bottom, 16)
                 }
 
+                if session.hasCoach { fromTheCoach }
+            }
+        }
+        .errorAlert($error)
+    }
+
+    @ViewBuilder
+    private var fromTheCoach: some View {
                 Hairline()
                 toggleRow(
                     String(localized: "Weekly Reviews"),
@@ -283,9 +389,6 @@ private struct AlertPreferencesSection: View {
                         isOn: chatRepliesEnabled
                     ) { save(PushConfigPatch(chatRepliesEnabled: $0)) }
                 }
-            }
-        }
-        .errorAlert($error)
     }
 
     private func toggleRow(_ title: String, detail: String, isOn: Bool, onChange: @escaping @MainActor (Bool) -> Void) -> some View {
@@ -306,20 +409,7 @@ private struct AlertPreferencesSection: View {
 
     private var workoutTiming: some View {
         VStack(alignment: .leading, spacing: 12) {
-            FieldLabel(String(localized: "Notify Before Workout")) {
-                Picker("Notify Before Workout", selection: Binding(
-                    get: { config.workoutLeadMinutes },
-                    set: { save(PushConfigPatch(workoutLeadMinutes: $0)) }
-                )) {
-                    if !Self.leadTimeOptions.contains(where: { $0.minutes == config.workoutLeadMinutes }) {
-                        Text("\(config.workoutLeadMinutes) minutes before").tag(config.workoutLeadMinutes)
-                    }
-                    ForEach(Self.leadTimeOptions, id: \.minutes) { option in
-                        Text(option.label).tag(option.minutes)
-                    }
-                }
-                .menuPickerField()
-            }
+            LeadTimePicker(minutes: config.workoutLeadMinutes) { save(PushConfigPatch(workoutLeadMinutes: $0)) }
 
             VStack(alignment: .leading, spacing: 6) {
                 linkRow(

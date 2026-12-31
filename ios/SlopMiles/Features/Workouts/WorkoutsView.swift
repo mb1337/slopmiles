@@ -1,0 +1,369 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Where the screens below the workouts list go.
+enum WorkoutRoute: Hashable {
+    /// The list itself, from Training.
+    case library
+    case detail(WorkoutSource)
+    /// A new workout, or a change of a saved one.
+    case editor(WorkoutTemplate, savedID: String?)
+}
+
+/// Which workout a screen shows. A saved one is looked up, so it's always the latest.
+enum WorkoutSource: Hashable {
+    case saved(String)
+    case recent(RecentWorkout)
+    case starter(WorkoutTemplate)
+}
+
+extension View {
+    /// Goes on every stack that has `WorkoutsView` in it.
+    func workoutDestinations(path: Binding<[WorkoutRoute]>) -> some View {
+        navigationDestination(for: WorkoutRoute.self) { route in
+            switch route {
+            case .library: WorkoutsView(path: path)
+            case .detail(let source): WorkoutDetailView(source: source, path: path)
+            case .editor(let workout, let savedID): WorkoutEditorView(workout: workout, savedID: savedID, path: path)
+            }
+        }
+    }
+}
+
+/// The athlete's own workouts: saved, started lately, and a few to begin with.
+struct WorkoutsView: View {
+    @Binding var path: [WorkoutRoute]
+    @Environment(WorkoutLibrary.self) private var library
+    @Environment(AppModel.self) private var model
+    @Environment(\.slop) private var theme
+    @State private var isImporting = false
+    @State private var error: ErrorMessage?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                Button { path.append(.editor(.new(.easy), savedID: nil)) } label: {
+                    Label("Build a Workout", systemImage: "plus")
+                }
+                .buttonStyle(AccentButtonStyle())
+
+                if !library.saved.isEmpty {
+                    WorkoutListSection(String(localized: "Saved")) {
+                        ForEach(library.saved) { row($0.workout, .saved($0.id)) }
+                    }
+                }
+                if !library.recent.isEmpty {
+                    WorkoutListSection(String(localized: "Recent")) {
+                        ForEach(library.recent) { row($0.workout, .recent($0)) }
+                    }
+                }
+                WorkoutListSection(String(localized: "Ideas"), subtitle: String(localized: "Start one as it is, or make it your own.")) {
+                    ForEach(WorkoutTemplate.starters, id: \.self) { row($0, .starter($0)) }
+                }
+                if case .local = model.phase {
+                    Button("I have a SlopMiles server") { model.showsConnect = true }
+                        .buttonStyle(GhostButtonStyle(color: SlopTheme.muted))
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .readableWidth(640)
+            .padding(16)
+        }
+        .slopScreenBackground()
+        .navigationTitle("Workouts")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Import", systemImage: "square.and.arrow.down") { isImporting = true }
+                    .accessibilityHint("Opens a workout or week that someone sent you")
+            }
+        }
+        .fileImporter(isPresented: $isImporting, allowedContentTypes: [.json]) { result in
+            switch result {
+            case .success(let url): model.openedFile = url
+            case .failure(let failure): error = ErrorMessage("Couldn't open the file", failure)
+            }
+        }
+        .errorAlert($error)
+        .alert("Workouts", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
+        } message: { Text(library.problem ?? "") }
+    }
+
+    private func row(_ workout: WorkoutTemplate, _ source: WorkoutSource) -> some View {
+        NavigationLink(value: WorkoutRoute.detail(source)) { WorkoutRow(workout: workout) }
+            .buttonStyle(.plain)
+    }
+}
+
+/// A heading over an outlined list.
+struct WorkoutListSection<Rows: View>: View {
+    var title: String
+    var subtitle: String?
+    @ViewBuilder var rows: Rows
+
+    init(_ title: String, subtitle: String? = nil, @ViewBuilder rows: () -> Rows) {
+        (self.title, self.subtitle, self.rows) = (title, subtitle, rows())
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeading(title: title, subtitle: subtitle)
+            VStack(spacing: 0) {
+                Group(subviews: rows) { subviews in
+                    ForEach(subviews) { subview in
+                        if subview.id != subviews.first?.id { Hairline() }
+                        subview
+                    }
+                }
+            }
+            .slopOutlined()
+        }
+    }
+}
+
+struct WorkoutRow: View {
+    var workout: WorkoutTemplate
+    /// What a tap does. Nil for a row that only shows the workout.
+    var symbol: String? = "chevron.right"
+    @Environment(\.units) private var units
+    @Environment(AppSession.self) private var session: AppSession?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 2).fill(workout.workoutType.tint).frame(width: 4, height: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(workout.title).bodyFont(15, weight: .bold).foregroundStyle(SlopTheme.ink)
+                    .multilineTextAlignment(.leading)
+                let facts = workout.facts(units: units, courseName: session?.courseName(of: workout))
+                Text("\(Text(workout.workoutType.label).bold().foregroundStyle(workout.workoutType.hue.text)) \(facts.map { "· \($0)" }.joined(separator: " "))")
+                    .bodyFont(12).foregroundStyle(SlopTheme.muted)
+            }
+            Spacer(minLength: 0)
+            if let symbol {
+                Image(systemName: symbol).font(.system(size: 12, weight: .bold)).foregroundStyle(SlopTheme.faint)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .contentShape(.rect)
+        .pointerHighlight(cornerRadius: 12)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension AppSession {
+    func course(of workout: WorkoutTemplate) -> Course? {
+        workout.courseId.flatMap { id in courses?.first { $0.id == id && !$0.isTrack }?.course }
+    }
+
+    func courseName(of workout: WorkoutTemplate) -> String? { course(of: workout)?.name }
+}
+
+/// One workout and its steps, and the button that starts it.
+struct WorkoutDetailView: View {
+    var source: WorkoutSource
+    @Binding var path: [WorkoutRoute]
+    @Environment(WorkoutLibrary.self) private var library
+    @Environment(AppSession.self) private var session: AppSession?
+    @Environment(\.units) private var units
+    @State private var confirmsDelete = false
+    @State private var isPlanning = false
+    /// Saved from here, for the checkmark.
+    @State private var hasSaved = false
+
+    private var savedID: String? { if case .saved(let id) = source { id } else { nil } }
+    private var workout: WorkoutTemplate? {
+        switch source {
+        case .saved(let id): library.saved(id: id)?.workout
+        case .recent(let recent): recent.workout
+        case .starter(let workout): workout
+        }
+    }
+
+    var body: some View {
+        // Nil for a moment while the screen closes after a delete, or when another device deleted it.
+        if let workout {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(workout.title).displayFont(26).accessibilityAddTraits(.isHeader)
+                        let facts = workout.facts(units: units, courseName: session?.courseName(of: workout))
+                        Text("\(Text(workout.workoutType.label).bold().foregroundStyle(workout.workoutType.hue.text)) \(facts.map { "· \($0)" }.joined(separator: " "))")
+                            .bodyFont(14).foregroundStyle(SlopTheme.muted)
+                    }
+                    StartWorkoutButton(workout: workout, savedID: savedID)
+                    WorkoutSteps(workout: workout)
+                    actions(workout)
+                }
+                .readableWidth(640)
+                .padding(16)
+            }
+            .slopScreenBackground()
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    ShareLink(item: WorkoutFile(workout), preview: SharePreview(workout.title))
+                }
+            }
+        } else {
+            MascotEmptyState(String(localized: "This workout was deleted")).slopScreenBackground()
+        }
+    }
+
+    private func actions(_ workout: WorkoutTemplate) -> some View {
+        FlowLayout(spacing: 8, lineSpacing: 8) {
+            if session?.canEditPlan == true {
+                Button("Add to a Day", systemImage: "calendar.badge.plus") { isPlanning = true }
+                    .sheet(isPresented: $isPlanning) { AddToDaySheet(workout: workout, savedID: savedID) }
+            }
+            if let savedID {
+                Button("Edit", systemImage: "pencil") { path.append(.editor(workout, savedID: savedID)) }
+                Button("Duplicate", systemImage: "plus.square.on.square") {
+                    var copy = workout
+                    copy.title = String(String(localized: "\(workout.title) copy").prefix(WorkoutTemplate.Limits.title))
+                    let saved = library.save(copy)
+                    path.append(.detail(.saved(saved.id)))
+                }
+                Button("Delete", systemImage: "trash", role: .destructive) { confirmsDelete = true }
+                    .confirmationDialog("Delete “\(workout.title)”?", isPresented: $confirmsDelete, titleVisibility: .visible) {
+                        Button("Delete", role: .destructive) {
+                            path.removeAll { $0 == .detail(source) }
+                            library.delete(id: savedID)
+                        }
+                    }
+            } else {
+                Button(hasSaved ? "Saved" : "Save", systemImage: hasSaved ? "checkmark" : "bookmark") {
+                    library.save(workout)
+                    hasSaved = true
+                }
+                .disabled(hasSaved)
+                .sensoryFeedback(.success, trigger: hasSaved)
+                Button("Change", systemImage: "pencil") { path.append(.editor(workout, savedID: nil)) }
+                if case .recent(let recent) = source {
+                    Button("Remove", systemImage: "trash", role: .destructive) {
+                        path.removeAll { $0 == .detail(source) }
+                        library.deleteRecent(id: recent.id)
+                    }
+                }
+            }
+        }
+        .labelStyle(TightLabelStyle())
+        .buttonStyle(OutlineButtonStyle())
+    }
+}
+
+/// The steps in the order they're done, and how to do each exercise.
+struct WorkoutSteps: View {
+    var workout: WorkoutTemplate
+    @Environment(\.units) private var units
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeading(title: String(localized: "Steps"))
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(workout.lines(units: units.units).enumerated()), id: \.offset) { index, line in
+                    if index > 0 { Hairline() }
+                    Text(line).bodyFont(15).foregroundStyle(SlopTheme.body).padding(.vertical, 10)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .slopOutlined()
+            ForEach(Array(descriptions.enumerated()), id: \.offset) { _, exercise in
+                Text("\(Text(exercise.name).bold().foregroundStyle(SlopTheme.ink)): \(exercise.text)")
+                    .bodyFont(13).foregroundStyle(SlopTheme.secondary)
+            }
+        }
+    }
+
+    private var descriptions: [(name: String, text: String)] {
+        (workout.strengthStructure?.blocks ?? []).flatMap(\.steps).compactMap { step in
+            guard let name = step.name, let text = step.description?.nonEmpty else { return nil }
+            return (name, text)
+        }
+    }
+}
+
+/// Starts a workout by itself on the watch, or says what's missing to do that.
+struct StartWorkoutButton: View {
+    var workout: WorkoutTemplate
+    var savedID: String?
+    /// Checks and finishes the workout first. Nil when it can't be started as it is.
+    var prepare: (() -> WorkoutTemplate?)?
+    @Environment(WorkoutLibrary.self) private var library
+    @Environment(AppSession.self) private var session: AppSession?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                guard let workout = prepare.map({ $0() }) ?? workout else { return }
+                WatchStarter.shared.open(workout.watchPlan(
+                    date: session?.today ?? DateFormatting.today(in: .current), course: session?.course(of: workout)
+                ))
+                library.markStarted(workout, savedID: savedID)
+            } label: {
+                Label("Start on Apple Watch", systemImage: "applewatch")
+            }
+            .buttonStyle(WorkoutButtonStyle(hue: workout.workoutType.hue, isFullWidth: true))
+            .disabled(obstacle != nil)
+            .accessibilityHint("Gets your watch ready. Nothing is recorded until you start.")
+            if let obstacle { Text(obstacle).bodyFont(12).foregroundStyle(SlopTheme.muted) }
+        }
+    }
+
+    private var obstacle: String? {
+        if LiveWorkoutStore.shared.workout != nil { return String(localized: "Finish the workout that's going on first.") }
+        return switch WatchLink.shared.status {
+        case .noWatch: String(localized: "To start workouts, pair an Apple Watch with this iPhone.")
+        case .notInstalled: String(localized: "Install SlopMiles on your watch from the Watch app on this iPhone to start workouts.")
+        case .waiting, .sent: nil
+        }
+    }
+}
+
+/// What's in a workout file, before it's saved.
+struct WorkoutImportSheet: View {
+    var workout: WorkoutTemplate
+    @Environment(WorkoutLibrary.self) private var library
+    @Environment(\.units) private var units
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(workout.title).displayFont(26)
+                        Text(([workout.workoutType.label] + workout.facts(units: units)).joined(separator: " · "))
+                            .bodyFont(14).foregroundStyle(SlopTheme.muted)
+                    }
+                    WorkoutSteps(workout: workout)
+                    if hasTargets {
+                        Text("Paces and heart rates are the sender's. Edit the workout after saving it to set your own.")
+                            .bodyFont(13).foregroundStyle(SlopTheme.secondary)
+                    }
+                }
+                .padding(16)
+            }
+            .slopScreenBackground()
+            .navigationTitle("Import Workout")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        library.save(workout)
+                        dismiss()
+                    }
+                    .bold()
+                }
+            }
+        }
+    }
+
+    private var hasTargets: Bool {
+        guard let structure = workout.structure else { return workout.targetPaceDescription != nil || workout.targetHrZone != nil }
+        return ([structure.warmup, structure.cooldown].compactMap(\.self) + structure.blocks.flatMap(\.steps))
+            .contains { $0.minSpeedMps != nil || $0.minHeartrate != nil }
+    }
+}

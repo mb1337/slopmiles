@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { getCachedDecision, saveCachedDecision } from '../db.js';
+import { getCachedDecision, isCoachEnabled, saveCachedDecision } from '../db.js';
+import { assertCoachEnabled } from './coachSwitch.js';
 
 /**
  * Google's Decisions API: scores fixed answers instead of writing text. Optional, and only used
@@ -30,7 +31,7 @@ function getDecisionsApiKey(): string | null {
 }
 
 export function isDecisionsConfigured(): boolean {
-  return getDecisionsApiKey() !== null;
+  return isCoachEnabled() && getDecisionsApiKey() !== null;
 }
 
 /** Answers one question about `input`. The same question about the same input is only sent once. */
@@ -38,6 +39,7 @@ export async function askDecision(
   input: string,
   question: DecisionQuestion
 ): Promise<DecisionAnswer & { cached: boolean }> {
+  assertCoachEnabled();
   const apiKey = getDecisionsApiKey();
   if (!apiKey) throw new Error('GEMINI_DECISIONS_API_KEY is not set.');
 

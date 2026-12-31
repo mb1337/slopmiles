@@ -15,13 +15,14 @@ import {
   getAiProvider,
   getDataSource,
   getGarminStatus,
+  getLatestCoachReport,
   getLiveRunsCache,
   getPushNotificationConfig,
   getScheduleConfig,
   hasPushTargets,
+  isCoachEnabled,
   listRunCorrections,
   listSchedulerLogs,
-  listWeeklyReports,
   markUnread,
 } from '../db.js';
 import { syncGarminInbound } from './garminSync.js';
@@ -35,10 +36,11 @@ import {
   amendWeeklyReviewReport,
   detectPreviousWeekDataChanges,
   runWeeklyReviewJob,
-  syncLiveRuns,
   type AmendReviewResult,
   type WeeklyReviewJobResult,
 } from './reviewEngine.js';
+import { syncLiveRuns } from './runSync.js';
+import { assertCoachEnabled } from './coachSwitch.js';
 import { isDecisionsConfigured } from './decisions.js';
 import { scoreRunEditImpact } from './runDecisions.js';
 import { CoachUsageLimitError, formatResetTime, getActiveUsageLimit } from './usageLimits.js';
@@ -87,9 +89,7 @@ function finishActiveJob(
 }
 
 function inferWeeklyReviewJobKind(): 'initial_assessment' | 'weekly_review' {
-  return listWeeklyReports(1, getDataSource()).length === 0
-    ? 'initial_assessment'
-    : 'weekly_review';
+  return getLatestCoachReport(getDataSource()) ? 'weekly_review' : 'initial_assessment';
 }
 
 interface QueuedAutoAmend {
@@ -171,6 +171,7 @@ function notifyAmendmentDone(res: AmendReviewResult, label: string): void {
 }
 
 function startBackgroundAutoAmend(job: QueuedAutoAmend): void {
+  if (!isCoachEnabled()) return;
   console.log(`[scheduler] Auto-amending review ${job.reportId}: ${job.reason}`);
   void runTrackedJob(
     'auto_amendment',
@@ -334,8 +335,9 @@ export function refreshWeeklyScheduler(): void {
   const cfg = getScheduleConfig();
   if (!cfg.enabled) {
     clearUsageLimitRetry();
+    pendingAutoAmend = null;
     pendingScheduledReviewAt = null;
-    console.log('[scheduler] Weekly automatic review is disabled.');
+    console.log('[scheduler] The AI coach is off, so there is no weekly review.');
     refreshWorkoutReminderScheduler();
     refreshGarminSyncScheduler();
     return;
@@ -366,6 +368,7 @@ export function refreshWeeklyScheduler(): void {
  * updates an earlier review, so the scheduled one waits for it instead of being skipped for a week.
  */
 export async function triggerScheduledWeeklyReview(scheduledAt: Date): Promise<void> {
+  if (!isCoachEnabled()) return;
   if (activeJob?.kind === 'amendment' || activeJob?.kind === 'auto_amendment') {
     pendingScheduledReviewAt = scheduledAt;
     console.log('[scheduler] An amendment is running; the scheduled weekly review runs after it.');
@@ -386,6 +389,7 @@ async function runScheduledWeeklyReview(
   scheduledAt: Date,
   options?: { isUsageLimitRetry?: boolean }
 ): Promise<void> {
+  if (!isCoachEnabled()) return;
   try {
     await runTrackedJob(
       inferWeeklyReviewJobKind(),
@@ -484,8 +488,9 @@ export function handleScheduledReviewUsageLimit(
 }
 
 async function retryScheduledReviewAfterUsageLimit(scheduledAt: Date, busyDeferrals = 0): Promise<void> {
+  if (!isCoachEnabled()) return;
   // The athlete may have run it already, once the limit lifted.
-  const latest = listWeeklyReports(1, getDataSource())[0];
+  const latest = getLatestCoachReport(getDataSource());
   if (latest && Date.parse(latest.createdAt) > scheduledAt.getTime()) {
     console.log('[scheduler] Skipping the usage-limit retry: a review was made since.');
     return;
@@ -508,6 +513,7 @@ export function getUsageLimitRetryAt(): string | null {
 
 export function stopWeeklyScheduler(): void {
   clearUsageLimitRetry();
+  pendingAutoAmend = null;
   pendingScheduledReviewAt = null;
   if (activeTask) {
     activeTask.stop();
@@ -554,6 +560,7 @@ export async function runManualOrWebhookReview(
     fetchRunsOverride?: NonNullable<Parameters<typeof runWeeklyReviewJob>[0]>['fetchRunsOverride'];
   }
 ): Promise<WeeklyReviewJobResult> {
+  assertCoachEnabled();
   if (activeJob) {
     throw new Error('A review or assessment is already in progress. Please wait a moment.');
   }
@@ -584,6 +591,7 @@ export async function runManualOrWebhookReview(
 export async function runChatReviewAmendment(
   opts: Omit<Parameters<typeof amendWeeklyReviewReport>[0], 'triggerType' | 'force'>
 ): Promise<AmendReviewResult> {
+  assertCoachEnabled();
   if (activeJob) {
     throw new Error('A weekly review is already in progress. Please wait a moment.');
   }
@@ -610,7 +618,7 @@ export function startFollowUpAnswersAmendment(opts: {
   reportId: string;
   allowDemoFallback: boolean;
 }): boolean {
-  if (activeJob) return false;
+  if (activeJob || !isCoachEnabled()) return false;
   void runChatReviewAmendment({
     reportId: opts.reportId,
     reason: "The athlete answered the coach's follow-up questions (see context/follow_up.json).",
@@ -669,7 +677,8 @@ export async function maybeTriggerAutoAmendmentForPreviousWeek(options?: {
   fetchRunsOverride?: Parameters<typeof amendWeeklyReviewReport>[0]['fetchRunsOverride'];
 }): Promise<{ triggered: boolean; queued?: boolean; reportId?: string; reason?: string }> {
   const dataSource = options?.dataSource ?? getDataSource();
-  const latestReport = listWeeklyReports(1, dataSource)[0] ?? null;
+  if (!isCoachEnabled()) return { triggered: false };
+  const latestReport = getLatestCoachReport(dataSource);
   if (!latestReport || !latestReport.analysis.reviewMarkdown?.trim()) {
     return { triggered: false };
   }
@@ -711,6 +720,10 @@ export async function maybeTriggerAutoAmendmentForPreviousWeek(options?: {
   }
   // A later sync found different changes while this one was being judged, and handles them all.
   if (lastAutoAmendFingerprintByReportId.get(latestReport.id) !== detection.fingerprint) {
+    return { triggered: false };
+  }
+  if (!isCoachEnabled()) {
+    lastAutoAmendFingerprintByReportId.delete(latestReport.id);
     return { triggered: false };
   }
 

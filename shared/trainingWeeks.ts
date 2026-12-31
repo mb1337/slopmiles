@@ -1,5 +1,6 @@
 import { sharesHistory } from './dataSources.js';
 import type {
+  AdHocStrength,
   DataSourceMode,
   PlannedWorkout,
   RaceEvent,
@@ -35,6 +36,8 @@ export interface TrainingDay {
   workoutReportId: string | null;
   runs: SyncedRun[];
   races: RaceEvent[];
+  /** Strength done that day that is on no plan. */
+  adHocStrength: AdHocStrength[];
   loggedMovingSeconds: number;
   loggedDistanceMeters: number;
 }
@@ -193,6 +196,7 @@ export interface BuildTrainingWeeksOptions {
   reports: WeeklyReportRecord[];
   runs: SyncedRun[];
   races?: RaceEvent[];
+  adHocStrength?: AdHocStrength[];
   todayIso: string;
   reviewDayOfWeek: number;
   timezone?: string;
@@ -202,10 +206,19 @@ export interface BuildTrainingWeeksOptions {
    * (preventing deleted runs from being resurrected out of historical `report.runsSnapshot`).
    */
   runsAreAuthoritative?: boolean;
+  /** Keep one upcoming week visible to plan ahead before anything is on it. */
+  showsNextWeek?: boolean;
 }
 
 export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): TrainingWeek[] {
-  const { todayIso, reviewDayOfWeek, timezone, dataSource, runsAreAuthoritative = false } = options;
+  const {
+    todayIso,
+    reviewDayOfWeek,
+    timezone,
+    dataSource,
+    runsAreAuthoritative = false,
+    showsNextWeek = false,
+  } = options;
   const weekStartDow = getWeekStartDow(reviewDayOfWeek);
 
   const filteredReports = dataSource
@@ -279,6 +292,9 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
     }
   }
 
+  const strengthByDate = Map.groupBy(options.adHocStrength ?? [], ({ date }) => date);
+  for (const date of strengthByDate.keys()) trackDate(date);
+
   // Index workouts by date (newest report wins for a given date)
   const workoutByDate = new Map<string, { workout: PlannedWorkout; report: WeeklyReportRecord }>();
   for (const rep of sortedReports) {
@@ -289,8 +305,39 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
     }
   }
 
+  // Once the next week has a plan, the one after it can be planned.
+  if (showsNextWeek) {
+    const latestPlanStart = sortedReports.reduce(
+      (max, r) => (r.planStartDate > max ? r.planStartDate : max),
+      todayIso
+    );
+    trackDate(addDaysIso(latestPlanStart, 7));
+  }
+
   const firstWeekStart = getWeekStartForDate(earliestDate, weekStartDow);
   const lastWeekStart = getWeekStartForDate(latestDate, weekStartDow);
+
+  const pickPlanReport = (
+    candidates: WeeklyReportRecord[],
+    startDate: string,
+    endDate: string
+  ): WeeklyReportRecord | null => {
+    const exact = candidates.find((r) => r.planStartDate === startDate);
+    if (exact) return exact;
+    let best: WeeklyReportRecord | null = null;
+    let bestOverlap = 0;
+    for (const rep of candidates) {
+      const overlap = (rep.analysis.plan ?? []).filter(
+        (w) => w.date >= startDate && w.date <= endDate
+      ).length;
+      if (overlap > bestOverlap) {
+        bestOverlap = overlap;
+        best = rep;
+      }
+    }
+    return best;
+  };
+  const coachReports = sortedReports.filter((r) => r.generatorMode !== 'manual');
 
   const weeks: TrainingWeek[] = [];
   // Build newest week first
@@ -301,22 +348,10 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
     const startDate = cursor;
     const endDate = addDaysIso(startDate, 6);
 
-    // Find planReport covering this week (prefer exact planStartDate match, else max overlap)
-    let planReport: WeeklyReportRecord | null =
-      sortedReports.find((r) => r.planStartDate === startDate) ?? null;
-
-    if (!planReport) {
-      let bestOverlap = 0;
-      for (const rep of sortedReports) {
-        const overlap = (rep.analysis.plan ?? []).filter(
-          (w) => w.date >= startDate && w.date <= endDate
-        ).length;
-        if (overlap > bestOverlap) {
-          bestOverlap = overlap;
-          planReport = rep;
-        }
-      }
-    }
+    // Prefer a coach-generated report over a trimmed hand-built stub for the same week.
+    const planReport =
+      pickPlanReport(coachReports, startDate, endDate) ??
+      pickPlanReport(sortedReports, startDate, endDate);
 
     // Build 7 consecutive calendar days
     const days: TrainingDay[] = [];
@@ -352,6 +387,7 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
         workoutReportId,
         runs: dayRuns,
         races: racesByDate.get(date) ?? [],
+        adHocStrength: (strengthByDate.get(date) ?? []).toSorted((a, b) => a.startDate.localeCompare(b.startDate)),
         loggedMovingSeconds,
         loggedDistanceMeters,
       });
@@ -459,9 +495,10 @@ export function getDefaultTrainingWeekId(weeks: TrainingWeek[], todayIso: string
   if (current?.planReport) return current.id;
 
   // If an upcoming plan week already exists (e.g. generated on Saturday/Sunday for Monday),
-  // prefer that active upcoming plan week so the athlete immediately sees their next plan.
+  // prefer that active upcoming plan week so the athlete immediately sees their next plan. One made
+  // by hand is just planning ahead.
   const upcomingWithPlan = [...weeks]
-    .filter((w) => w.startDate > todayIso && Boolean(w.planReport))
+    .filter((w) => w.startDate > todayIso && w.planReport && w.planReport.generatorMode !== 'manual')
     .sort((a, b) => a.startDate.localeCompare(b.startDate))[0];
   if (upcomingWithPlan) return upcomingWithPlan.id;
 

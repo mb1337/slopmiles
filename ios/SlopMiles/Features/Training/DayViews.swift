@@ -68,7 +68,7 @@ struct DayRow: View {
 
     private var title: some View {
         let isCrossedOff = day.workout?.isCrossedOff == true
-        let isDone = day.workout.map { $0.completed == true } ?? !day.runs.isEmpty
+        let isDone = day.workout.map { $0.completed == true } ?? (!day.runs.isEmpty || !day.adHocStrength.isEmpty)
         return HStack(spacing: 6) {
             Text(day.primaryTitle)
                 .bodyFont(15, weight: day.isEmpty ? .regular : .bold)
@@ -196,6 +196,19 @@ struct DotSeparator: View {
 
 // MARK: - Day detail
 
+/// A workout's steps, one to a line.
+private struct PlannedSteps: View {
+    let lines: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { Text($1) }
+        }
+        .bodyFont(14)
+        .foregroundStyle(SlopTheme.body)
+    }
+}
+
 /// The open day (`DayDetailContent` in DayDetailPanel.tsx): races, the planned workout, and every
 /// run logged that day.
 struct DayDetailContent: View {
@@ -208,6 +221,7 @@ struct DayDetailContent: View {
     @Environment(\.slop) private var theme
     @State private var error: ErrorMessage?
     @State private var editingNotes = false
+    @State private var isAddingWorkout = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -219,16 +233,22 @@ struct DayDetailContent: View {
                 workoutSection(workout)
             }
 
-            if !day.runs.isEmpty || day.workout?.syncedStrength != nil {
+            if !day.runs.isEmpty || day.workout?.syncedStrength != nil || !day.adHocStrength.isEmpty {
                 runsSection
             }
 
-            if day.workout == nil && day.runs.isEmpty && day.races.isEmpty {
+            if day.isEmpty {
                 Text(day.isPast ? "No run was planned or logged." : "Nothing is planned for this day yet.")
                     .bodyFont(14)
                     .foregroundStyle(SlopTheme.muted)
             }
+
+            if session.canEditPlan, !day.isPast, !day.isPlanDone, day.workout == nil || day.workout?.workoutType == .rest {
+                Button("Add a Workout", systemImage: "plus") { isAddingWorkout = true }
+                    .buttonStyle(WorkoutButtonStyle(hue: .stone, isSolid: false, isSmall: true))
+            }
         }
+        .sheet(isPresented: $isAddingWorkout) { PickWorkoutSheet(date: day.date) }
         .errorAlert($error)
     }
 
@@ -268,7 +288,7 @@ struct DayDetailContent: View {
                         runs: day.workoutRuns
                     )
                     .id(workout.id)
-                    if let reportID = day.workoutReportID {
+                    if session.hasCoach, let reportID = day.workoutReportID {
                         WorkoutEffortLine(
                             reportID: reportID,
                             workout: workout,
@@ -286,6 +306,9 @@ struct DayDetailContent: View {
                     MarkdownView(details)
                         .bodyFont(14)
                         .foregroundStyle(SlopTheme.body)
+                } else if comparedSession == nil, workout.structure != nil || workout.workoutType == .strength, let template = workout.template {
+                    // The coach describes its workouts. The athlete's own are their steps.
+                    PlannedSteps(lines: template.lines(units: units.units))
                 }
                 if let rationale = workout.rationale?.nonEmpty {
                     Text("\(Text("Coach's Note:").bold().foregroundStyle(SlopTheme.secondary)) \(rationale)")
@@ -308,7 +331,7 @@ struct DayDetailContent: View {
                 TextEditorSheet(
                     title: String(localized: "Your Notes"),
                     initialText: workout.athleteNotes ?? "",
-                    prompt: String(localized: "How did it go? Anything your coach should know?")
+                    prompt: session.hasCoach ? String(localized: "How did it go? Anything your coach should know?") : String(localized: "How did it go?")
                 ) { text in
                     try await session.updateWorkout(workout, in: reportID, patch: .init(athleteNotes: text))
                 }
@@ -370,9 +393,16 @@ struct DayDetailContent: View {
             .labelStyle(TightLabelStyle())
             .displayFont(18)
             .accessibilityAddTraits(.isHeader)
-            let text = MarkdownView(content)
-                .bodyFont(14)
-                .foregroundStyle(done ? SlopTheme.muted : SlopTheme.body)
+            let text = VStack(alignment: .leading, spacing: 8) {
+                MarkdownView(content)
+                    .bodyFont(14)
+                    .foregroundStyle(done ? SlopTheme.muted : SlopTheme.body)
+                // Only a name, when the athlete added it.
+                if workout.strengthStructure != nil, !content.contains("\n"), content.count <= WorkoutTemplate.Limits.title,
+                   let template = workout.strengthTemplate {
+                    PlannedSteps(lines: template.lines(units: units.units))
+                }
+            }
             if workout.hasSeparateStrength {
                 WorkoutActions(day: day, workout: workout, isAddedStrength: true, error: $error) { text }
             } else {
@@ -403,7 +433,7 @@ struct DayDetailContent: View {
             Button {
                 editingNotes = true
             } label: {
-                Label("Add notes for your coach", systemImage: "square.and.pencil")
+                Label(session.hasCoach ? "Add notes for your coach" : "Add notes", systemImage: "square.and.pencil")
                     .labelStyle(TightLabelStyle())
             }
             .buttonStyle(GhostButtonStyle(color: theme.accent))
@@ -426,16 +456,36 @@ struct DayDetailContent: View {
             if let strength = day.workout?.syncedStrength {
                 LoggedStrengthView(strength: strength)
             }
+            ForEach(day.adHocStrength) { LoggedStrengthView(strength: $0.strength, title: $0.title) }
             ForEach(day.runs) { run in
-                LoggedRunView(
-                    run: run,
-                    isMatched: matchedIDs.contains(run.id),
-                    isComparedToPlan: comparedSession != nil && matchedIDs == [run.id],
-                    isTreadmill: run.isTreadmillRun(workout: matchedIDs.contains(run.id) ? day.workout : nil),
-                    onAddShoe: onAddShoe
-                )
+                if !matchedIDs.contains(run.id), let workout = PlannedWorkout(adHoc: run, date: day.date), hasSpecs(workout) {
+                    adHocRun(run, workout: workout)
+                } else {
+                    LoggedRunView(
+                        run: run,
+                        isMatched: matchedIDs.contains(run.id),
+                        isComparedToPlan: comparedSession != nil && matchedIDs == [run.id],
+                        isTreadmill: run.isTreadmillRun(workout: matchedIDs.contains(run.id) ? day.workout : nil),
+                        onAddShoe: onAddShoe
+                    )
+                }
             }
         }
+    }
+
+    /// A run started as a workout of its own, next to that workout's targets.
+    private func adHocRun(_ run: SyncedRun, workout: PlannedWorkout) -> some View {
+        LoggedRunView(
+            run: run, isMatched: false, isTreadmill: run.isTreadmillRun(workout: workout), onAddShoe: onAddShoe,
+            targets: AnyView(PlanVsActualTable(
+                workout: workout,
+                pace: workout.targetPaceDescription.flatMap(meaningful),
+                heartRate: workout.targetHrZone.flatMap(meaningful),
+                totals: SessionTotals(workout.sessionRuns),
+                reportID: nil,
+                runs: [run]
+            ).id(workout.id))
+        )
     }
 }
 
@@ -456,6 +506,7 @@ private struct PlanVsActualTable: View {
     let pace: String?
     let heartRate: String?
     let totals: SessionTotals
+    /// Nil for a workout started by itself, which is compared by its run.
     let reportID: String?
     /// The workout's runs that are loaded.
     let runs: [SyncedRun]
@@ -501,10 +552,17 @@ private struct PlanVsActualTable: View {
         return (length + rest).filter { $0.planned != nil || $0.actual != nil }
     }
 
+    private var hasPaceTarget: Bool {
+        if pace != nil { return true }
+        return workout.structure?.blocks.contains { block in
+            block.steps.contains { $0.purpose != "recovery" && ($0.minSpeedMps != nil || $0.maxSpeedMps != nil) }
+        } ?? false
+    }
+
     private var partsNote: String? {
         guard workout.structure != nil, let parts else { return nil }
         guard let comparison = parts.comparison else {
-            return runs.onTreadmill(for: workout)
+            return runs.onTreadmill(for: workout) || !hasPaceTarget
                 ? String(localized: "The planned parts couldn't be told apart in this run, so they aren't compared.")
                 : String(localized: "The planned parts couldn't be told apart in this run, so pace isn't compared.")
         }
@@ -512,9 +570,15 @@ private struct PlanVsActualTable: View {
     }
 
     private func loadParts() async {
-        guard workout.structure != nil, let reportID else { return }
-        let latest = try? await session.call {
-            try await $0.workoutComparison(reportID: reportID, workoutID: workout.id)
+        guard workout.structure != nil else { return }
+        let adHocRunID = runs.first { $0.adHocWorkout != nil }?.id
+        let latest: WorkoutComparisonResponse?
+        if let reportID {
+            latest = try? await session.call { try await $0.workoutComparison(reportID: reportID, workoutID: workout.id) }
+        } else if let adHocRunID {
+            latest = try? await session.call { try await $0.workoutComparison(runID: adHocRunID) }
+        } else {
+            return
         }
         guard !Task.isCancelled else { return }
         parts = latest
@@ -641,6 +705,8 @@ struct LoggedRunView: View {
     var isComparedToPlan = false
     var isTreadmill = false
     var onAddShoe: (() -> Void)?
+    /// What it was started as, next to what was run, in place of its main metrics.
+    var targets: AnyView?
 
     @Environment(AppSession.self) private var session
     @Environment(\.units) private var units
@@ -669,7 +735,9 @@ struct LoggedRunView: View {
                 }
             }
 
-            if !isComparedToPlan {
+            if let targets {
+                targets.padding(.top, 10)
+            } else if !isComparedToPlan {
                 Figures(items: figures)
                     .padding(.top, 10)
             }
@@ -758,7 +826,9 @@ struct LoggedRunView: View {
             TextEditorSheet(
                 title: String(localized: "Add Note"),
                 initialText: "",
-                prompt: String(localized: "Tell your coach how this run felt, or why it was cut short.")
+                prompt: session.hasCoach
+                    ? String(localized: "Tell your coach how this run felt, or why it was cut short.")
+                    : String(localized: "How this run felt, or why it was cut short.")
             ) { text in
                 let notes = try await session.call { try await $0.addRunNote(runID: run.id, content: text) }
                 session.updateNotes(notes, forRun: run.id)
@@ -1098,20 +1168,22 @@ struct FlowLayout: Layout {
     }
 }
 
-/// The Apple Health strength workout that completed the day's strength, shown like `LoggedRunView`.
+/// An Apple Health strength workout, shown like `LoggedRunView`: the one that completed the day's strength,
+/// or with a title one that was started by itself.
 private struct LoggedStrengthView: View {
     let strength: MatchedHealthStrength
+    var title: String?
 
     @Environment(AppSession.self) private var session
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             FlowLayout(spacing: 12, lineSpacing: 4) {
-                Text(strength.activityLabel)
+                Text(title ?? strength.activityLabel)
                     .displayFont(18)
                     .foregroundStyle(SlopTheme.ink)
                     .accessibilityAddTraits(.isHeader)
-                MatchedToPlan()
+                if title == nil { MatchedToPlan() }
             }
 
             let telemetry = strength.telemetry(fallback: session.timeZone)

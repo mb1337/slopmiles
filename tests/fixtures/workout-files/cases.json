@@ -1,0 +1,890 @@
+[
+ {
+  "name": "a simple run",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "Easy Run",
+    "workoutType": "easy",
+    "targetDurationMinutes": 30
+   }
+  },
+  "reads": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "Easy Run",
+    "workoutType": "easy",
+    "targetDurationMinutes": 30
+   }
+  }
+ },
+ {
+  "name": "steps with an optional end",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "6 × 800 m",
+    "workoutType": "intervals",
+    "track": true,
+    "structure": {
+     "warmup": {
+      "durationSeconds": 600
+     },
+     "blocks": [
+      {
+       "repeat": 6,
+       "optional": {
+        "repeat": 2,
+        "condition": "Still smooth"
+       },
+       "steps": [
+        {
+         "purpose": "work",
+         "distanceMeters": 800,
+         "minSpeedMps": 4,
+         "maxSpeedMps": 4.25,
+         "splitMeters": 400,
+         "cue": "Smooth"
+        },
+        {
+         "purpose": "recovery",
+         "durationSeconds": 120
+        }
+       ]
+      }
+     ],
+     "cooldown": {
+      "durationSeconds": 600
+     }
+    }
+   }
+  },
+  "reads": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "6 × 800 m",
+    "workoutType": "intervals",
+    "track": true,
+    "structure": {
+     "warmup": {
+      "durationSeconds": 600
+     },
+     "blocks": [
+      {
+       "repeat": 6,
+       "optional": {
+        "repeat": 2,
+        "condition": "Still smooth"
+       },
+       "steps": [
+        {
+         "purpose": "work",
+         "distanceMeters": 800,
+         "minSpeedMps": 4,
+         "maxSpeedMps": 4.25,
+         "splitMeters": 400,
+         "cue": "Smooth"
+        },
+        {
+         "purpose": "recovery",
+         "durationSeconds": 120
+        }
+       ]
+      }
+     ],
+     "cooldown": {
+      "durationSeconds": 600
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "a treadmill run",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "Belt",
+    "workoutType": "hills",
+    "treadmill": true,
+    "structure": {
+     "blocks": [
+      {
+       "repeat": 1,
+       "steps": [
+        {
+         "purpose": "work",
+         "durationSeconds": 600,
+         "minSpeedMps": 3,
+         "maxSpeedMps": 3,
+         "inclinePercent": 4
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "reads": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "Belt",
+    "workoutType": "hills",
+    "treadmill": true,
+    "structure": {
+     "blocks": [
+      {
+       "repeat": 1,
+       "steps": [
+        {
+         "purpose": "work",
+         "durationSeconds": 600,
+         "minSpeedMps": 3,
+         "maxSpeedMps": 3,
+         "inclinePercent": 4
+        }
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "strength",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "Core",
+    "workoutType": "strength",
+    "strengthStructure": {
+     "blocks": [
+      {
+       "repeat": 3,
+       "steps": [
+        {
+         "purpose": "work",
+         "name": "Squat",
+         "reps": "12"
+        },
+        {
+         "purpose": "work",
+         "name": "Plank",
+         "durationSeconds": 40
+        },
+        {
+         "purpose": "recovery",
+         "durationSeconds": 60
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "reads": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "Core",
+    "workoutType": "strength",
+    "strengthStructure": {
+     "blocks": [
+      {
+       "repeat": 3,
+       "steps": [
+        {
+         "purpose": "work",
+         "name": "Squat",
+         "reps": "12"
+        },
+        {
+         "purpose": "work",
+         "name": "Plank",
+         "durationSeconds": 40
+        },
+        {
+         "purpose": "recovery",
+         "durationSeconds": 60
+        }
+       ]
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "a week",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "week",
+   "days": [
+    {
+     "day": "Tuesday",
+     "workout": {
+      "title": "6 × 800 m",
+      "workoutType": "intervals",
+      "track": true,
+      "structure": {
+       "warmup": {
+        "durationSeconds": 600
+       },
+       "blocks": [
+        {
+         "repeat": 6,
+         "optional": {
+          "repeat": 2,
+          "condition": "Still smooth"
+         },
+         "steps": [
+          {
+           "purpose": "work",
+           "distanceMeters": 800,
+           "minSpeedMps": 4,
+           "maxSpeedMps": 4.25,
+           "splitMeters": 400,
+           "cue": "Smooth"
+          },
+          {
+           "purpose": "recovery",
+           "durationSeconds": 120
+          }
+         ]
+        }
+       ],
+       "cooldown": {
+        "durationSeconds": 600
+       }
+      }
+     }
+    },
+    {
+     "day": "Thursday",
+     "workout": {
+      "title": "Easy Run",
+      "workoutType": "easy",
+      "targetDurationMinutes": 30
+     },
+     "strength": {
+      "title": "Core",
+      "workoutType": "strength",
+      "strengthStructure": {
+       "blocks": [
+        {
+         "repeat": 3,
+         "steps": [
+          {
+           "purpose": "work",
+           "name": "Squat",
+           "reps": "12"
+          },
+          {
+           "purpose": "work",
+           "name": "Plank",
+           "durationSeconds": 40
+          },
+          {
+           "purpose": "recovery",
+           "durationSeconds": 60
+          }
+         ]
+        }
+       ]
+      }
+     }
+    },
+    {
+     "day": "Saturday",
+     "strength": {
+      "title": "Core",
+      "workoutType": "strength",
+      "strengthStructure": {
+       "blocks": [
+        {
+         "repeat": 3,
+         "steps": [
+          {
+           "purpose": "work",
+           "name": "Squat",
+           "reps": "12"
+          },
+          {
+           "purpose": "work",
+           "name": "Plank",
+           "durationSeconds": 40
+          },
+          {
+           "purpose": "recovery",
+           "durationSeconds": 60
+          }
+         ]
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "reads": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "week",
+   "days": [
+    {
+     "day": "Tuesday",
+     "workout": {
+      "title": "6 × 800 m",
+      "workoutType": "intervals",
+      "track": true,
+      "structure": {
+       "warmup": {
+        "durationSeconds": 600
+       },
+       "blocks": [
+        {
+         "repeat": 6,
+         "optional": {
+          "repeat": 2,
+          "condition": "Still smooth"
+         },
+         "steps": [
+          {
+           "purpose": "work",
+           "distanceMeters": 800,
+           "minSpeedMps": 4,
+           "maxSpeedMps": 4.25,
+           "splitMeters": 400,
+           "cue": "Smooth"
+          },
+          {
+           "purpose": "recovery",
+           "durationSeconds": 120
+          }
+         ]
+        }
+       ],
+       "cooldown": {
+        "durationSeconds": 600
+       }
+      }
+     }
+    },
+    {
+     "day": "Thursday",
+     "workout": {
+      "title": "Easy Run",
+      "workoutType": "easy",
+      "targetDurationMinutes": 30
+     },
+     "strength": {
+      "title": "Core",
+      "workoutType": "strength",
+      "strengthStructure": {
+       "blocks": [
+        {
+         "repeat": 3,
+         "steps": [
+          {
+           "purpose": "work",
+           "name": "Squat",
+           "reps": "12"
+          },
+          {
+           "purpose": "work",
+           "name": "Plank",
+           "durationSeconds": 40
+          },
+          {
+           "purpose": "recovery",
+           "durationSeconds": 60
+          }
+         ]
+        }
+       ]
+      }
+     }
+    },
+    {
+     "day": "Saturday",
+     "strength": {
+      "title": "Core",
+      "workoutType": "strength",
+      "strengthStructure": {
+       "blocks": [
+        {
+         "repeat": 3,
+         "steps": [
+          {
+           "purpose": "work",
+           "name": "Squat",
+           "reps": "12"
+          },
+          {
+           "purpose": "work",
+           "name": "Plank",
+           "durationSeconds": 40
+          },
+          {
+           "purpose": "recovery",
+           "durationSeconds": 60
+          }
+         ]
+        }
+       ]
+      }
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "leaves out what is private or unknown",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "Easy Run",
+    "workoutType": "easy",
+    "targetDurationMinutes": 30,
+    "id": "abc",
+    "date": "2026-12-30",
+    "completed": true,
+    "athleteNotes": "Sore",
+    "rationale": "Because",
+    "courseId": "home"
+   },
+   "exportedBy": "Someone"
+  },
+  "reads": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "Easy Run",
+    "workoutType": "easy",
+    "targetDurationMinutes": 30
+   }
+  }
+ },
+ {
+  "name": "another format",
+  "file": {
+   "format": "other",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "Easy Run",
+    "workoutType": "easy",
+    "targetDurationMinutes": 30
+   }
+  },
+  "reads": null
+ },
+ {
+  "name": "a newer version",
+  "file": {
+   "format": "slopmiles",
+   "version": 2,
+   "kind": "workout",
+   "workout": {
+    "title": "Easy Run",
+    "workoutType": "easy",
+    "targetDurationMinutes": 30
+   }
+  },
+  "reads": null
+ },
+ {
+  "name": "another kind",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "plan",
+   "workout": {
+    "title": "Easy Run",
+    "workoutType": "easy",
+    "targetDurationMinutes": 30
+   }
+  },
+  "reads": null
+ },
+ {
+  "name": "no title",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": " ",
+    "workoutType": "easy",
+    "targetDurationMinutes": 30
+   }
+  },
+  "reads": null
+ },
+ {
+  "name": "a kind of workout the watch has not",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "Easy Run",
+    "workoutType": "rest",
+    "targetDurationMinutes": 30
+   }
+  },
+  "reads": null
+ },
+ {
+  "name": "time and distance in a step",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "Test",
+    "workoutType": "intervals",
+    "structure": {
+     "blocks": [
+      {
+       "repeat": 1,
+       "steps": [
+        {
+         "purpose": "work",
+         "durationSeconds": 60,
+         "distanceMeters": 400
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "reads": null
+ },
+ {
+  "name": "a pace range backwards",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "Test",
+    "workoutType": "intervals",
+    "structure": {
+     "blocks": [
+      {
+       "repeat": 1,
+       "steps": [
+        {
+         "purpose": "work",
+         "durationSeconds": 60,
+         "minSpeedMps": 5,
+         "maxSpeedMps": 4
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "reads": null
+ },
+ {
+  "name": "pace and heart rate",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "Test",
+    "workoutType": "intervals",
+    "structure": {
+     "blocks": [
+      {
+       "repeat": 1,
+       "steps": [
+        {
+         "purpose": "work",
+         "durationSeconds": 60,
+         "minSpeedMps": 4,
+         "maxSpeedMps": 5,
+         "minHeartrate": 120,
+         "maxHeartrate": 140
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "reads": null
+ },
+ {
+  "name": "distance on a treadmill",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "Test",
+    "workoutType": "intervals",
+    "treadmill": true,
+    "structure": {
+     "blocks": [
+      {
+       "repeat": 1,
+       "steps": [
+        {
+         "purpose": "work",
+         "distanceMeters": 400
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "reads": null
+ },
+ {
+  "name": "too many repeats",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "Test",
+    "workoutType": "intervals",
+    "structure": {
+     "blocks": [
+      {
+       "repeat": 121,
+       "steps": [
+        {
+         "purpose": "work",
+         "durationSeconds": 60
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "reads": null
+ },
+ {
+  "name": "only recoveries",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "Test",
+    "workoutType": "intervals",
+    "structure": {
+     "blocks": [
+      {
+       "repeat": 1,
+       "steps": [
+        {
+         "purpose": "recovery",
+         "durationSeconds": 60
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "reads": null
+ },
+ {
+  "name": "an exercise without a name",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "workout",
+   "workout": {
+    "title": "Core",
+    "workoutType": "strength",
+    "strengthStructure": {
+     "blocks": [
+      {
+       "repeat": 1,
+       "steps": [
+        {
+         "purpose": "work",
+         "reps": "10"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "reads": null
+ },
+ {
+  "name": "an empty week",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "week",
+   "days": []
+  },
+  "reads": null
+ },
+ {
+  "name": "the same day twice",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "week",
+   "days": [
+    {
+     "day": "Monday",
+     "workout": {
+      "title": "Easy Run",
+      "workoutType": "easy",
+      "targetDurationMinutes": 30
+     }
+    },
+    {
+     "day": "Monday",
+     "workout": {
+      "title": "Easy Run",
+      "workoutType": "easy",
+      "targetDurationMinutes": 30
+     }
+    }
+   ]
+  },
+  "reads": null
+ },
+ {
+  "name": "a date for a day",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "week",
+   "days": [
+    {
+     "day": "2026-12-30",
+     "workout": {
+      "title": "Easy Run",
+      "workoutType": "easy",
+      "targetDurationMinutes": 30
+     }
+    }
+   ]
+  },
+  "reads": null
+ },
+ {
+  "name": "a run added as strength",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "week",
+   "days": [
+    {
+     "day": "Monday",
+     "strength": {
+      "title": "Easy Run",
+      "workoutType": "easy",
+      "targetDurationMinutes": 30
+     }
+    }
+   ]
+  },
+  "reads": null
+ },
+ {
+  "name": "strength added to strength",
+  "file": {
+   "format": "slopmiles",
+   "version": 1,
+   "kind": "week",
+   "days": [
+    {
+     "day": "Monday",
+     "workout": {
+      "title": "Core",
+      "workoutType": "strength",
+      "strengthStructure": {
+       "blocks": [
+        {
+         "repeat": 3,
+         "steps": [
+          {
+           "purpose": "work",
+           "name": "Squat",
+           "reps": "12"
+          },
+          {
+           "purpose": "work",
+           "name": "Plank",
+           "durationSeconds": 40
+          },
+          {
+           "purpose": "recovery",
+           "durationSeconds": 60
+          }
+         ]
+        }
+       ]
+      }
+     },
+     "strength": {
+      "title": "Core",
+      "workoutType": "strength",
+      "strengthStructure": {
+       "blocks": [
+        {
+         "repeat": 3,
+         "steps": [
+          {
+           "purpose": "work",
+           "name": "Squat",
+           "reps": "12"
+          },
+          {
+           "purpose": "work",
+           "name": "Plank",
+           "durationSeconds": 40
+          },
+          {
+           "purpose": "recovery",
+           "durationSeconds": 60
+          }
+         ]
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "reads": null
+ }
+]

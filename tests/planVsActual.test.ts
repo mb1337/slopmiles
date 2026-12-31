@@ -54,6 +54,7 @@ function toDay(planned: PlannedWorkout, runs: SyncedRun[]): TrainingDay {
     workoutReportId: 'report-1',
     runs,
     races: [],
+    adHocStrength: [],
     loggedDistanceMeters: runs.reduce((sum, r) => sum + r.distanceMeters, 0),
     loggedMovingSeconds: runs.reduce((sum, r) => sum + r.movingTimeSeconds, 0),
   };

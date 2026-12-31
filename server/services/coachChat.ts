@@ -47,10 +47,12 @@ import {
   hasSeparateStrengthAddon,
   isCompletableWorkout,
   isRunWorkoutType,
+  isValidIsoDate,
   isWorkoutCompleted,
   normalizeStrengthAddon,
   resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils.js';
+import { assertCoachEnabled } from './coachSwitch.js';
 import { getSessionRuns } from '../../shared/workoutSession.js';
 import { toWorkoutCourse } from '../../shared/courses.js';
 import {
@@ -87,6 +89,7 @@ import {
   listVdotHistory,
   listCourses,
   getCourseById,
+  getLatestCoachReport,
   listWeeklyReports,
   retireCoachMemory,
   saveCoachMemory,
@@ -114,20 +117,14 @@ import { buildTestFallbackCoachReply, isTestFallbackAllowed } from './testFallba
 import {
   type ChatWorkspaceChanges,
   createChatWorkspace,
-  isValidIsoDate,
   normalizeRoadmapDraft,
   VALID_MEMORY_CATEGORIES,
   VALID_WORKOUT_TYPES,
   workoutPatchesDiffer,
   workoutToComparablePatch,
 } from './coachWorkspace.js';
-import {
-  type AmendReviewResult,
-  type amendWeeklyReviewReport,
-  getLiveRunsWithCorrections,
-  syncLiveRuns,
-  syncMatchedRunsToReports,
-} from './reviewEngine.js';
+import type { AmendReviewResult, amendWeeklyReviewReport } from './reviewEngine.js';
+import { getLiveRunsWithCorrections, syncLiveRuns, syncMatchedRunsToReports } from './runSync.js';
 import {
   maybeTriggerAutoAmendmentForPreviousWeek,
   runChatReviewAmendment,
@@ -660,7 +657,10 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
 
   // The newest plan, even before its week starts (a review run early, or the scheduled one the
   // night before): proposals only apply to it.
-  const activeReport = allReports[0] ?? null;
+  const latestCoachReport = getLatestCoachReport(source);
+  const activeReport = latestCoachReport
+    ? (reportsForCoach([latestCoachReport], source)[0] ?? null)
+    : null;
   const persistedRuns = listSyncedRuns({ applyCorrections: false });
   const liveRunsById = new Map<string, SyncedRun>();
   for (const run of cachedLive?.source === source ? cachedLive.runs : []) {
@@ -720,9 +720,12 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
       reviewDayOfWeek: schedule.dayOfWeek,
       athlete,
       activeReport,
-      stepResults:
-        activeReport &&
-        describeStepResults(activeReport.analysis.plan, activeReport.dataSource, athlete.units),
+      stepResults: describeStepResults(
+        activeReport?.analysis.plan ?? [],
+        activeReport?.dataSource ?? source,
+        athlete.units,
+        liveRuns
+      ),
       defaultWorkoutTimes,
       allReports,
       assessments: recentAssessments,
@@ -1002,7 +1005,7 @@ function stageCoachChatProposal(
   // --- PRE-FLIGHT VALIDATION (validate everything before mutating DB) ---
   let targetReport: WeeklyReportRecord | null = null;
   if (proposal.workouts && proposal.workouts.length > 0) {
-    const latestReport = listWeeklyReports(1, getDataSource())[0] ?? null;
+    const latestReport = getLatestCoachReport(getDataSource());
     if (!latestReport) {
       throw new Error('No active weekly plan exists to apply these workout changes.');
     }
@@ -1049,7 +1052,7 @@ function stageCoachChatProposal(
     if (!amendReport) {
       throw new Error('The review targeted for amendment no longer exists.');
     }
-    const latestForSource = listWeeklyReports(1, amendReport.dataSource)[0] ?? null;
+    const latestForSource = getLatestCoachReport(amendReport.dataSource);
     if (latestForSource && latestForSource.id !== amendReport.id) {
       throw new Error(
         'A newer weekly review has been generated since this proposal was created. Discard this proposal or ask Coach to amend your current review.'
@@ -1379,6 +1382,7 @@ function stageCoachChatProposal(
       // A time the coach changed no longer comes from that run.
       finishRunId: upd.finishTime === existing.finishTime ? existing.finishRunId : undefined,
       notes: upd.notes?.trim() || undefined,
+      updatedAt: new Date().toISOString(),
     };
     racesById.set(next.id, next);
     raceUpdates.push(next);
@@ -1554,6 +1558,7 @@ export async function applyCoachChatProposal(
     fetchRunsOverride?: Parameters<typeof amendWeeklyReviewReport>[0]['fetchRunsOverride'];
   }
 ) {
+  assertCoachEnabled();
   const nowIso = new Date().toISOString();
   const raceIds = new Map<string, string>();
   const staged = stageCoachChatProposal(messageId, nowIso, raceIds);

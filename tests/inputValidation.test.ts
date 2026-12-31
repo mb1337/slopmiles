@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
 
 const db = await import('../server/db.js');
-const { isValidIsoDate } = await import('../server/services/coachWorkspace.js');
+const { isValidIsoDate } = await import('../shared/workoutUtils.js');
 
 after(() => {
   db.closeDb();

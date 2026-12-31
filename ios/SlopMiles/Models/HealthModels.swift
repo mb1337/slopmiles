@@ -208,6 +208,8 @@ nonisolated struct HealthWorkoutUpload: Codable, Sendable, Hashable {
     var heartRateRecoveryBpm: Double?
     /// The shoe picked in the watch app.
     var shoeId: String?
+    /// What the watch app recorded, when it was a workout started by itself and not the plan's.
+    var adHocWorkout: WorkoutTemplate?
     var stats: Stats?
     var events: [Event]?
     var activities: [Activity]?

@@ -123,7 +123,8 @@ struct RacesView: View {
         if session.racesLoadError != nil, session.races.isEmpty {
             return String(localized: "Your races will show here once they load.")
         }
-        return String(localized: "No upcoming races. Add one and your coach will plan around it.")
+        return session.hasCoach ? String(localized: "No upcoming races. Add one and your coach will plan around it.")
+            : String(localized: "No upcoming races.")
     }
 
     @ViewBuilder

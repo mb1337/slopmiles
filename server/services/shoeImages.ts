@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -5,7 +6,79 @@ export const MAX_SHOE_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,80}$/;
 const SAFE_FILENAME_RE = /^[a-zA-Z0-9_-]{1,80}\.(jpg|png|gif|webp|avif)$/;
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 const DATA_URL_RE = /^data:image\/[a-z0-9.+-]+;base64,([A-Za-z0-9+/=\s]+)$/i;
+
+export function sha256Hex(buffer: Buffer): string {
+  return crypto.createHash('sha256').update(buffer).digest('hex');
+}
+
+export function isValidBlobHash(hash: string): boolean {
+  return SHA256_HEX_RE.test(hash);
+}
+
+export function getBlobsDir(): string {
+  const dataDir = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
+  return path.join(dataDir, 'blobs');
+}
+
+export function saveContentBlob(
+  expectedHash: string,
+  buffer: Buffer
+): { hash: string; mime: DetectedImageType['mime']; ext: DetectedImageType['ext']; sizeBytes: number; filename: string } {
+  const cleanHash = expectedHash.trim().toLowerCase();
+  if (!isValidBlobHash(cleanHash)) {
+    throw new Error('Invalid blob hash.');
+  }
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    throw new Error('Image data is empty.');
+  }
+  if (buffer.length > MAX_SHOE_IMAGE_BYTES) {
+    throw new Error('Image is too large (max 5 MB).');
+  }
+  const actualHash = sha256Hex(buffer);
+  if (actualHash !== cleanHash) {
+    throw new Error('Blob hash mismatch.');
+  }
+  const detected = detectImageType(buffer);
+  if (!detected) {
+    throw new Error('Unsupported image format. Please upload a JPEG, PNG, WebP, GIF, or AVIF image.');
+  }
+  const dir = getBlobsDir();
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const filename = `${cleanHash}.${detected.ext}`;
+  const targetPath = path.resolve(dir, filename);
+  if (!targetPath.startsWith(path.resolve(dir) + path.sep)) {
+    throw new Error('Invalid blob path.');
+  }
+  if (!fs.existsSync(targetPath)) {
+    const tmpPath = `${targetPath}.tmp-${process.pid}-${Date.now()}`;
+    fs.writeFileSync(tmpPath, buffer);
+    fs.renameSync(tmpPath, targetPath);
+  }
+  return { hash: cleanHash, mime: detected.mime, ext: detected.ext, sizeBytes: buffer.length, filename };
+}
+
+export function resolveContentBlobPath(filename: string | null | undefined): string | null {
+  if (!filename || !/^[a-f0-9]{64}\.(jpg|png|gif|webp|avif)$/.test(filename)) return null;
+  const dir = path.resolve(getBlobsDir());
+  const resolved = path.resolve(dir, filename);
+  if (!resolved.startsWith(dir + path.sep)) return null;
+  if (!fs.existsSync(resolved)) return null;
+  return resolved;
+}
+
+export function hashShoeImageFile(filename: string | null | undefined): string | null {
+  const target = resolveShoeImagePath(filename);
+  if (!target) return null;
+  try {
+    return sha256Hex(fs.readFileSync(target));
+  } catch {
+    return null;
+  }
+}
 
 export interface DetectedImageType {
   mime: 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp' | 'image/avif';
@@ -95,7 +168,7 @@ export function saveShoeImageBuffer(
   shoeId: string,
   buffer: Buffer,
   previousFilename?: string | null
-): { filename: string; mime: DetectedImageType['mime']; updatedAt: string } {
+): { filename: string; mime: DetectedImageType['mime']; updatedAt: string; hash: string } {
   if (!SAFE_ID_RE.test(shoeId)) {
     throw new Error('Invalid shoe ID.');
   }
@@ -129,10 +202,19 @@ export function saveShoeImageBuffer(
     deleteShoeImageFile(previousFilename);
   }
 
+  const hash = sha256Hex(buffer);
+  // Mirror into content-addressed blobs dir so /api/blobs/:hash serves it immediately.
+  try {
+    saveContentBlob(hash, buffer);
+  } catch {
+    // non-fatal mirror failure
+  }
+
   return {
     filename,
     mime: detected.mime,
     updatedAt: new Date().toISOString(),
+    hash,
   };
 }
 
@@ -157,18 +239,35 @@ export function deleteShoeImageFile(filename: string | null | undefined): void {
 
 export function deleteAllShoeImageFiles(): void {
   const dir = getShoeImagesDir();
-  if (!fs.existsSync(dir)) return;
-  try {
-    for (const entry of fs.readdirSync(dir)) {
-      if (SAFE_FILENAME_RE.test(entry)) {
-        try {
-          fs.unlinkSync(path.join(dir, entry));
-        } catch {
-          // ignore
+  if (fs.existsSync(dir)) {
+    try {
+      for (const entry of fs.readdirSync(dir)) {
+        if (SAFE_FILENAME_RE.test(entry)) {
+          try {
+            fs.unlinkSync(path.join(dir, entry));
+          } catch {
+            // ignore
+          }
         }
       }
+    } catch {
+      // ignore
     }
-  } catch {
-    // ignore
+  }
+  const blobsDir = getBlobsDir();
+  if (fs.existsSync(blobsDir)) {
+    try {
+      for (const entry of fs.readdirSync(blobsDir)) {
+        if (/^[a-f0-9]{64}\.(jpg|png|gif|webp|avif)$/.test(entry)) {
+          try {
+            fs.unlinkSync(path.join(blobsDir, entry));
+          } catch {
+            // ignore
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
   }
 }

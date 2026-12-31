@@ -35,7 +35,8 @@ export interface MacrocycleWeekPoint {
   targetMinutesMin: number;
   targetMinutesMax: number;
   targetMinutesMid: number;
-  actualMinutes: number;
+  /** Null for a week after the period's last counted day: still ahead, or past an early assessment. */
+  actualMinutes: number | null;
   actualDistanceKm: number;
   runsCount: number;
   isCurrentWeek: boolean;
@@ -248,12 +249,18 @@ export function buildMacrocycles(options: BuildMacrocyclesOptions): MacrocyclePe
       guard++;
       const weekEnd = addDaysIso(cursor, 6);
       const phase = findPhaseForWeek(roadmap.phases, cursor, weekEnd);
-      const weekRuns = runsWithDate
-        .filter((r) => r.localDate >= cursor && r.localDate <= weekEnd)
-        .map((r) => r.run);
-      const actualMinutes = Math.round(
-        weekRuns.reduce((sum, r) => sum + r.movingTimeSeconds, 0) / 60
-      );
+      const weekFloor = cursor < roadmap.startDate ? roadmap.startDate : cursor;
+      const weekCeiling = weekEnd > statsCutoff ? statsCutoff : weekEnd;
+      const weekRuns =
+        weekFloor <= weekCeiling
+          ? runsWithDate
+              .filter((r) => r.localDate >= weekFloor && r.localDate <= weekCeiling)
+              .map((r) => r.run)
+          : [];
+      const actualMinutes =
+        cursor > statsCutoff
+          ? null
+          : Math.round(weekRuns.reduce((sum, r) => sum + r.movingTimeSeconds, 0) / 60);
       const actualDistanceKm =
         Math.round(weekRuns.reduce((sum, r) => sum + r.distanceMeters / 1000, 0) * 10) / 10;
       const minTarget = phase?.targetWeeklyMinutesMin ?? 0;

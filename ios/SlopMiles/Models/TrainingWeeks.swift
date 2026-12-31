@@ -12,6 +12,8 @@ nonisolated struct TrainingDay: Sendable, Hashable, Identifiable {
     var workoutReportID: String?
     var runs: [SyncedRun]
     var races: [RaceEvent]
+    /// Strength done that day that is on no plan.
+    var adHocStrength: [AdHocStrength] = []
 
     var id: String { date }
 
@@ -24,6 +26,7 @@ nonisolated struct TrainingDay: Sendable, Hashable, Identifiable {
         if runs.count == 1 { return runs[0].name }
         if runs.count > 1 { return "\(runs[0].name) +\(runs.count - 1)" }
         if let race = races.first { return race.name }
+        if let strength = adHocStrength.first { return strength.title }
         return isPast ? String(localized: "No run") : String(localized: "Not planned")
     }
 
@@ -47,12 +50,13 @@ nonisolated struct TrainingDay: Sendable, Hashable, Identifiable {
         })
     }
 
-    var isEmpty: Bool { workout == nil && runs.isEmpty && races.isEmpty }
+    var isEmpty: Bool { workout == nil && runs.isEmpty && races.isEmpty && adHocStrength.isEmpty }
 
-    /// A past, non-rest workout that was neither completed nor matched by a run.
+    /// A past, non-rest workout that was neither completed nor matched by a run. A workout started by itself
+    /// doesn't stand in for it.
     var isMissed: Bool {
         guard isPast, let workout, workout.workoutType != .rest else { return false }
-        return workout.completed != true && runs.isEmpty
+        return workout.completed != true && runs.allSatisfy { $0.adHocWorkout != nil }
     }
 
     /// `getDayMinutes`: minutes planned and minutes done, the two lengths a day's bar is drawn from.
@@ -61,6 +65,9 @@ nonisolated struct TrainingDay: Sendable, Hashable, Identifiable {
         if !runs.isEmpty { return (planned, (loggedMovingSeconds / 60).rounded()) }
         if workout?.workoutType == .strength, let strength = workout?.syncedStrength {
             return (planned, (strength.durationSeconds / 60).rounded())
+        }
+        if workout == nil, !adHocStrength.isEmpty {
+            return (0, (adHocStrength.reduce(0) { $0 + $1.strength.durationSeconds } / 60).rounded())
         }
         // Checked off by hand: nothing was recorded, so it counts as done to plan.
         return (planned, workout?.completed == true ? planned : 0)
@@ -109,7 +116,9 @@ nonisolated enum TrainingWeekBuilder {
         today: String,
         reviewDayOfWeek: Int,
         dataSource: String?,
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        strength: [AdHocStrength] = [],
+        showsNextWeek: Bool = false
     ) -> [TrainingWeek] {
         let weekStartDow = weekStartDow(reviewDayOfWeek: reviewDayOfWeek)
         let reports = allReports
@@ -137,6 +146,8 @@ nonisolated enum TrainingWeekBuilder {
             }
         }
 
+        let strengthByDate = Dictionary(grouping: strength, by: \.date)
+        strengthByDate.keys.forEach(track)
         let racesByDate = Dictionary(grouping: races, by: \.date)
         var workoutByDate: [String: (PlannedWorkout, WeeklyReport)] = [:]
         for report in reports {
@@ -145,27 +156,37 @@ nonisolated enum TrainingWeekBuilder {
             }
         }
 
+        // Once the next week has a plan, the one after it can be planned.
+        if showsNextWeek { track(addDays(max(today, reports.map(\.planStartDate).max() ?? today), 7)) }
+
         let firstWeekStart = weekStart(for: earliest, weekStartDow: weekStartDow)
         var cursor = weekStart(for: latest, weekStartDow: weekStartDow)
         var weeks: [TrainingWeek] = []
         var guardCount = 0
+
+        func pickPlanReport(from candidates: [WeeklyReport], start: String, end: String) -> WeeklyReport? {
+            if let exact = candidates.first(where: { $0.planStartDate == start }) { return exact }
+            var best: WeeklyReport?
+            var bestOverlap = 0
+            for report in candidates {
+                let overlap = report.analysis.plan.count { $0.date >= start && $0.date <= end }
+                if overlap > bestOverlap {
+                    bestOverlap = overlap
+                    best = report
+                }
+            }
+            return best
+        }
+        let coachReports = reports.filter { $0.generatorMode != "manual" }
 
         while cursor >= firstWeekStart, guardCount < 260 {
             guardCount += 1
             let start = cursor
             let end = addDays(start, 6)
 
-            var planReport = reports.first { $0.planStartDate == start }
-            if planReport == nil {
-                var bestOverlap = 0
-                for report in reports {
-                    let overlap = report.analysis.plan.count { $0.date >= start && $0.date <= end }
-                    if overlap > bestOverlap {
-                        bestOverlap = overlap
-                        planReport = report
-                    }
-                }
-            }
+            // Prefer a coach-generated report over a trimmed hand-built stub for the same week.
+            let planReport = pickPlanReport(from: coachReports, start: start, end: end)
+                ?? pickPlanReport(from: reports, start: start, end: end)
 
             var days: [TrainingDay] = []
             var weekRuns: [SyncedRun] = []
@@ -197,7 +218,8 @@ nonisolated enum TrainingWeekBuilder {
                     workout: workout,
                     workoutReportID: reportID,
                     runs: dayRuns,
-                    races: racesByDate[date] ?? []
+                    races: racesByDate[date] ?? [],
+                    adHocStrength: (strengthByDate[date] ?? []).sorted { $0.strength.startDate < $1.strength.startDate }
                 ))
             }
             weekRuns.sort { $0.startDate > $1.startDate }
@@ -258,7 +280,8 @@ nonisolated enum TrainingWeekBuilder {
     /// `getDefaultTrainingWeekId`
     static func defaultWeekID(_ weeks: [TrainingWeek], today: String) -> String? {
         if let current = weeks.first(where: \.isCurrentWeek), current.planReport != nil { return current.id }
-        if let upcoming = weeks.filter({ $0.startDate > today && $0.planReport != nil }).min(by: { $0.startDate < $1.startDate }) {
+        // The coach's first plan can begin next week. One made by hand is just planning ahead.
+        if let upcoming = weeks.filter({ $0.startDate > today && $0.planReport?.isHandBuilt == false }).min(by: { $0.startDate < $1.startDate }) {
             return upcoming.id
         }
         return weeks.first(where: \.isCurrentWeek)?.id ?? weeks.first?.id

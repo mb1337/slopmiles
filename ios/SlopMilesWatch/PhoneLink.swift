@@ -53,6 +53,9 @@ final class PhoneLink: NSObject {
         return book?.workouts.filter { $0.date > today } ?? []
     }
 
+    /// The athlete's own workouts, to start any day.
+    var saved: [WatchPlan] { book?.saved ?? [] }
+
     /// "Today", "Tomorrow" or "Sat, Jan 2" for a plan's date.
     static func dayName(_ day: String, now: Date = .now) -> String {
         let parts = day.split(separator: "-").compactMap { Int($0) }
@@ -76,6 +79,7 @@ final class PhoneLink: NSObject {
         // The iPhone sends its plans before it knows the tracks and shoes.
         book.tracks = book.tracks ?? self.book?.tracks
         book.shoes = book.shoes ?? self.book?.shoes
+        book.saved = book.saved ?? self.book?.saved
         self.book = book
         done.formIntersection(book.workouts.map(\.id))
         try? JSONEncoder().encode(book).write(to: file, options: .atomic)

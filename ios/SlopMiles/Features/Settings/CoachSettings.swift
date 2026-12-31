@@ -1,11 +1,66 @@
 import SwiftUI
 
-// MARK: - Weekly auto-review
+// MARK: - Coach on or off
+
+struct CoachSwitchSection: View {
+    @Environment(AppSession.self) private var session
+    @Environment(\.slop) private var theme
+    @State private var isAsking = false
+    @State private var isSaving = false
+    @State private var error: ErrorMessage?
+
+    var body: some View {
+        let count = session.upcomingHandBuiltCount
+        SettingsSection(
+            String(localized: "AI Coach"),
+            subtitle: session.hasCoach
+                ? String(localized: "Reviews your week, plans the next one and answers in Chat, with the AI provider below. Turn it off to plan by yourself. Nothing is deleted.")
+                : String(localized: "Off: nothing is sent to an AI, and you plan by yourself. Turned on, it reviews your week, plans the next one and answers in Chat, with the AI provider you set up below."),
+            showsRule: false
+        ) {
+            Toggle(isOn: Binding(
+                get: { session.hasCoach },
+                set: { on in
+                    if on, count > 0 { isAsking = true } else { save(on) }
+                }
+            )) {
+                Text(session.hasCoach ? "On" : "Off")
+                    .bodyFont(14, weight: .semibold)
+                    .foregroundStyle(SlopTheme.ink)
+            }
+            .accessibilityLabel("AI Coach")
+            .tint(theme.accent)
+            // The alert only comes up when the body reads `isAsking`.
+            .disabled(isSaving || isAsking)
+        }
+        .alert("Let the coach plan your weeks?", isPresented: $isAsking) {
+            Button("Save My Workouts and Turn On") { save(true, keepingWorkouts: true) }
+            Button("Turn On") { save(true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The coach's plan replaces the workouts you planned on the same days. Save them to My Workouts first if you want to keep them.")
+        }
+        .errorAlert($error)
+    }
+
+    private func save(_ enabled: Bool, keepingWorkouts: Bool = false) {
+        isSaving = true
+        Task {
+            defer { isSaving = false }
+            await $error.capture("Couldn't change the coach") {
+                try await session.setCoach(enabled: enabled, keepingWorkouts: keepingWorkouts)
+            }
+        }
+    }
+}
+
+// MARK: - Weekly review
 
 /// When the coach writes the weekly review and next week's plan (ScheduleView.tsx).
 /// Changes save as they're made; Run Now starts a review (or the Initial Assessment) right away.
-struct AutoReviewSection: View {
+struct WeeklyReviewSection: View {
     let settings: AppSettings
+    var showsRule = false
 
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
@@ -21,17 +76,10 @@ struct AutoReviewSection: View {
 
     var body: some View {
         SettingsSection(
-            String(localized: "Weekly Auto-Review"),
+            String(localized: "Weekly Review"),
             subtitle: String(localized: "When your coach writes the weekly review and next week's plan."),
-            showsRule: false
+            showsRule: showsRule
         ) {
-            Toggle(isOn: binding(\.enabled)) {
-                Text(schedule.enabled ? "Enabled" : "Paused")
-                    .bodyFont(14, weight: .semibold)
-                    .foregroundStyle(SlopTheme.ink)
-            }
-            .tint(theme.accent)
-
             FieldLabel(String(localized: "Review Time")) {
                 RowTimePicker(label: String(localized: "Review Time"), time: reviewTime) { await setReviewTime($0) }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -186,7 +234,7 @@ struct AutoReviewSection: View {
 }
 
 /// A searchable list of IANA time zones.
-private struct TimeZonePickerSheet: View {
+struct TimeZonePickerSheet: View {
     let selection: String
     let onSelect: (String) -> Void
 
@@ -254,7 +302,7 @@ struct AIProviderSection: View {
 
     var body: some View {
         SettingsSection(
-            String(localized: "AI Coach"),
+            String(localized: "AI Provider"),
             subtitle: String(localized: "The AI CLI on your server that writes reviews and plans, and answers in Chat.")
         ) {
             Button {
