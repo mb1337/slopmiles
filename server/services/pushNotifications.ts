@@ -48,6 +48,7 @@ import {
   type StoredPushSubscription,
 } from '../db.js';
 import { sendApnsNotification, type ApnsTransport } from './apns.js';
+import { sendRelayNotification } from './pushRelay.js';
 import { sendWebPushMessage, type FetchLike } from './webPush.js';
 import {
   buildWorkoutReminderNotification,
@@ -273,11 +274,17 @@ export async function broadcastPushNotification(
   });
 
   const apnsDeliveries = apnsTargets.map(async (device) => {
-    const res = await sendApnsNotification(device, payload, {
-      ttlSeconds,
-      urgency,
-      transport: options?.apnsTransport,
-    });
+    const res = device.relay
+      ? await sendRelayNotification(device.relay, payload, {
+          ttlSeconds,
+          urgency,
+          fetchImpl: options?.fetchImpl,
+        })
+      : await sendApnsNotification(device, payload, {
+          ttlSeconds,
+          urgency,
+          transport: options?.apnsTransport,
+        });
     if (res.environment) {
       updateApnsDeviceEnvironment(device.id, res.environment);
     }

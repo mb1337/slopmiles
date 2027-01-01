@@ -117,8 +117,8 @@ function getApnsConfig(): ApnsConfigResult {
 
 export function getApnsStatus(): ApnsStatus {
   const config = getApnsConfig();
-  if (config.configured) return { configured: true };
-  return { configured: false, ...(config.error ? { error: config.error } : {}) };
+  if (config.configured) return { configured: true, relay: true };
+  return { configured: false, ...(config.error ? { error: config.error } : {}), relay: true };
 }
 
 /** The provider JWT APNs expects in `authorization: bearer <token>` (ES256, `kid` + `iss` + `iat`). */

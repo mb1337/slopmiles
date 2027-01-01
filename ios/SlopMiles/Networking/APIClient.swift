@@ -342,9 +342,18 @@ nonisolated extension APIClient {
     }
 
     /// Registers this phone's APNs device token (`POST /api/push/apns/register`).
-    func registerAPNsDevice(token: String, bundleID: String, environment: String) async throws -> APNsRegisterResponse {
-        struct Body: Encodable, Sendable { let deviceToken: String; let bundleId: String; let environment: String }
-        return try await send(.post, "api/push/apns/register", body: Body(deviceToken: token, bundleId: bundleID, environment: environment))
+    /// With a `relay`, the server sends through that instead of straight to APNs.
+    func registerAPNsDevice(
+        token: String, bundleID: String, environment: String, relay: PushRelay.Registration?
+    ) async throws -> APNsRegisterResponse {
+        struct Body: Encodable, Sendable {
+            let deviceToken: String
+            let bundleId: String
+            let environment: String
+            let relay: PushRelay.Registration?
+        }
+        let body = Body(deviceToken: token, bundleId: bundleID, environment: environment, relay: relay)
+        return try await send(.post, "api/push/apns/register", body: body)
     }
 
     func unregisterAPNsDevice(token: String) async throws -> [PushDevice] {

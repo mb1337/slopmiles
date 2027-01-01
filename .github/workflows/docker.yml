@@ -32,6 +32,7 @@ jobs:
               .
               :!ios
               :!strava-auth
+              :!push-relay
               :!tests
               :!evals
               :!docker/apparmor
@@ -48,6 +49,13 @@ jobs:
               strava-auth
               :!strava-auth/docker-compose.yml
               :!strava-auth/.env.example
+              .github/workflows/docker.yml
+          - image: slopmiles-push-relay
+            context: push-relay
+            paths: >-
+              push-relay
+              :!push-relay/docker-compose.yml
+              :!push-relay/.env.example
               .github/workflows/docker.yml
     steps:
       - uses: actions/checkout@v7

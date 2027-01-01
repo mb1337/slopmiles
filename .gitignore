@@ -11,6 +11,8 @@ pi-home/
 *.db-shm
 *.db-wal
 *.log
+# Apple push keys
+*.p8
 .DS_Store
 
 evals/runs/

@@ -354,12 +354,13 @@ The server sends the same notifications to browsers (Web Push) and native apps (
     { "id": "…", "endpoint": "apns:…", "endpointHost": "APNs (sandbox)", "label": "iPhone app", "kind": "apns",
       "createdAt": "…", "updatedAt": "…", "lastSentAt": "…", "lastError": "…" }
   ],
-  "apns": { "configured": true }
+  "apns": { "configured": true, "relay": true }
 }
 ```
 
 - `subscriptions` lists every device, browsers (`kind: "web"`) and phones (`kind: "apns"`). A native device's `endpoint` is `apns:<id>`; the server never returns device tokens.
 - `apns.configured` is false until the server has an APNs key (DEPLOY.md). `apns.error` says what is wrong with the configuration. Servers without native push omit `apns`.
+- `apns.relay` is true when the server can send through the push relay, which needs no key. Servers from before that omit it.
 - `PUT /api/push/config` takes a partial `config` and returns `{ config, settings }`. The preferences apply to every device and also appear in `GET /api/settings` as `notifications`.
 
 ### `POST /api/push/apns/register`
@@ -369,12 +370,25 @@ The server sends the same notifications to browsers (Web Push) and native apps (
 ```
 
 - `environment` is `development` for builds signed with a development profile (Xcode), which get APNs sandbox tokens, and `production` for TestFlight, Ad Hoc and App Store builds. If the guess is wrong, the server retries the other environment once and remembers the right one.
+- `relay` is optional: `{ "url": "https://push.slopmiles.com", "credential": "…", "encryptionKey": "<base64 of 32 random bytes>" }`. With it, the server sends to this device through the push relay (below), whether or not it has an APNs key. Registering again without it goes back to sending straight to APNs. `url` must be `https://` on a public hostname.
 - `bundleId` is used as the APNs topic. `label` is optional; it defaults to the bearer session's label.
 - Registering the same token again updates the device. The response is `201 { device, subscriptions, apns }`, where `device.id` identifies this phone in `subscriptions`.
 - The device belongs to the bearer session that registered it. Revoking that session (sign-out, **Settings → Connection**, `npm run auth:link -- --revoke-all`) removes it.
 - iOS can hand out a new token (after a restore or reinstall). Call `registerForRemoteNotifications` on each launch, and when the token changes, unregister the old one and register the new one.
 
 `POST /api/push/apns/unregister` with `{ "deviceToken": "…" }` (or `{ "id": "…" }`) stops notifications to the phone. `POST /api/push/test` with `{ "id": "…" }` sends a test notification to that device, or to every device when the body is empty. `DELETE /api/push/subscriptions/:id` removes any device.
+
+### Push relay
+
+Only the team that signs an app can push to it. The App Store and TestFlight app therefore registers through a relay (`push-relay/`) that holds that team's key:
+
+1. `POST https://push.slopmiles.com/register` with `{ "deviceToken": "…", "bundleId": "app.slopmiles.ios", "environment": "production" }` answers `{ "ok": true }`. The credential comes in a notification to the device, as `relayCredential` beside `aps`. Take it in `userNotificationCenter(_:willPresent:)` and don't show that notification. This needs permission for notifications, and the app in front.
+2. Make a random 32-byte key, and keep it where a Notification Service Extension can read it.
+3. Register with the server, with both in `relay`.
+
+Errors are `{ "error": "<code>" }`: `403 unsupported_app` or `unsupported_environment` (this relay doesn't serve the build), `410 unregistered`, `429 rate_limited`, and `502 apns_unavailable` or `misconfigured`.
+
+These notifications have a placeholder alert, `mutable-content: 1` and an `encrypted` string: base64url of nonce (12 bytes), ciphertext and tag (16 bytes), AES-256-GCM with the additional data `slopmiles-push-v1`. The plaintext is JSON with `title`, `body`, `url`, `tag` and `category`, which mean the same as below.
 
 ### Notification payload
 

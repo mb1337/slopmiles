@@ -41,10 +41,13 @@ nonisolated struct PushDevice: Codable, Sendable, Hashable, Identifiable {
     var isNative: Bool { kind == .apns }
 }
 
-/// Whether the server has an APNs key to send native notifications with.
+/// How the server can send native notifications.
 nonisolated struct APNsStatus: Codable, Sendable, Hashable {
+    /// It has an APNs key of its own.
     var configured: Bool
     var error: String?
+    /// It can send through the push relay, without a key. Missing on servers from before that.
+    var relay: Bool?
 }
 
 nonisolated struct PushStatusResponse: Decodable, Sendable {

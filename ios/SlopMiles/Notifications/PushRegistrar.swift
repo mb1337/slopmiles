@@ -37,6 +37,7 @@ final class PushRegistrar {
     private(set) var foregroundDelivery: (category: String, count: Int) = ("", 0)
 
     @ObservationIgnored private var tokenWaiters: [UUID: CheckedContinuation<String, any Error>] = [:]
+    @ObservationIgnored private var credentialWaiters: [UUID: CheckedContinuation<String, any Error>] = [:]
 
     private init() {}
 
@@ -72,7 +73,36 @@ final class PushRegistrar {
         }
     }
 
+    /// Gets this device's credential for the push relay, which arrives as a notification. Needs permission
+    /// for notifications, and the app in front.
+    func fetchRelayCredential(from relay: PushRelay, token: String, timeout: Duration = .seconds(25)) async throws -> String {
+        let id = UUID()
+        return try await withCheckedThrowingContinuation { continuation in
+            // Before asking: the notification can be here before the relay's answer.
+            credentialWaiters[id] = continuation
+            Task { [weak self] in
+                do {
+                    try await relay.requestCredential(
+                        token: token,
+                        bundleID: Bundle.main.bundleIdentifier ?? "app.slopmiles.ios",
+                        environment: APNsEnvironment.current
+                    )
+                    try await Task.sleep(for: timeout)
+                    throw PushRelayError.unavailable
+                } catch {
+                    self?.credentialWaiters.removeValue(forKey: id)?.resume(throwing: error)
+                }
+            }
+        }
+    }
+
     // MARK: AppDelegate callbacks
+
+    func didReceive(relayCredential: String) {
+        let waiters = credentialWaiters
+        credentialWaiters.removeAll()
+        for waiter in waiters.values { waiter.resume(returning: relayCredential) }
+    }
 
     func didRegister(deviceToken data: Data) {
         let token = Self.hexString(data)

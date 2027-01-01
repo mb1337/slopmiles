@@ -11,3 +11,7 @@ DEVELOPMENT_TEAM =
 // Optional: your own Strava sign-in service (strava-auth/, see DEPLOY.md) in place of strava.slopmiles.com,
 // without https://. Empty leaves Strava out of the app.
 // SLOPMILES_STRAVA_AUTH_HOST = strava-auth.example.com
+
+// push.slopmiles.com only sends notifications to the app signed by its own team. With your own team, leave
+// this empty and give your server an APNs key, or run your own relay (push-relay/, see DEPLOY.md).
+// SLOPMILES_PUSH_RELAY_HOST =

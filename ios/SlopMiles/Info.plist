@@ -46,7 +46,7 @@
 			<string>Slop Miles</string>
 		</dict>
 	</array>
-	<!-- Only the system's HTTPS and Keychain, and SHA-256 for IDs: exempt from export documentation. -->
+	<!-- Only encryption that is part of iOS (HTTPS, Keychain, CryptoKit for notifications), and SHA-256 for IDs: exempt from export documentation. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<!-- The App Group the app writes the widget snapshot to (SLOPMILES_APP_GROUP build setting). -->
@@ -55,6 +55,9 @@
 	<!-- Host of the Strava sign-in service (SLOPMILES_STRAVA_AUTH_HOST build setting, strava-auth/). Empty: no Strava. -->
 	<key>SlopMilesStravaAuthHost</key>
 	<string>$(SLOPMILES_STRAVA_AUTH_HOST)</string>
+	<!-- Host of the push relay (SLOPMILES_PUSH_RELAY_HOST build setting, push-relay/). Empty: servers need an APNs key. -->
+	<key>SlopMilesPushRelayHost</key>
+	<string>$(SLOPMILES_PUSH_RELAY_HOST)</string>
 	<!-- The workout on Apple Watch, on the Lock Screen and in the Dynamic Island. -->
 	<key>NSSupportsLiveActivities</key>
 	<true/>

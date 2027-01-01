@@ -83,15 +83,42 @@ struct PushNotificationTests {
         #expect(status.apns == nil)
     }
 
-    @Test func offersNativePushOnlyWhenTheServerHasAKey() {
+    @Test func offersNativePushOnlyWhenTheServerCanSend() {
+        func offers(_ apns: APNsStatus?, isRegistered: Bool = false, hasRelay: Bool = true) -> Bool {
+            PushStore.offersNativePush(apns: apns, isRegistered: isRegistered, hasRelay: hasRelay)
+        }
         // No key, or a server without native push: hide this phone's controls.
-        #expect(!PushStore.offersNativePush(apns: nil, isRegistered: false))
-        #expect(!PushStore.offersNativePush(apns: APNsStatus(configured: false), isRegistered: false))
+        #expect(!offers(nil))
+        #expect(!offers(APNsStatus(configured: false)))
+        // The push relay needs a server and a build that know it.
+        #expect(offers(APNsStatus(configured: false, relay: true)))
+        #expect(!offers(APNsStatus(configured: false, relay: true), hasRelay: false))
         // A working key, or a broken one whose error should show.
-        #expect(PushStore.offersNativePush(apns: APNsStatus(configured: true), isRegistered: false))
-        #expect(PushStore.offersNativePush(apns: APNsStatus(configured: false, error: "APNS_KEY_ID must be…"), isRegistered: false))
+        #expect(offers(APNsStatus(configured: true), hasRelay: false))
+        #expect(offers(APNsStatus(configured: false, error: "APNS_KEY_ID must be…"), hasRelay: false))
         // Already registered: keep the controls so the phone can be turned off.
-        #expect(PushStore.offersNativePush(apns: APNsStatus(configured: false), isRegistered: true))
+        #expect(offers(APNsStatus(configured: false), isRegistered: true))
+    }
+
+    @Test func prefersTheRelayForStoreBuildsAndServersWithoutAKey() {
+        let withKey = APNsStatus(configured: true, relay: true)
+        #expect(PushStore.prefersRelay(apns: withKey, environment: "production"))
+        #expect(!PushStore.prefersRelay(apns: withKey, environment: "development"))
+        #expect(PushStore.prefersRelay(apns: APNsStatus(configured: false, relay: true), environment: "development"))
+        #expect(!PushStore.prefersRelay(apns: APNsStatus(configured: true), environment: "production"))
+    }
+
+    /// Encrypted by `encryptPushMessage` in `server/services/pushRelay.ts`, with a key of 32 sevens.
+    @Test func opensWhatTheServerEncrypts() throws {
+        let message = "1C5wGOSBgUuQdkRxNehGt6W8ODCcU26oMXf0IqZZB36LMInGO3fDHG1eJAnGrr5sxr8d8ka0_mxUjZpWEuRIgtyioAlbxcpqyX-zgFqlnAmNbcz4io_q9M--A2MB6pPBHiS5AO8Z8rBaT71fFq6FQ6NpZ1iRJvGyei23ewgaXlaY0KaChX137Yq8VXpj"
+        let push = try #require(EncryptedPush(message: message, key: Data(repeating: 7, count: 32)))
+        #expect(push.title == "Coach")
+        #expect(push.body == "Ease off today 🏃")
+        #expect(push.url == "/chat?session=1")
+        #expect(push.tag == "slopmiles-chat-1")
+        #expect(push.category == "chat")
+        #expect(EncryptedPush(message: message, key: Data(repeating: 8, count: 32)) == nil)
+        #expect(EncryptedPush(message: String(message.dropLast(4)), key: Data(repeating: 7, count: 32)) == nil)
     }
 
     @Test func encodesOnlyChangedPreferences() throws {

@@ -930,7 +930,14 @@ export interface ApnsStatus {
   configured: boolean;
   /** Why APNs is not available (missing env vars, unreadable key), when `configured` is false. */
   error?: string;
+  /**
+   * The server can also send through the hosted push relay, with no APNs key of its own, to apps that
+   * register with a `relay`. Absent on servers from before it.
+   */
+  relay?: true;
 }
+
+export const APNS_ENCRYPTION_KEY_BYTES = 32;
 
 export interface PushStatusResponse {
   vapidPublicKey: string;
@@ -948,6 +955,15 @@ export interface ApnsRegisterRequest {
   /** `development` for Xcode/debug builds (APNs sandbox), `production` for TestFlight/App Store. */
   environment: ApnsEnvironment;
   label?: string;
+  /** Send to this device through the push relay instead of straight to APNs. */
+  relay?: {
+    /** The relay's `https://` address. */
+    url: string;
+    /** The device's credential, which the relay sent it in a notification. */
+    credential: string;
+    /** Base64 of a 32-byte AES key that the app made, which its notifications are encrypted with. */
+    encryptionKey: string;
+  };
 }
 
 export interface ApnsRegisterResponse {

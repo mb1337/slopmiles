@@ -122,7 +122,7 @@ export function getOrCreateVapidKeys(): StoredVapidKeys {
   return generated;
 }
 
-function isPrivateOrLocalHostname(hostname: string): boolean {
+export function isPrivateOrLocalHostname(hostname: string): boolean {
   const lower = hostname.toLowerCase();
   if (
     lower === 'localhost' ||

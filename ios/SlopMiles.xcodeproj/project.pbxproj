@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		5A0000000000000000000501 /* SlopMilesWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5A0000000000000000000013 /* SlopMilesWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		5A0000000000000000000503 /* SlopMilesNotificationsExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5A0000000000000000000016 /* SlopMilesNotificationsExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		5A0000000000000000000502 /* SlopMilesWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 5A0000000000000000000015 /* SlopMilesWatch.app */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
@@ -33,6 +34,13 @@
 			remoteGlobalIDString = 5A0000000000000000000600;
 			remoteInfo = SlopMilesWatch;
 		};
+		5A0000000000000000000307 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 5A0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5A0000000000000000000700;
+			remoteInfo = SlopMilesNotificationsExtension;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -43,6 +51,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				5A0000000000000000000501 /* SlopMilesWidgetExtension.appex in Embed Foundation Extensions */,
+				5A0000000000000000000503 /* SlopMilesNotificationsExtension.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -66,6 +75,7 @@
 		5A0000000000000000000013 /* SlopMilesWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SlopMilesWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		5A0000000000000000000014 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		5A0000000000000000000015 /* SlopMilesWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SlopMilesWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5A0000000000000000000016 /* SlopMilesNotificationsExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SlopMilesNotificationsExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -89,6 +99,13 @@
 				Info.plist,
 			);
 			target = 5A0000000000000000000600 /* SlopMilesWatch */;
+		};
+		5A0000000000000000000034 /* Exceptions for "SlopMilesNotifications" folder in "SlopMilesNotificationsExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 5A0000000000000000000700 /* SlopMilesNotificationsExtension */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -132,6 +149,14 @@
 			path = SlopMilesWatch;
 			sourceTree = "<group>";
 		};
+		5A0000000000000000000027 /* SlopMilesNotifications */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				5A0000000000000000000034 /* Exceptions for "SlopMilesNotifications" folder in "SlopMilesNotificationsExtension" target */,
+			);
+			path = SlopMilesNotifications;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -163,6 +188,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5A0000000000000000000702 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -175,6 +207,7 @@
 				5A0000000000000000000024 /* SlopMilesShared */,
 				5A0000000000000000000025 /* SlopMilesRun */,
 				5A0000000000000000000026 /* SlopMilesWatch */,
+				5A0000000000000000000027 /* SlopMilesNotifications */,
 				5A0000000000000000000014 /* Signing.xcconfig */,
 				5A0000000000000000000003 /* Products */,
 			);
@@ -187,6 +220,7 @@
 				5A0000000000000000000012 /* SlopMilesTests.xctest */,
 				5A0000000000000000000013 /* SlopMilesWidgetExtension.appex */,
 				5A0000000000000000000015 /* SlopMilesWatch.app */,
+				5A0000000000000000000016 /* SlopMilesNotificationsExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -208,6 +242,7 @@
 			);
 			dependencies = (
 				5A0000000000000000000304 /* PBXTargetDependency */,
+				5A0000000000000000000308 /* PBXTargetDependency */,
 				5A0000000000000000000306 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
@@ -291,6 +326,29 @@
 			productReference = 5A0000000000000000000015 /* SlopMilesWatch.app */;
 			productType = "com.apple.product-type.application";
 		};
+		5A0000000000000000000700 /* SlopMilesNotificationsExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5A0000000000000000000710 /* Build configuration list for PBXNativeTarget "SlopMilesNotificationsExtension" */;
+			buildPhases = (
+				5A0000000000000000000701 /* Sources */,
+				5A0000000000000000000702 /* Frameworks */,
+				5A0000000000000000000703 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				5A0000000000000000000024 /* SlopMilesShared */,
+				5A0000000000000000000027 /* SlopMilesNotifications */,
+			);
+			name = SlopMilesNotificationsExtension;
+			packageProductDependencies = (
+			);
+			productName = SlopMilesNotificationsExtension;
+			productReference = 5A0000000000000000000016 /* SlopMilesNotificationsExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -314,6 +372,9 @@
 					5A0000000000000000000600 = {
 						CreatedOnToolsVersion = 27.3;
 					};
+					5A0000000000000000000700 = {
+						CreatedOnToolsVersion = 27.3;
+					};
 				};
 			};
 			buildConfigurationList = 5A0000000000000000000010 /* Build configuration list for PBXProject "SlopMiles" */;
@@ -334,6 +395,7 @@
 				5A0000000000000000000200 /* SlopMilesTests */,
 				5A0000000000000000000400 /* SlopMilesWidgetExtension */,
 				5A0000000000000000000600 /* SlopMilesWatch */,
+				5A0000000000000000000700 /* SlopMilesNotificationsExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -361,6 +423,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		5A0000000000000000000603 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5A0000000000000000000703 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -398,6 +467,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5A0000000000000000000701 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -416,6 +492,11 @@
 			platformFilter = ios;
 			target = 5A0000000000000000000600 /* SlopMilesWatch */;
 			targetProxy = 5A0000000000000000000305 /* PBXContainerItemProxy */;
+		};
+		5A0000000000000000000308 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 5A0000000000000000000700 /* SlopMilesNotificationsExtension */;
+			targetProxy = 5A0000000000000000000307 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -799,6 +880,64 @@
 			};
 			name = Release;
 		};
+		5A0000000000000000000711 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = SlopMilesNotifications/SlopMilesNotifications.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = SlopMilesNotifications/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = SlopMiles;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SLOPMILES_BUNDLE_ID).notifications";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		5A0000000000000000000712 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = SlopMilesNotifications/SlopMilesNotifications.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = SlopMilesNotifications/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = SlopMiles;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SLOPMILES_BUNDLE_ID).notifications";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -843,6 +982,15 @@
 			buildConfigurations = (
 				5A0000000000000000000611 /* Debug */,
 				5A0000000000000000000612 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5A0000000000000000000710 /* Build configuration list for PBXNativeTarget "SlopMilesNotificationsExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5A0000000000000000000711 /* Debug */,
+				5A0000000000000000000712 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

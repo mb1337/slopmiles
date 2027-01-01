@@ -6,7 +6,7 @@
 	<false/>
 	<key>NSPrivacyTrackingDomains</key>
 	<array/>
-	<!-- Data stays on device, in the user's private iCloud database, on their own server, or in their Strava account if they connect it. The Strava sign-in service passes tokens on and keeps nothing; the developer receives none of it. -->
+	<!-- Data stays on device, in the user's private iCloud database, on their own server, or in their Strava account if they connect it. The Strava sign-in service and the push relay pass tokens on and keep nothing; the developer receives none of it. -->
 	<key>NSPrivacyCollectedDataTypes</key>
 	<array/>
 	<key>NSPrivacyAccessedAPITypes</key>

@@ -11,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { PushRelayRegistration } from './services/pushRelay.js';
 import type {
   ApnsEnvironment,
   AiProviderMode,
@@ -506,7 +507,10 @@ db.exec(`
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     last_sent_at TEXT,
-    last_error TEXT
+    last_error TEXT,
+    relay_url TEXT,
+    relay_credential TEXT,
+    relay_encryption_key TEXT
   );
 
   CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions (expires_at);
@@ -524,6 +528,18 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_planned_workouts_sync_rev ON planned_workouts (sync_rev);
   CREATE INDEX IF NOT EXISTS idx_sync_tombstones_rev ON sync_tombstones (sync_rev);
 `);
+
+// iOS devices that get their notifications through the push relay.
+{
+  const cols = new Set(
+    (db.prepare('PRAGMA table_info(apns_devices)').all() as unknown as Array<{ name: string }>).map(
+      (c) => c.name
+    )
+  );
+  for (const col of ['relay_url', 'relay_credential', 'relay_encryption_key']) {
+    if (!cols.has(col)) db.exec(`ALTER TABLE apns_devices ADD COLUMN ${col} TEXT`);
+  }
+}
 
 // Scope health_workouts and health_daily_metrics by source so Apple Health and Garmin data stay
 // isolated from each other while sharing the same analytics tables.
@@ -5443,6 +5459,8 @@ export interface StoredApnsDevice {
   label: string;
   /** The bearer session that registered the device; revoking it unregisters the device. */
   authSessionId: string | null;
+  /** Set when notifications go through the push relay instead of straight to APNs. */
+  relay?: PushRelayRegistration;
   createdAt: string;
   updatedAt: string;
   lastSentAt?: string;
@@ -5460,6 +5478,9 @@ interface ApnsDeviceRow {
   updated_at: string;
   last_sent_at: string | null;
   last_error: string | null;
+  relay_url: string | null;
+  relay_credential: string | null;
+  relay_encryption_key: string | null;
 }
 
 function rowToStoredApnsDevice(row: ApnsDeviceRow): StoredApnsDevice {
@@ -5470,6 +5491,15 @@ function rowToStoredApnsDevice(row: ApnsDeviceRow): StoredApnsDevice {
     environment: row.environment === 'development' ? 'development' : 'production',
     label: row.label,
     authSessionId: row.auth_session_id,
+    ...(row.relay_url && row.relay_credential && row.relay_encryption_key
+      ? {
+          relay: {
+            url: row.relay_url,
+            credential: row.relay_credential,
+            encryptionKey: row.relay_encryption_key,
+          },
+        }
+      : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...(row.last_sent_at ? { lastSentAt: row.last_sent_at } : {}),
@@ -5486,7 +5516,9 @@ function toApnsDeviceSummary(device: StoredApnsDevice): PushSubscriptionSummary 
   return {
     id: device.id,
     endpoint: apnsDeviceEndpoint(device.id),
-    endpointHost: device.environment === 'development' ? 'APNs (sandbox)' : 'APNs',
+    endpointHost: `${device.environment === 'development' ? 'APNs (sandbox)' : 'APNs'}${
+      device.relay ? ` via ${new URL(device.relay.url).host}` : ''
+    }`,
     label: device.label,
     createdAt: device.createdAt,
     updatedAt: device.updatedAt,
@@ -5511,6 +5543,7 @@ export function upsertApnsDevice(input: {
   environment: ApnsEnvironment;
   label: string;
   authSessionId?: string | null;
+  relay?: PushRelayRegistration;
 }): PushSubscriptionSummary {
   const nowIso = new Date().toISOString();
   const existing = db
@@ -5522,15 +5555,19 @@ export function upsertApnsDevice(input: {
   db.prepare(
     `INSERT INTO apns_devices (
       id, device_token, bundle_id, environment, label, auth_session_id,
-      created_at, updated_at, last_sent_at, last_error
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+      created_at, updated_at, last_sent_at, last_error,
+      relay_url, relay_credential, relay_encryption_key
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)
     ON CONFLICT(device_token) DO UPDATE SET
       bundle_id = excluded.bundle_id,
       environment = excluded.environment,
       label = excluded.label,
       auth_session_id = excluded.auth_session_id,
       updated_at = excluded.updated_at,
-      last_error = NULL`
+      last_error = NULL,
+      relay_url = excluded.relay_url,
+      relay_credential = excluded.relay_credential,
+      relay_encryption_key = excluded.relay_encryption_key`
   ).run(
     id,
     input.deviceToken,
@@ -5539,7 +5576,10 @@ export function upsertApnsDevice(input: {
     cleanLabel,
     input.authSessionId ?? null,
     nowIso,
-    nowIso
+    nowIso,
+    input.relay?.url ?? null,
+    input.relay?.credential ?? null,
+    input.relay?.encryptionKey ?? null
   );
 
   const row = db.prepare('SELECT * FROM apns_devices WHERE id = ?').get(id) as unknown as ApnsDeviceRow;

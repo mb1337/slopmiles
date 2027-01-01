@@ -145,7 +145,7 @@ describe('APNs configuration', () => {
   beforeEach(clearApnsConfig);
 
   it('is off until the key id, team id and key are set', () => {
-    assert.deepEqual(apns.getApnsStatus(), { configured: false });
+    assert.deepEqual(apns.getApnsStatus(), { configured: false, relay: true });
 
     process.env.APNS_KEY_ID = KEY_ID;
     process.env.APNS_TEAM_ID = TEAM_ID;
@@ -155,14 +155,14 @@ describe('APNs configuration', () => {
 
     // A key dropped into the data directory later is picked up without a restart.
     fs.writeFileSync(path.join(tmpDir, `AuthKey_${KEY_ID}.p8`), keyPem);
-    assert.deepEqual(apns.getApnsStatus(), { configured: true });
+    assert.deepEqual(apns.getApnsStatus(), { configured: true, relay: true });
   });
 
   it('accepts the key inline with escaped newlines', () => {
     process.env.APNS_KEY_ID = KEY_ID;
     process.env.APNS_TEAM_ID = TEAM_ID;
     process.env.APNS_KEY = keyPem.replace(/\n/g, '\\n');
-    assert.deepEqual(apns.getApnsStatus(), { configured: true });
+    assert.deepEqual(apns.getApnsStatus(), { configured: true, relay: true });
   });
 
   it('explains malformed ids and keys', () => {

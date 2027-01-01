@@ -38,15 +38,28 @@ final class PushStore {
 
     var isEnabledOnThisDevice: Bool { registration != nil }
 
-    /// Whether to show this phone's notification controls: only once the server has an APNs
-    /// key, or a key it can't use (so its error shows). A phone that is already registered
-    /// keeps them, so it can still be turned off.
+    /// Whether to show this phone's notification controls: only once the server can send to it, or has
+    /// an APNs key it can't use (so its error shows). A phone that is already registered keeps them,
+    /// so it can still be turned off.
     var offersNativePush: Bool {
-        Self.offersNativePush(apns: apns, isRegistered: isEnabledOnThisDevice)
+        Self.offersNativePush(apns: apns, isRegistered: isEnabledOnThisDevice, hasRelay: PushRelay.configured != nil)
     }
 
-    static func offersNativePush(apns: APNsStatus?, isRegistered: Bool) -> Bool {
-        isRegistered || apns?.configured == true || apns?.error != nil
+    static func offersNativePush(apns: APNsStatus?, isRegistered: Bool, hasRelay: Bool) -> Bool {
+        isRegistered || canDeliver(apns: apns, hasRelay: hasRelay) || apns?.error != nil
+    }
+
+    /// The server has an APNs key, or can use the push relay this build knows.
+    var canDeliver: Bool { Self.canDeliver(apns: apns, hasRelay: PushRelay.configured != nil) }
+
+    private static func canDeliver(apns: APNsStatus?, hasRelay: Bool) -> Bool {
+        apns?.configured == true || (hasRelay && apns?.relay == true)
+    }
+
+    /// Whether to register with the push relay first. TestFlight and App Store builds do, since a server's
+    /// own key is rarely from the team that signed them. Builds from Xcode only without such a key.
+    static func prefersRelay(apns: APNsStatus?, environment: String) -> Bool {
+        apns?.relay == true && (environment == "production" || apns?.configured != true)
     }
 
     var thisDeviceID: String? { registration?.deviceID }
@@ -62,6 +75,7 @@ final class PushStore {
             defaults.set(data, forKey: registrationKey)
         } else {
             defaults.removeObject(forKey: registrationKey)
+            PushEncryptionKey.delete()
         }
     }
 
@@ -88,6 +102,10 @@ final class PushStore {
         await registrar.refreshAuthorizationStatus()
         guard registrar.isAuthorized, let token = try? await registrar.fetchDeviceToken() else { return }
         guard token != registration.deviceToken else { return }
+        // Which way the server can send. The push relay also needs the app in front to answer it.
+        guard (try? await load()) != nil, isEnabledOnThisDevice,
+              UIApplication.shared.applicationState != .background
+        else { return }
         _ = try? await call { try await $0.unregisterAPNsDevice(token: registration.deviceToken) }
         try? await register(token: token)
     }
@@ -103,16 +121,31 @@ final class PushStore {
     }
 
     private func register(token: String) async throws {
+        let relay = try await relayRegistration(token: token)
         let response = try await call {
             try await $0.registerAPNsDevice(
                 token: token,
                 bundleID: Bundle.main.bundleIdentifier ?? "app.slopmiles.ios",
-                environment: APNsEnvironment.current
+                environment: APNsEnvironment.current,
+                relay: relay
             )
         }
         save(Registration(deviceID: response.device.id, deviceToken: token))
         devices = response.subscriptions
         apns = response.apns
+    }
+
+    /// Nil to have the server send straight to APNs.
+    private func relayRegistration(token: String) async throws -> PushRelay.Registration? {
+        guard let relay = PushRelay.configured, Self.prefersRelay(apns: apns, environment: APNsEnvironment.current) else { return nil }
+        do {
+            guard let key = PushEncryptionKey.currentOrNew() else { throw PushRelayError.noKey }
+            let credential = try await registrar.fetchRelayCredential(from: relay, token: token)
+            return PushRelay.Registration(url: relay.url, credential: credential, encryptionKey: key)
+        } catch where apns?.configured == true {
+            // The server has a key of its own, which may well be for this build.
+            return nil
+        }
     }
 
     /// Stops notifications to this phone. iOS keeps the permission; the server forgets the token.

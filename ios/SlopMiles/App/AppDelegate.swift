@@ -55,9 +55,17 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        let category = notification.request.content.userInfo["category"] as? String ?? ""
+        let userInfo = notification.request.content.userInfo
+        let category = userInfo["category"] as? String ?? ""
+        let relayCredential = userInfo[PushRelay.credentialKey] as? String
         let handler = UncheckedSendable(completionHandler)
         DispatchQueue.main.async {
+            // Setup for the push relay, not news for the athlete.
+            if let relayCredential {
+                PushRegistrar.shared.didReceive(relayCredential: relayCredential)
+                handler.value([])
+                return
+            }
             PushRegistrar.shared.didReceiveInForeground(category: category)
             handler.value([.banner, .list, .sound])
         }

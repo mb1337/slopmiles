@@ -213,6 +213,7 @@ import {
   normalizeApnsDeviceToken,
   normalizeApnsEnvironment,
 } from './services/apns.js';
+import { normalizePushRelay } from './services/pushRelay.js';
 import { CoachRunStoppedError, killAllCliProcesses } from './services/cliRuntime.js';
 import {
   getOrCreateVapidKeys,
@@ -1615,6 +1616,7 @@ app.post('/api/push/apns/register', (req: AuthenticatedRequest, res) => {
     const deviceToken = normalizeApnsDeviceToken(body.deviceToken);
     const bundleId = normalizeApnsBundleId(body.bundleId);
     const environment = normalizeApnsEnvironment(body.environment);
+    const relay = normalizePushRelay(body.relay);
     const customLabel =
       typeof body.label === 'string' && body.label.trim() ? body.label.trim() : null;
     const label = customLabel || req.authSession?.label || 'SlopMiles for iOS';
@@ -1625,9 +1627,10 @@ app.post('/api/push/apns/register', (req: AuthenticatedRequest, res) => {
       environment,
       label,
       authSessionId: req.authSession?.id ?? null,
+      relay,
     });
     refreshWorkoutReminderScheduler();
-    console.log(`[push] Registered iOS device "${device.label}" (${environment}).`);
+    console.log(`[push] Registered iOS device "${device.label}" (${device.endpointHost}).`);
     res.status(201).json({
       device,
       subscriptions: listPushSubscriptionSummaries(),

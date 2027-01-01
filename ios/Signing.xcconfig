@@ -9,4 +9,8 @@ SLOPMILES_APP_GROUP = group.$(SLOPMILES_BUNDLE_ID)
 // Local.xcconfig can set another one. Empty leaves Strava out of the app.
 SLOPMILES_STRAVA_AUTH_HOST = strava.slopmiles.com
 
+// Host of the relay that passes servers' notifications on to Apple (push-relay/, see DEPLOY.md), without https://.
+// It only serves the team that signs the app. Empty: only servers with an APNs key can send notifications.
+SLOPMILES_PUSH_RELAY_HOST = push.slopmiles.com
+
 #include? "Local.xcconfig"

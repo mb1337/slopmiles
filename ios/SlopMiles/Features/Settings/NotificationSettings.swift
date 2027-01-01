@@ -16,7 +16,7 @@ struct NotificationsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
-            // Hidden until the server has an APNs key: without one this device can't get notifications.
+            // Hidden while the server has no way to send to this device.
             if push.offersNativePush {
                 ThisDeviceSection()
             }
@@ -66,7 +66,7 @@ private struct ThisDeviceSection: View {
     private var push: PushStore { session.push }
     private var registrar: PushRegistrar { .shared }
     private var isDenied: Bool { registrar.authorizationStatus == .denied }
-    private var serverReady: Bool { push.apns?.configured == true }
+    private var serverReady: Bool { push.canDeliver }
 
     var body: some View {
         SettingsSection(

@@ -227,7 +227,11 @@ Then open your `https://<machine>.<tailnet>.ts.net` URL in Safari, tap **Share �
 Once opened from your iPhone/iPad Home Screen over Tailscale HTTPS (iOS 16.4+), go to **Settings → Notifications** and tap **Enable Push on This Device** to receive push alerts for daily workouts, weekly reviews, assessments, and coach replies that arrive after you leave the chat. VAPID keys are generated automatically and persisted in `./data/slopmiles.db` (you can optionally set `VAPID_SUBJECT=mailto:you@example.com` in `.env`).
 
 ### Native iOS App Push Notifications (APNs)
-The native iOS app (`ios/`) gets real iOS notifications through the Apple Push Notification service. They work over plain `http://` on your LAN, since the server only needs outbound HTTPS to `api.push.apple.com`. You need a paid Apple Developer account, the same one that signs the app:
+The native iOS app (`ios/`) gets real iOS notifications through the Apple Push Notification service. They work over plain `http://` on your LAN, since the server only needs outbound HTTPS.
+
+**With the app from TestFlight or the App Store, there's nothing to set up.** In the app, open **Settings → Notifications**, tap **Turn On Notifications**, then **Send Test Notification**. Only the team that signs an app can send it notifications, so your server sends them through a relay at `push.slopmiles.com`, which adds that team's signature. They are encrypted between your server and your phone: the relay and Apple see which device gets a notification and when, but not what it says. The relay stores nothing. It allows 30 notifications an hour and 150 a day for each device.
+
+**With an app you built yourself** under your own team, your server needs your own APNs key and sends straight to Apple. Leave `SLOPMILES_PUSH_RELAY_HOST` empty in `ios/Local.xcconfig`, and with the same paid Apple Developer account that signs the app:
 
 1. In [Certificates, Identifiers & Profiles → Keys](https://developer.apple.com/account/resources/authkeys/list), create a key with **Apple Push Notifications service (APNs)** enabled, and download `AuthKey_<KEY_ID>.p8`. Apple only lets you download it once. When Apple asks for the key's environment, choose the one that covers both Sandbox and Production, and make it **Team Scoped**: Xcode builds use the sandbox, TestFlight and App Store builds use production, and a key limited to one fails for the other with `BadEnvironmentKeyInToken`.
 2. Copy it into the server's data folder: `./data/AuthKey_<KEY_ID>.p8`.
@@ -242,7 +246,7 @@ The native iOS app (`ios/`) gets real iOS notifications through the Apple Push N
 4. Restart: `docker compose up -d`.
 5. In the iOS app, open **Settings → Notifications**, tap **Turn On Notifications**, then **Send Test Notification**.
 
-The app reports whether it is an Xcode build (APNs sandbox) or a TestFlight/App Store build (production), and the server corrects the environment itself if that guess is wrong. Signing out of the app, or revoking its session in **Settings → General**, stops its notifications. Unlike Web Push, APNs payloads are not end-to-end encrypted: Apple's servers can read the notification text (workout titles and distances, review summaries, the start of coach replies). Turn off **Coach Replies** in **Settings → Notifications** to keep chat text out of them.
+The app reports whether it is an Xcode build (APNs sandbox) or a TestFlight/App Store build (production), and the server corrects the environment itself if that guess is wrong. Signing out of the app, or revoking its session in **Settings → General**, stops its notifications. Unlike Web Push and the relay, notifications sent with your own key are not end-to-end encrypted: Apple's servers can read the notification text (workout titles and distances, review summaries, the start of coach replies). Turn off **Coach Replies** in **Settings → Notifications** to keep chat text out of them.
 
 ---
 
@@ -318,6 +322,43 @@ The iOS app uploads workouts recorded with the SlopMiles watch app to Strava. Ev
 **How many people can connect:** a new Strava application only lets its owner connect. You can raise that to 10 in its settings; for more, Strava has to [review the application](https://developers.strava.com/docs/rate-limits/), which includes its brand guidelines for the "Connect with Strava" button. All of your users share the application's request limits (an upload takes two or more requests). Past those, workouts wait and go later.
 
 **If the service is down,** nobody can connect, and uploads stop within 6 hours, when a sign-in needs renewing. Workouts wait on the iPhone and go once it's back. To change the secret, generate a new one on Strava, update `.env` and run `docker compose up -d`; the app needs no update.
+
+---
+
+## 10. Push Relay (for Whoever Distributes the iOS App)
+
+Everyone who installs your build from TestFlight or the App Store gets notifications from their own server through a small service in [`push-relay/`](push-relay/), which holds your team's APNs key. That key can send to every copy of the app, so it can't be given to other people's servers. The app uses the relay at `push.slopmiles.com`. Hosting your own SlopMiles server doesn't need any of this.
+
+The relay stores nothing. When notifications are turned on, the app asks the relay for a credential, which arrives **in a notification**, so only the phone that has the device token gets one. The app gives it to its server with an encryption key. The credential is the device token and bundle ID, sealed with `RELAY_SECRET`, and works for that one device. The relay can't read the notifications and logs no tokens.
+
+1. Point a public hostname at the machine that runs the service. Here it is `push.slopmiles.com`.
+2. In [Certificates, Identifiers & Profiles → Keys](https://developer.apple.com/account/resources/authkeys/list), create an APNs key that covers **Production**, or both Sandbox and Production to also test builds from Xcode. Copy `AuthKey_<KEY_ID>.p8` to `push-relay/`, readable for the service's user (`chmod 644`). Git ignores it.
+3. Start the service:
+
+   ```bash
+   cd ~/slopmiles/push-relay
+   cp .env.example .env   # fill in APNS_KEY_ID, APNS_TEAM_ID and RELAY_SECRET (openssl rand -hex 32)
+   docker compose up -d
+   ```
+
+4. It listens on `127.0.0.1:8788` only. Have your reverse proxy serve the hostname over HTTPS from there; with Caddy that is:
+
+   ```
+   push.slopmiles.com {
+       reverse_proxy 127.0.0.1:8788
+   }
+   ```
+
+   Another proxy has to set `X-Forwarded-For` itself, which the limit on registrations per address goes by. `https://push.slopmiles.com/healthz` should now answer `{"ok":true}`.
+5. For your own bundle ID, set `APNS_BUNDLE_ID` in `.env`. For another hostname, put it in `ios/Local.xcconfig` and build the app:
+
+   ```
+   SLOPMILES_PUSH_RELAY_HOST = push.example.com
+   ```
+
+**Keep `RELAY_SECRET`.** With another one, no phone gets notifications until they're turned off and on again in the app. The APNs key can be replaced at any time: update `.env` and the file, then run `docker compose up -d --force-recreate`.
+
+**If the service is down,** servers can't send to the app and nobody can turn notifications on. Workout reminders missed meanwhile aren't sent later.
 
 ---
 
