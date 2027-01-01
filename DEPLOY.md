@@ -229,7 +229,7 @@ Once opened from your iPhone/iPad Home Screen over Tailscale HTTPS (iOS 16.4+), 
 ### Native iOS App Push Notifications (APNs)
 The native iOS app (`ios/`) gets real iOS notifications through the Apple Push Notification service. They work over plain `http://` on your LAN, since the server only needs outbound HTTPS to `api.push.apple.com`. You need a paid Apple Developer account, the same one that signs the app:
 
-1. In [Certificates, Identifiers & Profiles → Keys](https://developer.apple.com/account/resources/authkeys/list), create a key with **Apple Push Notifications service (APNs)** enabled, and download `AuthKey_<KEY_ID>.p8`. Apple only lets you download it once. One key works for every app on your team, in both the sandbox and production.
+1. In [Certificates, Identifiers & Profiles → Keys](https://developer.apple.com/account/resources/authkeys/list), create a key with **Apple Push Notifications service (APNs)** enabled, and download `AuthKey_<KEY_ID>.p8`. Apple only lets you download it once. When Apple asks for the key's environment, choose the one that covers both Sandbox and Production, and make it **Team Scoped**: Xcode builds use the sandbox, TestFlight and App Store builds use production, and a key limited to one fails for the other with `BadEnvironmentKeyInToken`.
 2. Copy it into the server's data folder: `./data/AuthKey_<KEY_ID>.p8`.
 3. Add your Key ID and Team ID (shown in the top right of the developer portal) to `.env`:
 

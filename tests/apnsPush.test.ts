@@ -238,6 +238,36 @@ describe('Sending to APNs', () => {
     );
   });
 
+  it('handles a key limited to one environment without dropping the device', async () => {
+    const token = hexToken('limited-key');
+    const sendWithSandboxKey = (tokenEnvironment: 'development' | 'production') => {
+      const fake = fakeApns({ [token]: tokenEnvironment });
+      return apns.sendApnsNotification(
+        { deviceToken: token, bundleId: 'app.slopmiles.ios', environment: 'production' },
+        payload,
+        {
+          credentials,
+          transport: async (req) =>
+            req.origin === PRODUCTION
+              ? { status: 403, body: '{"reason":"BadEnvironmentKeyInToken"}' }
+              : fake.transport(req),
+        }
+      );
+    };
+
+    // The app guessed wrong: the key does cover the token's real environment.
+    const wrongGuess = await sendWithSandboxKey('development');
+    assert.equal(wrongGuess.ok, true);
+    assert.equal(wrongGuess.environment, 'development');
+
+    // The sandbox's BadDeviceToken must not remove a phone that only needs a better key.
+    const wrongKey = await sendWithSandboxKey('production');
+    assert.equal(wrongKey.ok, false);
+    assert.equal(wrongKey.expired, false);
+    assert.equal(wrongKey.environment, undefined);
+    assert.match(wrongKey.error ?? '', /doesn't cover Production/);
+  });
+
   it('marks unregistered and unknown tokens as expired', async () => {
     const gone = hexToken('deleted-app');
     const unknown = hexToken('garbage');

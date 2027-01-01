@@ -299,7 +299,26 @@ export interface ApnsSendResult {
   error?: string;
 }
 
-function describeApnsFailure(status: number, reason: string | undefined): string {
+/**
+ * The auth key is limited to the other APNs environment (keys can be Sandbox, Production or both).
+ * Apple documents `BadEnvironmentKeyIdInToken` but also sends `BadEnvironmentKeyInToken`.
+ */
+function isKeyEnvironmentMismatch(reason: string | undefined): boolean {
+  return reason === 'BadEnvironmentKeyInToken' || reason === 'BadEnvironmentKeyIdInToken';
+}
+
+function describeApnsFailure(
+  status: number,
+  reason: string | undefined,
+  environment: ApnsEnvironment
+): string {
+  if (isKeyEnvironmentMismatch(reason)) {
+    const [missing, builds] =
+      environment === 'production'
+        ? ['Production', 'TestFlight and App Store']
+        : ['Sandbox', 'Xcode'];
+    return `APNs: the server's key doesn't cover ${missing}, which ${builds} builds of the app use. Create an APNs key for both Sandbox and Production in your Apple Developer account, then update the .p8 file and APNS_KEY_ID on the server and restart it.`;
+  }
   switch (reason) {
     case 'DeviceTokenNotForTopic':
       return 'APNs: the device token does not match the app bundle identifier. Is APNS_TEAM_ID the team that signs the app?';
@@ -406,6 +425,15 @@ export async function sendApnsNotification(
       environment = other;
       response = retry;
     }
+  } else if (!('error' in response) && isKeyEnvironmentMismatch(response.reason)) {
+    // Apple rejects the key before looking at the device token, so a wrong guess can also end up
+    // here. Switch only if the other environment knows the token; otherwise the key is at fault.
+    const other: ApnsEnvironment = environment === 'production' ? 'development' : 'production';
+    const retry = await attempt(other);
+    if (!('error' in retry) && (retry.status === 200 || retry.status === 410)) {
+      environment = other;
+      response = retry;
+    }
   }
 
   if ('error' in response) {
@@ -426,6 +454,6 @@ export async function sendApnsNotification(
     expired,
     ...switched,
     ...(response.reason ? { reason: response.reason } : {}),
-    error: describeApnsFailure(response.status, response.reason),
+    error: describeApnsFailure(response.status, response.reason, environment),
   };
 }
