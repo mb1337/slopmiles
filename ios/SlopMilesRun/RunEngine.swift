@@ -832,9 +832,22 @@ nonisolated struct RunEngine: Codable, Sendable {
         beltSpeeds[step.row] = speed
     }
 
-    /// Closes the step being run, for the summary.
+    /// Closes the step being run, for the summary. Running on after the cooldown is more of the cooldown.
     mutating func finish(at seconds: Double) {
         _ = tick(at: seconds)
+        if isPlanDone, let last = results.indices.last, results[last].step.kind == .cooldown {
+            let more = finishedStep(at: now, cutShort: false)
+            let cooldown = results[last]
+            let parts = [cooldown, more].filter { $0.averageHeartRate != nil && $0.seconds > 0 }
+            if !parts.isEmpty {
+                results[last].averageHeartRate = parts.reduce(0) { $0 + ($1.averageHeartRate ?? 0) * $1.seconds }
+                    / parts.reduce(0) { $0 + $1.seconds }
+            }
+            results[last].maxHeartRate = [cooldown.maxHeartRate, more.maxHeartRate].compactMap(\.self).max()
+            results[last].end = now
+            stepStart = now
+            return
+        }
         guard stepSeconds >= 5 else { return }
         results.append(finishedStep(at: now, cutShort: step.goal != .open))
         stepStart = now

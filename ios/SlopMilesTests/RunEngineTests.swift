@@ -129,7 +129,7 @@ struct RunEngineTests {
         #expect(runner.count(.countdown) == 3)
     }
 
-    @Test func anOptionalRepIsOnlyRunWhenItsAdded() {
+    @Test func anOptionalRepIsOnlyRunWhenItsAdded() throws {
         var runner = Runner(plan(intervals))
         runner.run(60 + 195 + 120 + 200, at: 4.1)
         #expect(runner.engine.step.kind == .recovery)
@@ -177,13 +177,17 @@ struct RunEngineTests {
         #expect(runner.engine.isPlanDone)
         #expect(runner.count(.planDone) == 1)
         #expect(runner.engine.reps.count == 2)
-        // The way home still counts, in the run and in what's saved.
+        // The way home still counts, in the run and in what's saved, as more of the cooldown.
         runner.run(90, at: 2)
         #expect(runner.engine.now.seconds == 45 * 60 + 90)
         #expect(runner.count(.planDone) == 1)
+        let steps = runner.engine.results.count
+        let cooldown = try #require(runner.engine.results.last)
         runner.engine.finish(at: runner.seconds)
-        #expect(runner.engine.results.last?.step.kind == .extra)
-        #expect(runner.engine.results.last?.seconds == 90)
+        #expect(runner.engine.results.count == steps)
+        #expect(runner.engine.results.last?.step.kind == .cooldown)
+        #expect(runner.engine.results.last?.start == cooldown.start)
+        #expect(runner.engine.results.last?.end == runner.engine.now)
     }
 
     @Test func aCooldownIsWhatIsLeftOfTheDay() throws {
