@@ -102,6 +102,7 @@ function parseStep(raw: unknown, treadmill: boolean): WorkoutStep {
   const inclinePercent = treadmill ? number(raw, 'inclinePercent', 0, 40) : undefined;
   const splitMeters = raw.splitMeters === 200 || raw.splitMeters === 400 ? raw.splitMeters : undefined;
   const cue = text(raw, 'cue', TEMPLATE_LIMITS.cue);
+  const description = text(raw, 'description', TEMPLATE_LIMITS.description);
   return {
     ...(durationSeconds !== undefined && { durationSeconds }),
     ...(distanceMeters !== undefined && { distanceMeters }),
@@ -111,6 +112,7 @@ function parseStep(raw: unknown, treadmill: boolean): WorkoutStep {
     ...(inclinePercent !== undefined && { inclinePercent }),
     ...(splitMeters && distanceMeters !== undefined && { splitMeters }),
     ...(cue && { cue }),
+    ...(description && { description }),
   };
 }
 
@@ -119,7 +121,12 @@ function parsePurpose(raw: unknown): 'work' | 'recovery' {
   return purpose === 'work' || purpose === 'recovery' ? purpose : fail('A step must be "work" or "recovery".');
 }
 
-function parseBlocks<Step>(raw: Raw, parse: (step: unknown) => Step): Array<{ raw: Raw; repeat: number; steps: Step[] }> {
+interface ParsedBlock<Step> {
+  raw: Raw;
+  block: { repeat: number; steps: Step[]; description?: string };
+}
+
+function parseBlocks<Step>(raw: Raw, parse: (step: unknown) => Step): Array<ParsedBlock<Step>> {
   if (!Array.isArray(raw.blocks) || raw.blocks.length === 0) return fail('A workout with steps needs at least one block.');
   return (raw.blocks as unknown[]).map((block) => {
     if (!isRecord(block) || !Array.isArray(block.steps) || block.steps.length === 0) return fail('A block has no steps.');
@@ -127,7 +134,11 @@ function parseBlocks<Step>(raw: Raw, parse: (step: unknown) => Step): Array<{ ra
     if (!Number.isInteger(repeat)) return fail('"repeat" must be a whole number.');
     // Checked before the repeats are written out.
     if (repeat * block.steps.length > TEMPLATE_LIMITS.steps) return fail(tooManySteps);
-    return { raw: block, repeat, steps: (block.steps as unknown[]).map(parse) };
+    const description = text(block, 'description', TEMPLATE_LIMITS.description);
+    return {
+      raw: block,
+      block: { repeat, steps: (block.steps as unknown[]).map(parse), ...(description && { description }) },
+    };
   });
 }
 
@@ -143,16 +154,16 @@ function parseStructure(raw: unknown, treadmill: boolean): WorkoutStructure {
   const blocks = parseBlocks<WorkoutIntervalStep>(raw, (step) => ({
     purpose: parsePurpose(step),
     ...parseStep(step, treadmill),
-  })).map(({ raw: block, repeat, steps }): WorkoutBlock => {
-    if (isMissing(block.optional)) return { repeat, steps };
-    const extra = isRecord(block.optional) ? block.optional : fail('"optional" is not an object.');
+  })).map(({ raw: { optional }, block }): WorkoutBlock => {
+    if (isMissing(optional)) return block;
+    const extra = isRecord(optional) ? optional : fail('"optional" is not an object.');
     const more = number(extra, 'repeat', 1, TEMPLATE_LIMITS.optionalRepeats);
     const condition = text(extra, 'condition', TEMPLATE_LIMITS.condition);
     // The athlete decides during the rest before it, so there has to be one.
-    if (more === undefined || !Number.isInteger(more) || !condition || steps.at(-1)?.purpose !== 'recovery') {
+    if (more === undefined || !Number.isInteger(more) || !condition || block.steps.at(-1)?.purpose !== 'recovery') {
       return fail('Optional repeats need a number, a condition, and a recovery at the end of the block.');
     }
-    return { repeat, steps, optional: { repeat: more, condition } };
+    return { ...block, optional: { repeat: more, condition } };
   });
   const structure: WorkoutStructure = {
     ...(!isMissing(raw.warmup) && { warmup: parseStep(raw.warmup, treadmill) }),
@@ -186,7 +197,7 @@ function parseStrength(raw: unknown): StrengthStructure {
     const step = { purpose: parsePurpose(rawStep), ...parseStrengthStep(rawStep) };
     if (step.purpose === 'work' && !step.name) return fail('Every exercise needs a name.');
     return step;
-  }).map(({ repeat, steps }) => ({ repeat, steps }));
+  }).map(({ block }) => block);
   const structure: StrengthStructure = {
     ...(title && { title }),
     ...(activity && { activity }),

@@ -294,6 +294,9 @@ function RunStepFields({
         </>
       )}
       {(isPace || isHeartRate) && feel}
+      {(step.source.description || step.description) && (
+        <DescriptionField value={step.description} onChange={(description) => onChange({ description })} />
+      )}
     </div>
   );
 }
@@ -374,6 +377,21 @@ function StrengthStepFields({
         />
       </Field>
     </div>
+  );
+}
+
+/** What the coach wrote about a set or a step, to change or clear. */
+function DescriptionField({ value, onChange }: { value: string; onChange: (description: string) => void }) {
+  return (
+    <Field label="Description">
+      <textarea
+        rows={2}
+        value={value}
+        maxLength={TEMPLATE_LIMITS.description}
+        onChange={(e) => onChange(e.target.value)}
+        className={`${SMALL_INPUT_CLASS} w-full`}
+      />
+    </Field>
   );
 }
 
@@ -482,6 +500,14 @@ function StepsEditor<Step extends { key: string }>({
                 </button>
               )}
             </div>
+            {block.description !== undefined && (
+              <div className="border-t border-black/[0.07] p-3.5 dark:border-white/[0.08]">
+                <DescriptionField
+                  value={block.description}
+                  onChange={(description) => changeBlock(blockIndex, { description })}
+                />
+              </div>
+            )}
             <ol>
               {block.steps.map((step, index) => {
                 const swap = (other: number) => {

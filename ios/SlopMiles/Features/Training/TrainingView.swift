@@ -441,8 +441,12 @@ struct TrainingView: View {
             if let place = workout.placeLabel { specs.append(place) }
             if let pace = workout.targetPaceDescription?.nonEmpty { specs.append(pace) }
             if !specs.isEmpty { lines.append(specs.joined(separator: " · ")) }
-            if let details = workout.details?.nonEmpty { lines.append(""); lines.append(details) }
-            if let strength = workout.normalizedStrengthAddon { lines.append(""); lines.append("**Strength:** \(strength)") }
+            if let description = workout.description?.nonEmpty { lines += ["", description] }
+            if let steps = workout.details?.nonEmpty ?? workout.outline(units: units)?.markdown { lines += ["", steps] }
+            if let strength = workout.normalizedStrengthAddon {
+                lines += ["", "**Strength:** \(strength)"]
+                if let steps = workout.addedStrengthOutline(units: units)?.markdown { lines += ["", steps] }
+            }
             lines.append("")
         }
         return lines.joined(separator: "\n")

@@ -204,19 +204,6 @@ struct DotSeparator: View {
 
 // MARK: - Day detail
 
-/// A workout's steps, one to a line.
-private struct PlannedSteps: View {
-    let lines: [String]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { Text($1) }
-        }
-        .bodyFont(14)
-        .foregroundStyle(SlopTheme.body)
-    }
-}
-
 /// The open day (`DayDetailContent` in DayDetailPanel.tsx): races, the planned workout, and every
 /// run logged that day.
 struct DayDetailContent: View {
@@ -375,13 +362,19 @@ private struct PlannedWorkoutSection: View {
                 addNotes: addsNotesFromMenu && workout.athleteNotes?.nonEmpty == nil ? { editingNotes = true } : nil,
                 error: $error
             ) {
+                if let description = workout.description?.nonEmpty {
+                    Text(description)
+                        .bodyFont(14)
+                        .foregroundStyle(SlopTheme.body)
+                }
                 if let details = workout.details?.nonEmpty {
+                    // From an older plan. It lists the steps itself.
                     MarkdownView(details)
                         .bodyFont(14)
                         .foregroundStyle(SlopTheme.body)
-                } else if comparedSession == nil, workout.structure != nil || workout.workoutType == .strength, let template = workout.template {
-                    // The coach describes its workouts. The athlete's own are their steps.
-                    PlannedSteps(lines: template.lines(units: units.units))
+                } else if let outline = workout.outline(units: units), comparedSession == nil || outline.hasDescriptions {
+                    // Next to a run, the comparison has the steps, but not what the coach says about them.
+                    WorkoutOutlineView(outline: outline)
                 }
                 if let rationale = workout.rationale?.nonEmpty {
                     Text("\(Text("Coach's Note:").bold().foregroundStyle(SlopTheme.secondary)) \(rationale)")
@@ -455,11 +448,7 @@ private struct PlannedWorkoutSection: View {
                 MarkdownView(content)
                     .bodyFont(14)
                     .foregroundStyle(done ? SlopTheme.muted : SlopTheme.body)
-                // Only a name, when the athlete added it.
-                if workout.strengthStructure != nil, !content.contains("\n"), content.count <= WorkoutTemplate.Limits.title,
-                   let template = workout.strengthTemplate {
-                    PlannedSteps(lines: template.lines(units: units.units))
-                }
+                if let outline = workout.addedStrengthOutline(units: units) { WorkoutOutlineView(outline: outline) }
             }
             if workout.hasSeparateStrength {
                 WorkoutActions(day: day, workout: workout, isAddedStrength: true, error: $error) { text }

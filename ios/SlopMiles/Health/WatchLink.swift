@@ -207,7 +207,7 @@ final class WatchLink: NSObject {
             meters: workout.targetDistanceKm * 1000,
             paceCue: workout.targetPaceDescription?.nonEmpty,
             heartRateCue: workout.targetHrZone?.nonEmpty,
-            structure: workout.structure,
+            structure: workout.structure?.withoutDescriptions,
             isDone: workout.completed == true
         )
         var whole = plan

@@ -58,11 +58,12 @@ import { hasWorkoutTargets, isMeaningfulMetricLabel, PlanVsActual } from './Plan
 import { RunBreakdown } from './RunBreakdown';
 import { RunShoeQuickPicker } from './RunShoeQuickPicker';
 import { TreadmillDistanceEditor } from './TreadmillDistanceEditor';
+import { hasDescriptions, isStrengthNameOnly, workoutOutline } from '../../shared/workoutOutline';
 import { adHocPlannedWorkout } from '../../shared/workoutTemplates';
 import { getDayScheduledTime, getDayTitle, isMissedDay } from './WeekDayRow';
 import { WorkoutActions } from './WorkoutActions';
 import { AddWorkoutButton, type DayPlanning } from './workouts/DayPlanActions';
-import { WorkoutSteps } from './workouts/PlanDialogs';
+import { WorkoutOutline } from './workouts/WorkoutOutline';
 import { WorkoutEffortLine } from './WorkoutEffortLine';
 
 export interface DayDetailContentProps {
@@ -516,6 +517,16 @@ function PlannedWorkoutSection({
       ? combineRuns(sessionRuns)
       : undefined;
   const comparison = useWorkoutComparison(reportId, workout, sessionRuns, isOffline);
+  // Strength added to a run has its own section below.
+  const steps = {
+    structure: workout.structure,
+    treadmill: workout.treadmill,
+    strengthStructure: workout.workoutType === 'strength' ? workout.strengthStructure : undefined,
+  };
+  // Markdown from older plans lists the steps itself. Next to a run, the comparison has them, but not what the coach
+  // says about them.
+  const showsSteps =
+    !workout.details && (!comparedSession || comparison === null || hasDescriptions(workoutOutline(steps, units)));
   const strengthContent = normalizeStrengthAddon(workout.strengthAddon);
   const hasSeparateStrength = hasSeparateStrengthAddon(workout);
   const updateTime =
@@ -607,17 +618,12 @@ function PlannedWorkoutSection({
         }
         planning={planning}
       >
-        {!workout.details && !comparedSession && (workout.structure || workout.workoutType === 'strength') && (
-          <WorkoutSteps
-            workout={{
-              ...workout,
-              targetPaceDescription: undefined,
-              // Added strength has its own section below.
-              strengthStructure: workout.workoutType === 'strength' ? workout.strengthStructure : undefined,
-            }}
-            units={units}
-          />
+        {workout.description && (
+          <p className="max-w-3xl break-words text-sm leading-relaxed text-stone-700 dark:text-stone-300">
+            {workout.description}
+          </p>
         )}
+        {showsSteps && <WorkoutOutline workout={steps} units={units} />}
         {(workout.details || workout.rationale) && (
           <div className="max-w-3xl space-y-3 text-sm leading-relaxed">
             {workout.details && (
@@ -661,9 +667,6 @@ function PlannedWorkoutSection({
             }
             planning={planning}
           >
-            {workout.strengthStructure && !strengthContent.includes('\n') && (
-              <WorkoutSteps workout={{ strengthStructure: workout.strengthStructure }} units={units} />
-            )}
             <MarkdownContent
               content={strengthContent}
               className={`max-w-3xl text-sm leading-relaxed ${
@@ -672,6 +675,9 @@ function PlannedWorkoutSection({
                   : 'text-stone-700 dark:text-stone-300'
               }`}
             />
+            {workout.strengthStructure && isStrengthNameOnly(strengthContent) && (
+              <WorkoutOutline workout={{ strengthStructure: workout.strengthStructure }} units={units} />
+            )}
           </WorkoutActions>
         </section>
       )}

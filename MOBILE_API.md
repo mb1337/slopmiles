@@ -198,6 +198,7 @@ Optional fields, missing from older plans:
 - `splitMeters` (`200` or `400`) on a distance step: how far apart to give splits. Without it, give them at a course's marks, or every mile or km elsewhere.
 - `targetZone`: the zone that the step's range is. `paceE`, `paceM`, `paceT` and `paceI` are easy, marathon, threshold and interval pace by VDOT; `hrE`, `hrM`, `hrT` and `hrI` the same by max heart rate; `hrZ1` to `hrZ5` the athlete's heart rate zones. `vo2max:75-84` and `hrmax:70-80` are ranges of the athlete's own, in percent of VO2max (30 to 120) and of max heart rate (30 to 100), to a tenth. A planned step has its range too, worked out when it was put on the day, and keeps it when VDOT or heart rate changes later. Without a range the zone couldn't be worked out, so show its name. Ignore one you don't know.
 - `cue`: how the step should feel, in a few words ("Hard but controlled").
+- `description` on a step or a block: how to run it, in a sentence or two of plain text (up to 200 characters).
 - `optional` on a block, `{ repeat, condition }`: more repeats the athlete may add on the day when `condition` holds ("you feel good"). They are on top of the block's `repeat` and not in `targetDurationMinutes` or `targetDistanceKm`, and leaving them out is never a miss.
 
 A distance step's total target time is its `distanceMeters` divided by `maxSpeedMps` (fastest) and `minSpeedMps` (slowest). Show that instead of a pace when the step has `splitMeters` or is 3 km or shorter (`isTimedRep` in [`shared/workoutStructure.ts`](./shared/workoutStructure.ts)).
@@ -211,7 +212,15 @@ A distance step's total target time is its `distanceMeters` divided by `maxSpeed
 
 For a workout with a `structure`, don't compare the session's overall pace or heart rate with the targets: it mixes easy and hard running. Show duration and distance, then each part (`comparisonRows` in [`shared/workoutComparison.ts`](./shared/workoutComparison.ts)).
 
-Standalone `strength` workouts and days with a `strengthAddon` can also carry an optional `strengthStructure` for Apple Watch: an optional `title`, `activity` (`traditional`, `functional` or `core`), optional `warmup` and `cooldown`, and `blocks` of `repeat` × `steps` (`purpose`: `work` or `recovery`). Timed holds and rests use `durationSeconds`; rep-based `work` steps omit it (open-ended on the watch) and carry a short `reps` label (e.g. `"10"`, `"8/leg"`), along with a short `name`. A step can also have a `description` of how to do it (up to 200 characters), which older plans leave out. On a day that has both a run and a `strengthAddon`, both `structure` (for the run) and `strengthStructure` (for the add-on) can be present; completion stays tracked separately (`completed` vs `strengthCompleted`).
+Standalone `strength` workouts and days with a `strengthAddon` can also carry an optional `strengthStructure` for Apple Watch: an optional `title`, `activity` (`traditional`, `functional` or `core`), optional `warmup` and `cooldown`, and `blocks` of `repeat` × `steps` (`purpose`: `work` or `recovery`). Timed holds and rests use `durationSeconds`; rep-based `work` steps omit it (open-ended on the watch) and carry a short `reps` label (e.g. `"10"`, `"8/leg"`), along with a short `name`. A step or a block can also have a `description` of how to do it (up to 200 characters), which older plans leave out. On a day that has both a run and a `strengthAddon`, both `structure` (for the run) and `strengthStructure` (for the add-on) can be present; completion stays tracked separately (`completed` vs `strengthCompleted`).
+
+#### What the coach says about a workout
+
+`description` on a workout in `analysis.plan[]` is about the whole session, as plain text in one paragraph. What goes for one set or step is in that set's or step's own `description`. Show the workout's description, then its steps with theirs (`workoutOutline` in [`shared/workoutOutline.ts`](./shared/workoutOutline.ts)).
+
+Plans from before this have the instructions in `details` instead, as Markdown that usually lists the steps too, so show it in place of the steps. On newer plans `details` is empty. In the same way, `strengthAddon` is only the name of the added strength on newer plans, with its exercises in `strengthStructure`, and can be a whole routine in Markdown of several lines on older ones.
+
+When you change a workout and send it back, as in [`POST /api/sync`](#local-first-delta-sync), keep the descriptions.
 
 ### Saved and ad hoc workouts
 

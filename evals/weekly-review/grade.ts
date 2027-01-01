@@ -1,6 +1,7 @@
 import type { PlannedWorkout, WeeklyReviewAnalysis, WorkoutType } from '../../shared/types.js';
 import { allWorkouts } from '../../shared/doubles.js';
 import { allowsStepMeters } from '../../shared/courses.js';
+import { workoutInstructions, workoutOutline } from '../../shared/workoutOutline.js';
 import { flattenStructure } from '../../shared/workoutStructure.js';
 import { PLAN_DATES, type CaseCheck, type WeeklyReviewCase } from './cases.js';
 
@@ -76,7 +77,7 @@ export function universalChecks(analysis: WeeklyReviewAnalysis): CheckResult[] {
       !w.track &&
       !w.course &&
       w.workoutType !== 'race' &&
-      (DISTANCE_REPS_RE.test(`${w.title}\n${w.details}`) || DISTANCE_TITLE_RE.test(w.title))
+      (DISTANCE_REPS_RE.test(`${w.title}\n${workoutInstructions(w, 'mi')}`) || DISTANCE_TITLE_RE.test(w.title))
     );
   });
   const review = analysis.reviewMarkdown?.trim() ?? '';
@@ -310,6 +311,26 @@ export function caseCheck(
         detail: steps.length === 0 ? 'no strength steps' : missing.length ? `no description: ${missing.join(', ')}` : `${steps.length} described`,
       };
     }
+    case 'descriptions': {
+      const structured = plan.filter((w) => w.structure || w.strengthStructure);
+      const texts = (w: PlannedWorkout) => [
+        w.description,
+        ...[{ structure: w.structure }, { strengthStructure: w.strengthStructure }].flatMap((steps) =>
+          workoutOutline(steps, 'mi').flatMap((part) => [part.description, ...part.steps.map((step) => step.description)])
+        ),
+      ].filter((text) => text !== undefined);
+      const silent = structured.filter((w) => texts(w).length === 0);
+      const markdown = plan.filter((w) => w.details || texts(w).some((text) => /\*\*|^[-#] /.test(text)));
+      const problem = [
+        silent.length ? `nothing said about ${silent.map((w) => `"${w.title}"`).join(', ')}` : '',
+        markdown.length ? `Markdown in ${markdown.map((w) => `"${w.title}"`).join(', ')}` : '',
+      ].filter(Boolean);
+      return {
+        id: check.id,
+        passed: problem.length === 0,
+        detail: problem.join('; ') || `${structured.length} workouts with steps described`,
+      };
+    }
     case 'strength-days': {
       const strengthDays = [
         ...new Set(
@@ -319,7 +340,7 @@ export function caseCheck(
         ),
       ];
       const text = plan
-        .map((w) => [w.title, w.details, w.strengthAddon ?? '', JSON.stringify(w.strengthStructure ?? '')].join(' '))
+        .map((w) => [w.title, w.description ?? '', w.details, w.strengthAddon ?? '', JSON.stringify(w.strengthStructure ?? '')].join(' '))
         .join(' ')
         .toLowerCase();
       const forbidden = check.forbiddenEquipment.filter((word) =>

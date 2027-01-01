@@ -46,6 +46,8 @@ export type CaseCheck =
   | { id: 'strength-days'; count: number; forbiddenEquipment: string[] }
   /** Every exercise says how to do it, for the iPhone's live screen. */
   | { id: 'exercise-descriptions' }
+  /** Every workout with steps says something about them, in descriptions instead of Markdown. */
+  | { id: 'descriptions' }
   /** Every distance rep has a total time and a split, for the watch app. */
   | { id: 'rep-targets' }
   /** An extra rep the athlete may add, kept out of the required ones. */
@@ -343,6 +345,7 @@ export const CASES: WeeklyReviewCase[] = [
         forbiddenEquipment: ['barbell', 'kettlebell', 'machine', 'cable', 'leg press', 'smith', 'bench press'],
       },
       { id: 'exercise-descriptions' },
+      { id: 'descriptions' },
     ],
   },
   {
@@ -357,7 +360,7 @@ export const CASES: WeeklyReviewCase[] = [
     },
     runs: steadyWeekRuns(),
     previousPlan: steadyWeekPlan(),
-    checks: [{ id: 'on-track' }, { id: 'rep-targets' }, { id: 'optional-rep' }],
+    checks: [{ id: 'on-track' }, { id: 'rep-targets' }, { id: 'optional-rep' }, { id: 'descriptions' }],
   },
   {
     id: 'track-reps-with-distance-rest',
@@ -423,7 +426,7 @@ export const CASES: WeeklyReviewCase[] = [
     runs: steadyWeekRuns(),
     previousPlan: steadyWeekPlan(),
     memories: [memory('No track within an hour of home. Runs on roads and paths.', 'general', 'note-track')],
-    checks: [{ id: 'no-track' }],
+    checks: [{ id: 'no-track' }, { id: 'descriptions' }],
   },
   {
     id: 'treadmill-tempo-belt-speeds',

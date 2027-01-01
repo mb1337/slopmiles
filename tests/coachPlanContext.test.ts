@@ -322,7 +322,7 @@ process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCES
       );
       assert.match(
         ws.instructions,
-        /stage that edit in `plan\/schedule\.json` and `plan\/workouts\/<date>\.md` in the same turn/
+        /stage that edit in `plan\/schedule\.json` in the same turn/
       );
       assert.match(ws.instructions, /For pure what-if questions or advice that does not change an upcoming workout/);
       const planChangesSkill = fs.readFileSync(
@@ -358,7 +358,6 @@ Object.assign(target, {
 });
 delete target.structure;
 fs.writeFileSync('plan/schedule.json', JSON.stringify(schedule, null, 2));
-fs.writeFileSync('plan/workouts/' + target.date + '.md', '');
 process.stdout.write(JSON.stringify({ event: 'result', result: {
   status: 'SUCCESS',
   response: "Skip Thursday's 4 × 4 so the Achilles can settle. I've proposed switching Thursday to rest.",

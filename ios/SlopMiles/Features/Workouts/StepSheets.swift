@@ -197,7 +197,7 @@ struct RunStepSheet: View {
     @State private var cue = ""
     @State private var error: ErrorMessage?
     @FocusState private var focus: Field?
-    private enum Field { case low, high, speed, incline, cue, lowPercent, highPercent }
+    private enum Field { case low, high, speed, incline, cue, description, lowPercent, highPercent }
 
     var body: some View {
         NavigationStack {
@@ -223,6 +223,15 @@ struct RunStepSheet: View {
                         TextField("Hard but controlled", text: $cue)
                             .focused($focus, equals: .cue)
                             .slopField(focused: focus == .cue)
+                    }
+                    if let description = step.description {
+                        // What the coach wrote about the step, to change or clear.
+                        FieldLabel(String(localized: "Description")) {
+                            TextField("Description", text: Binding(get: { description }, set: { step.description = $0 }), axis: .vertical)
+                                .lineLimit(2...5)
+                                .focused($focus, equals: .description)
+                                .slopField(focused: focus == .description, minHeight: 72)
+                        }
                     }
                     if let onDelete {
                         Button("Delete Step", systemImage: "trash", role: .destructive) {
@@ -457,6 +466,7 @@ struct RunStepSheet: View {
         do {
             var result = step
             result.cue = cue.nonEmpty
+            result.description = step.description?.nonEmpty
             (result.minSpeedMps, result.maxSpeedMps, result.minHeartrate, result.maxHeartrate, result.inclinePercent) = (nil, nil, nil, nil, nil)
             result.targetZone = nil
             if isTreadmill {

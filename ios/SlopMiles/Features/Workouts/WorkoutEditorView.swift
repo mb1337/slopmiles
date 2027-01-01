@@ -53,7 +53,8 @@ struct WorkoutEditorView: View {
 
     private static func isSingleRunStep(_ workout: WorkoutTemplate) -> Bool {
         guard let structure = workout.structure, structure.warmup == nil, structure.cooldown == nil,
-              structure.blocks.count == 1, structure.blocks[0].repeat == 1, structure.blocks[0].steps.count == 1
+              structure.blocks.count == 1, structure.blocks[0].repeat == 1, structure.blocks[0].steps.count == 1,
+              structure.blocks[0].description == nil
         else { return false }
         return true
     }
@@ -228,6 +229,9 @@ struct WorkoutEditorView: View {
                         block(index, repeats: Binding(
                             get: { draft.strengthStructure?.blocks[safe: index]?.repeat ?? 1 },
                             set: { draft.strengthStructure?.blocks[index].repeat = $0 }
+                        ), description: Binding(
+                            get: { draft.strengthStructure?.blocks[safe: index]?.description },
+                            set: { draft.strengthStructure?.blocks[index].description = $0 }
                         ), steps: Binding(
                             get: { draft.strengthStructure?.blocks[safe: index]?.steps ?? [] },
                             set: { draft.strengthStructure?.blocks[index].steps = $0 }
@@ -238,6 +242,9 @@ struct WorkoutEditorView: View {
                         block(index, repeats: Binding(
                             get: { draft.structure?.blocks[safe: index]?.repeat ?? 1 },
                             set: { draft.structure?.blocks[index].repeat = $0 }
+                        ), description: Binding(
+                            get: { draft.structure?.blocks[safe: index]?.description },
+                            set: { draft.structure?.blocks[index].description = $0 }
                         ), steps: Binding(
                             get: { draft.structure?.blocks[safe: index]?.steps ?? [] },
                             set: { draft.structure?.blocks[index].steps = $0 }
@@ -303,7 +310,9 @@ struct WorkoutEditorView: View {
         .slopOutlined()
     }
 
-    private func block<Step: EditableStep>(_ index: Int, repeats: Binding<Int>, steps: Binding<[Step]>) -> some View {
+    private func block<Step: EditableStep>(
+        _ index: Int, repeats: Binding<Int>, description: Binding<String?>, steps: Binding<[Step]>
+    ) -> some View {
         let blockCount = draft.isStrength ? draft.strengthStructure?.blocks.count ?? 0 : draft.structure?.blocks.count ?? 0
         return VStack(alignment: .leading, spacing: 0) {
             Stepper(value: repeats, in: 1...50) {
@@ -313,6 +322,14 @@ struct WorkoutEditorView: View {
             .accessibilityLabel("Repeats")
             .accessibilityValue("\(repeats.wrappedValue)")
             .padding(.horizontal, 14).padding(.vertical, 8)
+            if let text = description.wrappedValue {
+                // What the coach wrote about the set, to change or clear.
+                Hairline()
+                TextField("Description", text: Binding(get: { text }, set: { description.wrappedValue = $0 }), axis: .vertical)
+                    .bodyFont(14)
+                    .lineLimit(1...5)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+            }
             ForEach(Array(steps.wrappedValue.enumerated()), id: \.offset) { position, step in
                 Hairline()
                 row(step, at: .step(block: index, index: position))

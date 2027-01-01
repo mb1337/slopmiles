@@ -163,22 +163,14 @@ describe('assessment workspaces', () => {
         targetDistanceKm: idx === 3 ? 13 : 7,
         targetPaceDescription: '9:00 /mi',
         targetHrZone: 'Zone 2',
+        description: '5m walk, then steady easy effort, finish with 5m walk.',
         rationale: 'Partial intro week.',
-        workoutFile: `workouts/${d.date}.md`,
       }));
       fs.writeFileSync(
         path.join(ws.dir, 'output', 'schedule.json'),
         JSON.stringify(schedule, null, 2),
         'utf8'
       );
-      for (const d of partialDays) {
-        fs.writeFileSync(
-          path.join(ws.dir, 'output', 'workouts', `${d.date}.md`),
-          '5m walk, then steady easy effort, finish with 5m walk.',
-          'utf8'
-        );
-      }
-
       const out = execFileSync(process.execPath, [path.join(ws.dir, 'tools', 'validate.mjs')], {
         encoding: 'utf8',
       });
@@ -235,22 +227,14 @@ describe('assessment workspaces', () => {
         targetDistanceKm: 6,
         targetPaceDescription: '9:00 /mi',
         targetHrZone: 'Zone 2',
+        description: 'Easy aerobic run.',
         rationale: 'Rebuild.',
-        workoutFile: `workouts/${d.date}.md`,
       }));
       fs.writeFileSync(
         path.join(ws.dir, 'output', 'schedule.json'),
         JSON.stringify(schedule, null, 2),
         'utf8'
       );
-      for (const d of days) {
-        fs.writeFileSync(
-          path.join(ws.dir, 'output', 'workouts', `${d.date}.md`),
-          'Easy aerobic run.',
-          'utf8'
-        );
-      }
-
       const out = execFileSync(process.execPath, [path.join(ws.dir, 'tools', 'validate.mjs')], {
         encoding: 'utf8',
       });

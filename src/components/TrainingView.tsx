@@ -25,13 +25,13 @@ import {
   mergeRunsById,
   type TrainingDay,
 } from '../../shared/trainingWeeks';
+import { strengthAddonInstructions, workoutInstructions } from '../../shared/workoutOutline';
 import {
   formatScheduledTime12h,
   hasSeparateStrengthAddon,
   isCompletableWorkout,
   isStrengthTrainingCompleted,
   isWorkoutCompleted,
-  normalizeStrengthAddon,
   resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils';
 import {
@@ -519,14 +519,15 @@ export function TrainingView({
         const dur = w.targetDurationMinutes > 0 ? `${w.targetDurationMinutes} min` : 'Rest';
         const dist =
           w.targetDistanceKm > 0 ? ` · ~${formatDistance(w.targetDistanceKm, units)}` : '';
-        const strengthAddon = normalizeStrengthAddon(w.strengthAddon);
+        const instructions = workoutInstructions(w, units);
+        const strengthAddon = strengthAddonInstructions(w, units);
         const scheduledTime = formatScheduledTime12h(
           resolveWorkoutScheduledTime(w, settings.defaultWorkoutTimes)
         );
         const sections = [
           `## ${w.dayOfWeek} (${w.date}${scheduledTime ? ` · ${scheduledTime}` : ''}) — ${w.title}`,
           `*${w.workoutType.toUpperCase()}${workoutPlaceLabel(w) ? ` · ${workoutPlaceLabel(w)}` : ''} · ${dur}${dist}${w.targetPaceDescription ? ` · ${w.targetPaceDescription}` : ''}*`,
-          w.details ? `\n${w.details}` : '',
+          instructions ? `\n${instructions}` : '',
           strengthAddon ? `\n**Strength & Stability**\n${strengthAddon}` : '',
         ].filter(Boolean);
         return `${sections.join('\n')}\n`;

@@ -18,6 +18,8 @@ const MAX_STEPS = 120;
 const MAX_CUE_LENGTH = 40;
 const MAX_CONDITION_LENGTH = 80;
 const MAX_OPTIONAL_REPEATS = 5;
+/** Of a set or a step. */
+const MAX_DESCRIPTION_LENGTH = 200;
 /** From here on a distance step is checked every mile or km, by pace, instead of by its total time. */
 const LONG_STEP_METERS = 3000;
 
@@ -42,11 +44,17 @@ interface CoachStep {
   incline?: number;
   /** "150-160", in bpm. */
   hr?: string;
+  description?: string;
 }
 
 export interface CoachStructure {
   warmup?: CoachStep;
-  blocks: Array<{ repeat: number; steps: CoachStep[]; optional?: { repeat: number; if: string } }>;
+  blocks: Array<{
+    repeat: number;
+    description?: string;
+    steps: CoachStep[];
+    optional?: { repeat: number; if: string };
+  }>;
   cooldown?: CoachStep;
 }
 
@@ -143,6 +151,8 @@ function parseStep(
   }
   const cue = cleanShortText(raw.cue, MAX_CUE_LENGTH);
   if (cue) step.cue = cue;
+  const description = cleanShortText(raw.description, MAX_DESCRIPTION_LENGTH);
+  if (description) step.description = description;
   return step;
 }
 
@@ -185,7 +195,8 @@ export function parseCoachStructure(
       }
       optional = { repeat: extra.repeat, condition };
     }
-    blocks.push({ repeat, steps, ...(optional && { optional }) });
+    const description = cleanShortText(block.description, MAX_DESCRIPTION_LENGTH);
+    blocks.push({ repeat, steps, ...(description && { description }), ...(optional && { optional }) });
   }
   const warmup = raw.warmup ? parseStep(raw.warmup, units, 'warmup', options) : undefined;
   const cooldown = raw.cooldown ? parseStep(raw.cooldown, units, 'cooldown', options) : undefined;
@@ -235,6 +246,7 @@ function toCoachStep(
     ...(step.minHeartrate && step.maxHeartrate ? { hr: `${step.minHeartrate}-${step.maxHeartrate}` } : {}),
     ...(step.splitMeters && { split: step.splitMeters }),
     ...(step.cue && { cue: step.cue }),
+    ...(step.description && { description: step.description }),
   };
 }
 
@@ -245,8 +257,9 @@ export function toCoachStructure(
 ): CoachStructure {
   return {
     ...(structure.warmup && { warmup: toCoachStep(structure.warmup, units, treadmill) }),
-    blocks: structure.blocks.map(({ repeat, steps, optional }) => ({
+    blocks: structure.blocks.map(({ repeat, description, steps, optional }) => ({
       repeat,
+      ...(description && { description }),
       steps: steps.map((step) => toCoachStep(step, units, treadmill)),
       ...(optional && { optional: { repeat: optional.repeat, if: optional.condition } }),
     })),
@@ -352,7 +365,6 @@ export const VALID_STRENGTH_ACTIVITIES: readonly StrengthActivityType[] = [
 const MAX_STRENGTH_NAME_LENGTH = 60;
 const MAX_STRENGTH_TITLE_LENGTH = 60;
 const MAX_STRENGTH_REPS_LENGTH = 20;
-const MAX_STRENGTH_DESCRIPTION_LENGTH = 200;
 
 interface CoachStrengthStep {
   purpose?: 'work' | 'recovery';
@@ -366,7 +378,7 @@ export interface CoachStrengthStructure {
   title?: string;
   activity?: StrengthActivityType;
   warmup?: CoachStrengthStep;
-  blocks: Array<{ repeat: number; steps: CoachStrengthStep[] }>;
+  blocks: Array<{ repeat: number; description?: string; steps: CoachStrengthStep[] }>;
   cooldown?: CoachStrengthStep;
 }
 
@@ -409,7 +421,7 @@ function parseStrengthStep(
   }
 
   if (raw.description !== undefined && raw.description !== '') {
-    const description = cleanShortText(raw.description, MAX_STRENGTH_DESCRIPTION_LENGTH);
+    const description = cleanShortText(raw.description, MAX_DESCRIPTION_LENGTH);
     if (!description) return null;
     step.description = description;
   }
@@ -476,7 +488,8 @@ export function parseCoachStrengthStructure(raw: unknown): StrengthStructure | n
       if (!step) return null;
       steps.push({ purpose, ...step });
     }
-    blocks.push({ repeat, steps });
+    const description = cleanShortText(block.description, MAX_DESCRIPTION_LENGTH);
+    blocks.push({ repeat, steps, ...(description && { description }) });
   }
 
   const warmup = raw.warmup
@@ -515,8 +528,9 @@ export function toCoachStrengthStructure(structure: StrengthStructure): CoachStr
     ...(structure.title && { title: structure.title }),
     ...(structure.activity && { activity: structure.activity }),
     ...(structure.warmup && { warmup: toCoachStrengthStep(structure.warmup) }),
-    blocks: structure.blocks.map(({ repeat, steps }) => ({
+    blocks: structure.blocks.map(({ repeat, description, steps }) => ({
       repeat,
+      ...(description && { description }),
       steps: steps.map((step) => toCoachStrengthStep(step)),
     })),
     ...(structure.cooldown && { cooldown: toCoachStrengthStep(structure.cooldown) }),

@@ -51,6 +51,7 @@ const sampleCoachStrength = {
   blocks: [
     {
       repeat: 3,
+      description: 'Leave two reps in the tank.',
       steps: [
         {
           purpose: 'work' as const,
@@ -246,10 +247,11 @@ describe('strengthStructure in coach workspace and validator', () => {
       assert.equal(edited.changeSummary, 'Updated strength steps');
       assert.equal(edited.patch.strengthStructure?.blocks[0].repeat, 4);
 
-      // Removing strength add-on markdown drops strengthStructure and fails validator if left behind
-      fs.writeFileSync(path.join(ws.dir, 'plan', 'workouts', '2026-12-09.md'), '45 min easy.\n');
+      // Removing the add-on drops strengthStructure and fails validator if left behind
+      delete schedule[1].strengthAddon;
+      fs.writeFileSync(schedPath, JSON.stringify(schedule));
       const missingAddonOut = runValidate(ws.dir);
-      assert.match(missingAddonOut, /"strengthStructure" is only for strength days or workouts with a "## Strength Add-on"/);
+      assert.match(missingAddonOut, /"strengthStructure" is only for strength days or days with a "strengthAddon"/);
       const runChange = ws.readChanges().workouts.find((w) => w.date === '2026-12-09');
       assert.equal(runChange?.patch.strengthStructure, undefined);
 
@@ -257,10 +259,12 @@ describe('strengthStructure in coach workspace and validator', () => {
       delete schedule[1].strengthStructure;
       schedule[0].strengthStructure.activity = 'pilates';
       schedule[0].strengthStructure.blocks[0].steps[0].seconds = 30;
+      schedule[0].strengthStructure.blocks[0].description = 'x'.repeat(201);
       fs.writeFileSync(schedPath, JSON.stringify(schedule));
       const badOut = runValidate(ws.dir);
       assert.match(badOut, /strengthStructure\.activity must be "traditional", "functional" or "core"/);
       assert.match(badOut, /takes "reps" or "seconds", not both/);
+      assert.match(badOut, /strengthStructure\.blocks\[0\] "description" has 201 characters; use 200 at most/);
 
       // Missing strengthStructure on a strength day triggers CHECK guidance
       delete schedule[0].strengthStructure;
@@ -306,7 +310,6 @@ describe('strengthStructure in coach workspace and validator', () => {
             targetDurationMinutes: 30,
             targetDistanceKm: 0,
             strengthStructure: sampleCoachStrength,
-            workoutFile: 'workouts/2027-06-14.md',
           },
           {
             date: '2027-06-15',
@@ -315,20 +318,11 @@ describe('strengthStructure in coach workspace and validator', () => {
             workoutType: 'easy',
             targetDurationMinutes: 40,
             targetDistanceKm: 6.5,
+            strengthAddon: 'Core Add-on',
             strengthStructure: toCoachStrengthStructure(addonStructure),
-            workoutFile: 'workouts/2027-06-15.md',
           },
         ])
       );
-      fs.writeFileSync(
-        path.join(ws.dir, 'output', 'workouts', '2027-06-14.md'),
-        '- 3 x 10/leg split squats\n'
-      );
-      fs.writeFileSync(
-        path.join(ws.dir, 'output', 'workouts', '2027-06-15.md'),
-        '40 min easy.\n\n## Strength Add-on\n- 2 x 10/side dead bugs\n'
-      );
-
       assert.match(runValidate(ws.dir), /VALIDATION OK/);
       const result = ws.readResult();
       assert.deepEqual(result.analysis.plan[0].strengthStructure, strengthStructure);

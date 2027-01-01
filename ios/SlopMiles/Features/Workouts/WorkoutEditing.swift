@@ -65,8 +65,8 @@ nonisolated extension WorkoutTemplate {
         guard let structure else { return workout }
         workout.targetPaceDescription = nil
         guard structure.warmup == nil, structure.cooldown == nil, structure.blocks.count == 1,
-              let block = structure.blocks.first, block.repeat == 1, block.optional == nil, block.steps.count == 1,
-              let step = block.steps.first, step.minSpeedMps == nil, step.minHeartrate == nil, step.targetZone == nil, step.inclinePercent == nil
+              let block = structure.blocks.first, block.repeat == 1, block.optional == nil, block.description?.nonEmpty == nil, block.steps.count == 1,
+              let step = block.steps.first, step.description?.nonEmpty == nil, step.minSpeedMps == nil, step.minHeartrate == nil, step.targetZone == nil, step.inclinePercent == nil
         else {
             workout.targetHrZone = nil
             return workout

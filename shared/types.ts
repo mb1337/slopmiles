@@ -475,6 +475,8 @@ export interface WorkoutStep {
   splitMeters?: SplitMeters;
   /** How the step should feel, in a few words, for steps run by feel. */
   cue?: string;
+  /** How to run it, in a sentence or two. */
+  description?: string;
 }
 
 export type SplitMeters = 200 | 400;
@@ -497,6 +499,8 @@ export interface WorkoutIntervalStep extends WorkoutStep {
 export interface WorkoutBlock {
   repeat: number;
   steps: WorkoutIntervalStep[];
+  /** What the set is for or how to run it, in a sentence or two. */
+  description?: string;
   /**
    * More repeats the athlete may add on the day. They aren't part of `repeat` or of the workout's
    * planned time and distance, and leaving them out never counts as missed.
@@ -573,6 +577,8 @@ export interface StrengthIntervalStep extends StrengthStep {
 export interface StrengthBlock {
   repeat: number;
   steps: StrengthIntervalStep[];
+  /** What the set is for or how to do it, in a sentence or two. */
+  description?: string;
 }
 
 export interface StrengthStructure {
@@ -601,6 +607,12 @@ export interface PlannedWorkout {
   targetDurationMinutes: number;
   targetPaceDescription: string;
   targetHrZone: string;
+  /**
+   * What the coach says about the whole workout, as plain text. Sets and steps have descriptions of their own in
+   * `structure` and `strengthStructure`.
+   */
+  description?: string;
+  /** Instructions in Markdown, from before `description`. Empty on newer plans. */
   details: string;
   /** The steps of a run with distinct parts. Missing for steady runs and plans saved before it existed. */
   structure?: WorkoutStructure;
@@ -1198,6 +1210,7 @@ export interface ProposedWorkoutPatch {
   targetDurationMinutes: number;
   targetPaceDescription: string;
   targetHrZone: string;
+  description?: string;
   details: string;
   structure?: WorkoutStructure;
   treadmill?: true;

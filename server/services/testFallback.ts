@@ -88,7 +88,8 @@ export function buildTestFallbackPreviewAnalysis(
     targetDistanceKm: idx % 3 === 1 ? 0 : Math.round((perDay / 6) * 10) / 10,
     targetPaceDescription: idx % 3 === 1 ? 'Off' : 'Conversational',
     targetHrZone: idx % 3 === 1 ? 'Rest' : 'Zone 2',
-    details: idx % 3 === 1 ? 'Full rest day.' : 'Easy aerobic running at conversational effort.',
+    description: idx % 3 === 1 ? 'Full rest day.' : 'Easy aerobic running at conversational effort.',
+    details: '',
     rationale: 'Test fallback workout.',
     completed: false,
   }));

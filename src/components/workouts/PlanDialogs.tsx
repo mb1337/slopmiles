@@ -8,9 +8,10 @@ import { sharesHistory } from '../../../shared/dataSources';
 import type { SharedFile } from '../../../shared/workoutFiles';
 import { formatShortDate, WORKOUT_STYLES } from '../../lib/format';
 import { addToDay, canAddSecondRun, canPlanDay, plannedWorkout, replacedBy } from '../../lib/planDays';
-import { STARTER_WORKOUTS, workoutFacts, workoutLines } from '../../lib/workoutDraft';
+import { STARTER_WORKOUTS, workoutFacts } from '../../lib/workoutDraft';
 import type { WorkoutLibrary } from '../../lib/useWorkoutLibrary';
 import { errorText, PRIMARY_BUTTON_CLASS, QUIET_BUTTON_CLASS, ReplaceConfirmation, WorkoutDialog } from './WorkoutDialog';
+import { WorkoutOutline } from './WorkoutOutline';
 
 const ROW_CLASS =
   'flex min-h-12 w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition hover:bg-slop-panel disabled:opacity-50';
@@ -193,22 +194,17 @@ export function WorkoutSteps({
   units,
   athlete = {},
 }: {
-  workout: Parameters<typeof workoutLines>[0];
+  workout: WorkoutTemplate;
   units: UnitPreference;
   /** For what the zones of a workout that isn't on a day are now. */
   athlete?: AthleteZones;
 }) {
-  const lines = workoutLines(resolveZones(workout, athlete), units);
-  if (lines.length === 0) return null;
-  return (
-    <ul className="space-y-1 text-sm text-stone-700 dark:text-stone-300">
-      {lines.map((line, index) => (
-        <li key={index} className="break-words">
-          {line}
-        </li>
-      ))}
-    </ul>
-  );
+  if (workout.structure || workout.strengthStructure) {
+    return <WorkoutOutline workout={resolveZones(workout, athlete)} units={units} />;
+  }
+  return workout.targetPaceDescription ? (
+    <p className="break-words text-sm text-stone-700 dark:text-stone-300">{workout.targetPaceDescription}</p>
+  ) : null;
 }
 
 /** Picks a workout for a day: a saved one, one that comes with the app, or a new one. */

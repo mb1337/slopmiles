@@ -1281,6 +1281,11 @@ function stageCoachChatProposal(
         strengthAddon: nextStrengthAddon,
         rationale: p.rationale.trim(),
       };
+      if (p.description?.trim()) {
+        nextWorkout.description = p.description.trim();
+      } else {
+        delete nextWorkout.description;
+      }
       if (p.structure && isRunWorkoutType(nextType)) {
         nextWorkout.structure = p.structure;
       } else {

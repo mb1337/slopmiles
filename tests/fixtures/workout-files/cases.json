@@ -34,11 +34,13 @@
     "track": true,
     "structure": {
      "warmup": {
-      "durationSeconds": 600
+      "durationSeconds": 600,
+      "description": "Easy jog, then 4 strides."
      },
      "blocks": [
       {
        "repeat": 6,
+       "description": "Start at the slow end.",
        "optional": {
         "repeat": 2,
         "condition": "Still smooth"
@@ -54,7 +56,8 @@
         },
         {
          "purpose": "recovery",
-         "durationSeconds": 120
+         "durationSeconds": 120,
+         "description": "Walk, then jog to the line."
         }
        ]
       }
@@ -75,11 +78,13 @@
     "track": true,
     "structure": {
      "warmup": {
-      "durationSeconds": 600
+      "durationSeconds": 600,
+      "description": "Easy jog, then 4 strides."
      },
      "blocks": [
       {
        "repeat": 6,
+       "description": "Start at the slow end.",
        "optional": {
         "repeat": 2,
         "condition": "Still smooth"
@@ -95,7 +100,8 @@
         },
         {
          "purpose": "recovery",
-         "durationSeconds": 120
+         "durationSeconds": 120,
+         "description": "Walk, then jog to the line."
         }
        ]
       }

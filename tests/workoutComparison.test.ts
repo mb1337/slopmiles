@@ -96,10 +96,11 @@ const asPlanned = (reps = 4): Stretch[] => [
 
 describe('workout structure', () => {
   const coach = {
-    warmup: { seconds: 900 },
+    warmup: { seconds: 900, description: 'Easy jog, then 4 strides.' },
     blocks: [
       {
         repeat: 6,
+        description: 'Start at the slow end.',
         steps: [
           { purpose: 'work' as const, meters: 800, time: '3:12-3:17', split: 200 },
           { purpose: 'recovery' as const, seconds: 120 },

@@ -12,6 +12,7 @@ import {
 import { workoutPlaceLabel } from '../../shared/courses';
 import { computeEffectiveRunValues } from '../../shared/runCorrections';
 import type { CoachChatProposal, UnitPreference } from '../../shared/types';
+import { isStrengthNameOnly } from '../../shared/workoutOutline';
 import { normalizeStrengthAddon } from '../../shared/workoutUtils';
 import {
   formatDistanceFromMeters,
@@ -22,6 +23,7 @@ import {
   WORKOUT_STYLES,
 } from '../lib/format';
 import { MarkdownContent } from './MarkdownContent';
+import { WorkoutOutline } from './workouts/WorkoutOutline';
 
 interface CoachProposalCardProps {
   messageId: string;
@@ -217,11 +219,26 @@ export function CoachProposalCard({
                               .join(' · ')}
                           </div>
                         )}
-                        {u.patch.details && <MarkdownContent content={u.patch.details} />}
+                        {u.patch.description && <p>{u.patch.description}</p>}
+                        {u.patch.details ? (
+                          <MarkdownContent content={u.patch.details} />
+                        ) : (
+                          <WorkoutOutline
+                            workout={{
+                              structure: u.patch.structure,
+                              treadmill: u.patch.treadmill,
+                              strengthStructure: u.newType === 'strength' ? u.patch.strengthStructure : undefined,
+                            }}
+                            units={units}
+                          />
+                        )}
                         {strength && (
                           <div className="border-l-2 border-violet-500 pl-2.5 text-violet-950 dark:text-violet-200">
                             <span className="font-bold">Strength: </span>
                             <MarkdownContent content={strength} />
+                            {u.newType !== 'strength' && isStrengthNameOnly(strength) && (
+                              <WorkoutOutline workout={{ strengthStructure: u.patch.strengthStructure }} units={units} />
+                            )}
                           </div>
                         )}
                       </div>

@@ -18,6 +18,7 @@ import { hasCorrectedDistance, isTreadmillRun } from '../../shared/runCorrection
 import { formatVdotSummary } from '../../shared/vdot.js';
 import { combineRuns } from '../../shared/workoutSession.js';
 import type { WorkoutComparison } from '../../shared/workoutComparison.js';
+import { workoutInstructions } from '../../shared/workoutOutline.js';
 import { isRunWorkoutType } from '../../shared/workoutUtils.js';
 import { WORKOUT_EFFORT_LABELS, type WorkoutEffort } from '../../shared/workoutEffort.js';
 import { getAthleteProfile } from '../db.js';
@@ -183,7 +184,7 @@ export function describeWorkoutAndRuns(options: {
       ['Distance', workout.targetDistanceKm > 0 ? formatDistance(workout.targetDistanceKm, units) : ''],
       ['Pace', workout.targetPaceDescription],
       ['Heart rate', workout.targetHrZone],
-      ['Details', clip(workout.details)],
+      ['Details', clip(workoutInstructions(workout, units))],
     ]),
     '',
     ...(runs.length === 1

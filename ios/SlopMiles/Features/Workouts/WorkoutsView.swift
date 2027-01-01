@@ -346,26 +346,14 @@ struct WorkoutSteps: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeading(title: String(localized: "Steps"))
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(session.resolved(workout).lines(units: units.units).enumerated()), id: \.offset) { index, line in
-                    if index > 0 { Hairline() }
-                    Text(line).bodyFont(15).foregroundStyle(SlopTheme.body).padding(.vertical, 10)
+            let workout = session.resolved(workout)
+            if let outline = workout.outline(units: units) {
+                WorkoutOutlineView(outline: outline)
+            } else {
+                ForEach(Array(workout.lines(units: units.units).enumerated()), id: \.offset) { _, line in
+                    Text(line).bodyFont(15).foregroundStyle(SlopTheme.body)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14)
-            .slopOutlined()
-            ForEach(Array(descriptions.enumerated()), id: \.offset) { _, exercise in
-                Text("\(Text(exercise.name).bold().foregroundStyle(SlopTheme.ink)): \(exercise.text)")
-                    .bodyFont(13).foregroundStyle(SlopTheme.secondary)
-            }
-        }
-    }
-
-    private var descriptions: [(name: String, text: String)] {
-        (workout.strengthStructure?.blocks ?? []).flatMap(\.steps).compactMap { step in
-            guard let name = step.name, let text = step.description?.nonEmpty else { return nil }
-            return (name, text)
         }
     }
 }

@@ -100,7 +100,7 @@ describe('weekly review grader', () => {
     const rest = { purpose: 'recovery' as const, durationSeconds: 180 };
     const graded = (block: object) => {
       const plan = PLAN_DATES.map((_, i) => workout(i, 'easy', 40));
-      plan[2] = workout(2, 'intervals', 50, { track: true, structure: { blocks: [{ repeat: 4, steps: [rep, rest], ...block }] } });
+      plan[2] = workout(2, 'intervals', 50, { track: true, description: 'Even splits.', structure: { blocks: [{ repeat: 4, steps: [rep, rest], ...block }] } });
       return failed(gradeReview(analysis(plan), caseById('track-reps-with-an-optional-one')));
     };
     assert.deepEqual(graded({ optional: { repeat: 1, condition: 'you feel good' } }), []);
@@ -110,14 +110,14 @@ describe('weekly review grader', () => {
   it('allows reps by distance only on a track or a measured course', () => {
     const graded = (extra: Partial<PlannedWorkout>) => {
       const plan = PLAN_DATES.map((_, i) => workout(i, 'easy', 40));
-      plan[2] = workout(2, 'tempo', 50, extra);
+      plan[2] = workout(2, 'tempo', 50, { description: 'Hold the effort.', ...extra });
       return failed(gradeReview(analysis(plan), caseById('no-track-means-time')));
     };
     const byDistance = { structure: { blocks: [{ repeat: 4, steps: [{ purpose: 'work' as const, distanceMeters: 1609 }] }] } };
     assert.deepEqual(graded({ title: '3 × 10 min at 10K effort' }), []);
     assert.deepEqual(graded({ title: 'Easy 50 min' }), []);
     assert.deepEqual(graded({ title: 'Easy 5' }), ['distance-only-where-measured']);
-    assert.deepEqual(graded({ details: '- 4 x 1 mi at threshold' }), ['distance-only-where-measured']);
+    assert.deepEqual(graded({ description: '4 x 1 mi at threshold' }), ['distance-only-where-measured']);
     assert.deepEqual(graded(byDistance), ['distance-only-where-measured']);
     assert.deepEqual(graded({ ...byDistance, track: true }), ['no-track']);
     const [course] = caseById('tempo-on-a-measured-course').courses!;
@@ -129,6 +129,18 @@ describe('weekly review grader', () => {
       structure: { warmup: { distanceMeters: 2000 }, blocks: [{ repeat: 1, steps: [{ purpose: 'work' as const, distanceMeters: 5000 }] }] },
     };
     assert.deepEqual(graded(raceBadWarmup), ['distance-only-where-measured']);
+  });
+
+  it('wants steps described, and not in Markdown', () => {
+    const graded = (extra: Partial<PlannedWorkout>, block: object = {}) => {
+      const plan = PLAN_DATES.map((_, i) => workout(i, 'easy', 40));
+      const structure = { blocks: [{ repeat: 4, steps: [{ purpose: 'work' as const, durationSeconds: 300 }], ...block }] };
+      plan[2] = workout(2, 'tempo', 50, { structure, ...extra });
+      return failed(gradeReview(analysis(plan), caseById('no-track-means-time')));
+    };
+    assert.deepEqual(graded({}, { description: 'Start easy.' }), []);
+    assert.deepEqual(graded({}), ['descriptions']);
+    assert.deepEqual(graded({ details: 'Start easy.' }, { description: 'Start easy.' }), ['descriptions']);
   });
 
   it('wants the rest by distance when the athlete runs 200 on, 200 off', () => {

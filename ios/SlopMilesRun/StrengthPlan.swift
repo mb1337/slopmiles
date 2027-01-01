@@ -24,18 +24,22 @@ nonisolated struct StrengthStructure: Codable, Sendable, Hashable {
     struct Block: Codable, Sendable, Hashable {
         var `repeat`: Int
         var steps: [StrengthStep]
+        /// What the set is for or how to do it, in a sentence or two.
+        var description: String?
 
-        enum CodingKeys: String, CodingKey { case `repeat`, steps }
+        enum CodingKeys: String, CodingKey { case `repeat`, steps, description }
 
-        init(repeat: Int, steps: [StrengthStep]) {
+        init(repeat: Int, steps: [StrengthStep], description: String? = nil) {
             self.repeat = `repeat`
             self.steps = steps
+            self.description = description
         }
 
         init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             self.repeat = try c.decodeIfPresent(Int.self, forKey: .repeat) ?? 1
             self.steps = try c.decode([StrengthStep].self, forKey: .steps)
+            self.description = try c.decodeIfPresent(String.self, forKey: .description)
         }
     }
 

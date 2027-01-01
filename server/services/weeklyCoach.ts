@@ -290,12 +290,12 @@ function buildWeeklyReviewPrompt(params: {
 - Input files: \`profile.json\`, \`races.json\` (${upcomingRacesCount} upcoming), \`notes.json\` (${memoriesCount} notes)${planContextFiles.map((file) => `, \`${file}\``).join('')}, \`context/amendment.json\`
 
 ## Workspace Overview
-Read \`INSTRUCTIONS.md\` first. ${hasExistingReview ? '`output/review.md`, ' : ''}\`output/schedule.json\`, and all ${planDaysCount} files in \`output/workouts/<date>.md\` are **already pre-populated** with the existing ${hasExistingReview ? 'review and ' : ''}plan.
+Read \`INSTRUCTIONS.md\` first. ${hasExistingReview ? '`output/review.md` and ' : ''}\`output/schedule.json\` ${hasExistingReview ? 'are' : 'is'} **already pre-populated** with the existing ${hasExistingReview ? 'review and ' : ''}plan.
 
 ## Task
 1. Read \`INSTRUCTIONS.md\`, \`context/amendment.json\`${hasFollowUps ? ', `context/follow_up.json` (your follow-up questions and the athlete\'s answers)' : ''}${planContextFiles.map((file) => `, \`${file}\``).join('')}, and \`profile.json\` (plus \`races.json\` and \`notes.json\` if non-empty).
 2. ${hasRunChanges ? 'Inspect the newly added/updated runs with `node tools/runs.mjs --new --splits` and check updated window totals with `node tools/runs.mjs --window --summary`.' : 'Review updated window totals with `node tools/runs.mjs --window --summary` and `node tools/runs.mjs --window --splits`.'}
-${hasExistingReview ? `3. Amend \`output/review.md\` (keep it brief) so it accurately incorporates the extra data${hasFollowUps ? ' and the athlete\'s answers' : ''} across ${amendment.baseReport.weekStartDate}–${amendment.extendedWeekEndDate}, and update \`output/questions.json\` (follow-up questions; usually \`[]\`).\n4.` : '3.'} Amend \`output/schedule.json\` and \`output/workouts/<date>.md\` **only where the extra data or athlete request warrants adjustment** (never modify \`readOnly: true\` past/completed days; keep workouts that still fit unchanged).${memoriesCount > 0 ? ' List any outdated notes in \`output/retired_notes.json\` (usually \`[]\`).' : ''}
+${hasExistingReview ? `3. Amend \`output/review.md\` (keep it brief) so it accurately incorporates the extra data${hasFollowUps ? ' and the athlete\'s answers' : ''} across ${amendment.baseReport.weekStartDate}–${amendment.extendedWeekEndDate}, and update \`output/questions.json\` (follow-up questions; usually \`[]\`).\n4.` : '3.'} Amend \`output/schedule.json\` **only where the extra data or athlete request warrants adjustment** (never modify \`readOnly: true\` past/completed days; keep workouts that still fit unchanged).${memoriesCount > 0 ? ' List any outdated notes in \`output/retired_notes.json\` (usually \`[]\`).' : ''}
 ${hasExistingReview ? '5.' : '4.'} Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
   }
 
@@ -314,7 +314,7 @@ Read \`INSTRUCTIONS.md\` first.
 2. Inspect the multi-week history with \`node tools/runs.mjs --window --summary\` and \`node tools/runs.mjs --window --splits --limit 40\`.
 3. Write the Initial Assessment to \`output/assessment.md\` in Markdown, scaling depth to the available evidence.
 4. Design the upcoming macrocycle roadmap in \`output/roadmap.json\` starting on \`${planDates[0].date}\` and ending on a ${reviewDayName} strictly after \`${todayIso}\` (an assessment automatically runs at the end of the cycle, never mid-cycle).
-5. Fill \`output/schedule.json\` (${planDaysCount} entries, aligned with Phase 1 of \`output/roadmap.json\`) and add workout instructions in \`output/workouts/<date>.md\` as needed.
+5. Fill \`output/schedule.json\` (${planDaysCount} entries, aligned with Phase 1 of \`output/roadmap.json\`) with each workout's steps and descriptions.
 6. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
   }
 
@@ -337,7 +337,7 @@ Read \`INSTRUCTIONS.md\` first.
 ## Task
 1. Read \`INSTRUCTIONS.md\`, \`profile.json\`${activeRoadmap ? ', `roadmap.json`' : ''}${hasPlannedPreviousWeek ? ', and `previous_plan.json`' : ''} (plus \`races.json\` and \`notes.json\` if non-empty).
 2. Inspect the runs with \`node tools/runs.mjs --window --splits\`. Check prior weeks with \`node tools/runs.mjs --summary\` to choose a sustainable load, keeping the review itself within the window.
-3. ${hasPlannedPreviousWeek ? 'Write a brief plan-vs-actual review to `output/review.md`, add any follow-up questions for the athlete to `output/questions.json` (usually `[]`), then fill' : 'Fill'} \`output/schedule.json\` and add workout instructions in \`output/workouts/<date>.md\` as needed.${memoriesCount > 0 ? ' List any outdated notes in \`output/retired_notes.json\` (usually \`[]\`).' : ''}
+3. ${hasPlannedPreviousWeek ? 'Write a brief plan-vs-actual review to `output/review.md`, add any follow-up questions for the athlete to `output/questions.json` (usually `[]`), then fill' : 'Fill'} \`output/schedule.json\` with each workout's steps and descriptions.${memoriesCount > 0 ? ' List any outdated notes in \`output/retired_notes.json\` (usually \`[]\`).' : ''}
 4. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
 }
 

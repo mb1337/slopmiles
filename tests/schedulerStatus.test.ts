@@ -120,12 +120,9 @@ if (fs.existsSync(schedulePath)) {
     targetPaceDescription: '9:00 /mi',
     targetHrZone: 'Zone 2',
     rationale: 'Aerobic maintenance.',
-    workoutFile: \`workouts/\${d.date}.md\`,
+    description: '40 min easy conversational running.',
   }));
   fs.writeFileSync(schedulePath, JSON.stringify(filled, null, 2), 'utf8');
-  for (const entry of filled) {
-    fs.writeFileSync(path.join(outputDir, entry.workoutFile), '40 min easy conversational running.', 'utf8');
-  }
 }
 console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Done', duration_seconds: 0.1 } }));
 `,

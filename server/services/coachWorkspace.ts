@@ -172,9 +172,17 @@ const roadmapFieldsGuidance = `Use \`title\`, \`startDate\`, \`endDate\`, and ch
    - Phase cards show dates and targets. Use short names (2–4 words). In \`details\`, give one training priority, a concrete example and a sign to progress or back off in a few lines of Markdown.
    - Example phase: \`{ "name": "Build endurance", "phaseType": "build", "startDate": "2027-01-04", "endDate": "2027-01-24", "targetWeeklyMinutesMin": 160, "targetWeeklyMinutesMax": 180, "details": "Extend the long run..." }\``;
 
-const workoutMarkdownGuidance = `Start with the action. The card already shows the title and metrics. Skip headings and repeated summaries. Leave the file empty if the schedule entry is enough.
-   - For a structured session use short, consecutive Markdown bullets in execution order. Lead each with the time or reps. Specify effort, exactly when to recover, and any decision to back off at the point it matters. Check the steps add up to the scheduled time. For races distinguish the event distance and goal from the full session including warm-up and cool-down.
-   - For strength give duration, rounds and a short bullet per exercise with reps or hold time. Honor \`strengthNotes\` and listed equipment. Only for separately tracked post-run strength, put the routine last under \`## Strength Add-on\` on its own line. Keep add-on time separate from run minutes and respect total time limits.`;
+/** How long the description of a whole workout can be. Sets and steps have 200 characters. */
+const MAX_WORKOUT_DESCRIPTION_LENGTH = 400;
+
+const workoutDescriptionGuidance = `The app shows a workout as its title and metrics, then its sets and steps with their repeats, lengths and targets. Everything else you want to say goes in a \`description\`, next to what it is about:
+     - On the schedule entry: what the whole session is for and how to approach it, such as how hard it should feel, when to back off or what to do if it is hot. ${MAX_WORKOUT_DESCRIPTION_LENGTH} characters at most. For a steady run this is the only place for instructions.
+     - On a block in \`structure\` or \`strengthStructure\`: what goes for the whole set, such as how to pace the reps against each other, what to keep an eye on or when to stop early. 200 characters at most.
+     - On a step, \`warmup\` or \`cooldown\`: how to do that part, such as what the warm-up consists of, where the rep starts or what to do during the rest. 200 characters at most.
+     Write one or two short sentences of plain text, without Markdown or line breaks. Say each thing once, at the level it belongs to, and never list the steps or repeat the lengths, repeats, paces and cues shown beside it. Leave a \`description\` out when there is nothing to add: most recoveries and cool-downs need none.
+   - For a race, say in the entry's \`description\` what the goal is and that the scheduled time includes the warm-up and cool-down.
+   - Honor \`strengthNotes\` and listed equipment. Keep the time of strength added to a run separate from the run's minutes, and respect total time limits.
+   - \`details\` is the Markdown of a plan from before there were descriptions. Leave it on days you don't change. When you change such a day, move what still applies into descriptions and remove \`details\`. Rewrite a \`strengthAddon\` that holds a whole routine the same way: its name there, its exercises in \`strengthStructure\`. Never add \`details\` to a day without it.`;
 
 const validatorGuidance =
   'It checks every file format and prints what to fix, then totals the plan and roadmap (weekly minutes, hard share, dates, word counts), so there is no need to read its source or add these up yourself.';
@@ -232,7 +240,7 @@ The athlete usually runs in ${JSON.stringify(location)}. ${
 - If \`races.json\`, \`notes.json\` or \`profile.json\` puts the athlete somewhere else on a date, use that place.
 - Compare conditions at each day's \`scheduledTime\` with the session. Adjust only for weather that would affect safety or the point of the workout, such as heat and humidity, ice, storms, strong wind or poor air quality. If it rules out a good session outside, put that run on the treadmill (\`treadmill: true\`), or swap days within the athlete's constraints if the session needs to be outside. In milder cases use effort instead of pace. Ordinary rain or cold needs no change.
 - Forecasts more than about five days out are uncertain. Suggest a backup for those days instead of rearranging the week.
-- Mention weather only on the days it matters, in a few words in \`rationale\` or the workout instructions. If you have no web search or find no usable forecast, plan without it and never guess.
+- Mention weather only on the days it matters, in a few words in \`rationale\` or the workout's \`description\`. If you have no web search or find no usable forecast, plan without it and never guess.
 
 `;
 }
@@ -240,29 +248,29 @@ The athlete usually runs in ${JSON.stringify(location)}. ${
 const buildWorkoutScheduleGuidance = (hasCourses: boolean) => `Valid \`workoutType\`: \`${VALID_WORKOUT_TYPES.join(' | ')}\`. Set duration and distance to \`0\` for \`rest\`, and distance to \`0\` for \`strength\` and \`cross\`.
    - Calendar titles are plain text. Use 2–4 words (aim for 22 characters or fewer), e.g. "Easy run" or "3 × 5 min tempo". Omit day, total time and "+ strength" (separate badge). Name a distance only on a track, a measured course or a race: "Easy run", not "Easy 5", even if last week's title did.
    - For runs, give a short pace or effort cue in \`targetPaceDescription\` (e.g. "Conversational"). Keep duration, estimated km and pace consistent. Only set \`targetHrZone\` with known zones. For key workouts use \`rationale\` for one short, personal reason shown under "Coach's Note". All three fields are plain text. Leave unused fields empty.
-   - Decide where each run happens, because that decides how it is planned. **Every run that is not on a track or a measured course goes by time.** GPS is not exact enough to run a set distance by, so on those runs every \`structure\` step needs \`seconds\`, and the title, workout file and other text give minutes, never miles, km or meters to run. \`targetDistanceKm\` is still your estimate of the total, for weekly volume. The one exception is the race itself: the \`work\` step of a \`race\` goes by its distance.
-     Set \`track: true\` when a run should be done on a 400 m track, such as short reps or threshold reps that need exact distances. Without it the athlete won't know to go to one, so never just mention a track in the text. If the athlete has saved more than one (\`tracks.json\`), name the one to use in the workout file. Strides, hills, fartlek, easy and long runs don't need one. If the notes say the athlete can't get to a track, use ${hasCourses ? 'a measured course or ' : ''}time instead.
+   - Decide where each run happens, because that decides how it is planned. **Every run that is not on a track or a measured course goes by time.** GPS is not exact enough to run a set distance by, so on those runs every \`structure\` step needs \`seconds\`, and the title, descriptions and other text give minutes, never miles, km or meters to run. \`targetDistanceKm\` is still your estimate of the total, for weekly volume. The one exception is the race itself: the \`work\` step of a \`race\` goes by its distance.
+     Set \`track: true\` when a run should be done on a 400 m track, such as short reps or threshold reps that need exact distances. Without it the athlete won't know to go to one, so never just mention a track in the text. If the athlete has saved more than one (\`tracks.json\`), name the one to use in the \`description\`. Strides, hills, fartlek, easy and long runs don't need one. If the notes say the athlete can't get to a track, use ${hasCourses ? 'a measured course or ' : ''}time instead.
 ${
   hasCourses
-    ? `     Set \`course\` to an \`id\` from \`courses.json\` to use a stretch the athlete measured, for example for tempo or longer reps where a track would mean many laps. Read its \`notes\` first, and only use one that suits the session. Each step by \`meters\` has to start and end at a mark: the start, the end or a split in \`splitsAtMeters\`. On a \`loop\` it can go on for more laps; on a \`one way\` course the athlete turns around at the ends. Say in the workout file which mark each rep starts at. If the rest doesn't end at that mark, give it enough \`seconds\` to jog back. Leave \`split\` out, because the course's own marks give the splits. Never pick a course marked \`removed\`.`
+    ? `     Set \`course\` to an \`id\` from \`courses.json\` to use a stretch the athlete measured, for example for tempo or longer reps where a track would mean many laps. Read its \`notes\` first, and only use one that suits the session. Each step by \`meters\` has to start and end at a mark: the start, the end or a split in \`splitsAtMeters\`. On a \`loop\` it can go on for more laps; on a \`one way\` course the athlete turns around at the ends. Say in the step's \`description\` which mark each rep starts at. If the rest doesn't end at that mark, give it enough \`seconds\` to jog back. Leave \`split\` out, because the course's own marks give the splits. Never pick a course marked \`removed\`.`
     : '     The athlete has saved no measured courses, so leave \`course\` out.'
 }
      A run has at most one of \`track\`, \`course\` and \`treadmill\`.
-   - A day with a run can have a second one, in its entry's \`secondRun\`: an object with a \`title\`, a run's \`workoutType\`, \`targetDurationMinutes\` and \`targetDistanceKm\`, the same optional fields as any run, and its text in \`details\` instead of a workout file. The day's own workout is the main one, and the second is usually easy and later that day. Only plan second runs when the athlete asks for them, or their notes, profile or training show they run twice a day. Otherwise put the volume into single runs. Weekly volume counts both. To drop one, remove \`secondRun\`.
-   - Give every run with distinct parts (intervals, tempo, hills, strides, races, progression runs) a \`structure\`, so the app can compare each part with what was run. Leave it out of steady runs. It must describe the same session as the workout file, and its parts must add up to \`targetDurationMinutes\`.
-     Example with \`track: true\`: \`{ "warmup": { "seconds": 900 }, "blocks": [{ "repeat": 4, "steps": [{ "purpose": "work", "meters": 1200, "time": "4:48-4:54", "split": 400 }, { "purpose": "recovery", "seconds": 180 }], "optional": { "repeat": 1, "if": "you feel good and rep 4 was on time" } }], "cooldown": { "seconds": 600 } }\`
+   - A day with a run can have a second one, in its entry's \`secondRun\`: an object with a \`title\`, a run's \`workoutType\`, \`targetDurationMinutes\` and \`targetDistanceKm\`, and the same optional fields as any run, \`description\` included. The day's own workout is the main one, and the second is usually easy and later that day. Only plan second runs when the athlete asks for them, or their notes, profile or training show they run twice a day. Otherwise put the volume into single runs. Weekly volume counts both. To drop one, remove \`secondRun\`.
+   - Give every run with distinct parts (intervals, tempo, hills, strides, races, progression runs) a \`structure\`, so the app can compare each part with what was run. Leave it out of steady runs. Its parts must add up to \`targetDurationMinutes\`.
+     Example with \`track: true\`: \`{ "warmup": { "seconds": 900, "description": "Easy jog, then 4 strides of 20 seconds on the straights." }, "blocks": [{ "repeat": 4, "description": "Run the first two at the slow end of the range. Stop after three if your form goes.", "steps": [{ "purpose": "work", "meters": 1200, "time": "4:48-4:54", "split": 400 }, { "purpose": "recovery", "seconds": 180, "description": "Walk the first minute, then jog to the start line." }], "optional": { "repeat": 1, "if": "you feel good and rep 4 was on time" } }], "cooldown": { "seconds": 600 } }\`
      Each step takes \`seconds\` or \`meters\`, not both. \`purpose\` is \`work\` or \`recovery\`. Use several blocks when the sets differ. A race is one \`work\` step of the race distance, with the warm-up and cool-down around it by time.
      A step by \`meters\` aims for a \`time\` range for the whole step (its distance times the pace, e.g. 1200 m at 6:30 per mile is 4:51), never a \`pace\`. The athlete runs these on splits, not live pace: on a track give reps and threshold work a \`split\` of \`200\` (reps under 1 km) or \`400\` (1 km and up), whichever divides the rep evenly (200 for 1 km), and the app works out the time for each split. Leave \`split\` out of races, which get a split every mile or km.
      On a track or course a recovery can go by \`meters\` too, where the next rep starts at a line, such as 200 m on, 200 m off: \`{ "purpose": "work", "meters": 200, "time": "0:42-0:44" }, { "purpose": "recovery", "meters": 200, "time": "1:20" }\`. Every step by \`meters\` needs a \`time\`, however short. For a recovery it is a single value, how long the jog should take: the watch counts it down, and the next rep starts at the line. Use \`seconds\` when the length of the rest matters more than where it ends.
      A step by \`seconds\`, such as fartlek or a tempo on the road, is run by feel: give it a short \`cue\` (e.g. "Hard but controlled", 40 characters at most) and, only as a guide, a \`pace\` range per mile or km (the athlete's \`units\`) or an \`hr\` range in bpm ("150-160"), not both.
-     \`optional\` on a block offers more repeats that the athlete can add during the last recovery, so the block must end with one. Use it when an extra rep would help on a good day and do no harm, not on every session. \`if\` is shown to the athlete after "Add a rep if". Leave optional repeats out of \`repeat\`, \`targetDurationMinutes\` and \`targetDistanceKm\`, and mention them in the workout file. Skipping them is never a miss.
-   - Set \`treadmill: true\` on a run when the weather rules out a good session outside or the athlete asks for the treadmill. Leave it out of every other run, and never set it on a race. Plan these runs by time, belt speed, incline and heart rate. The distance a watch records on a treadmill is unreliable, so set \`targetDistanceKm\` to \`0\` and give no distances in any field or the workout file.
+     \`optional\` on a block offers more repeats that the athlete can add during the last recovery, so the block must end with one. Use it when an extra rep would help on a good day and do no harm, not on every session. \`if\` is shown to the athlete after "Add a rep if". Leave optional repeats out of \`repeat\`, \`targetDurationMinutes\` and \`targetDistanceKm\`. Skipping them is never a miss.
+   - Set \`treadmill: true\` on a run when the weather rules out a good session outside or the athlete asks for the treadmill. Leave it out of every other run, and never set it on a race. Plan these runs by time, belt speed, incline and heart rate. The distance a watch records on a treadmill is unreliable, so set \`targetDistanceKm\` to \`0\` and give no distances in any field.
      Give speeds to set the belt to, in mph or km/h to match the athlete's \`units\` (60 ÷ minutes per mile or km, so 6:31 per mile is 9.2 mph). For a steady run put it in \`targetPaceDescription\` (e.g. "6.4 mph at 1%, conversational") and, with known zones, a bpm range in \`targetHrZone\` (e.g. "135-148 bpm").
-     Each \`structure\` step needs \`seconds\`, and takes \`speed\` (\`"9.2"\` or \`"9.0-9.4"\`) instead of \`pace\`, an \`incline\` in percent and an \`hr\` range, in any combination: \`{ "purpose": "work", "seconds": 240, "speed": "9.2", "incline": 1, "hr": "165-175" }\`. Set an incline when it matters, such as 1% to match running outside, or 4-8% at a slower speed for hills, and give recoveries their own so it is clear when to bring it back down. Always give \`warmup\`, \`cooldown\` and recoveries a \`speed\` too, even if an earlier plan left it out: the watch shows what to set the belt to from \`structure\`, not from the workout file. Heart rate lags, so leave \`hr\` out of work steps under 3 minutes. Where speed and heart rate are both given, heart rate decides: say in the workout file to slow the belt if it runs high. To move a run back outside, remove the flag and inclines, use \`pace\` or a \`cue\` again and set \`targetDistanceKm\`.
+     Each \`structure\` step needs \`seconds\`, and takes \`speed\` (\`"9.2"\` or \`"9.0-9.4"\`) instead of \`pace\`, an \`incline\` in percent and an \`hr\` range, in any combination: \`{ "purpose": "work", "seconds": 240, "speed": "9.2", "incline": 1, "hr": "165-175" }\`. Set an incline when it matters, such as 1% to match running outside, or 4-8% at a slower speed for hills, and give recoveries their own so it is clear when to bring it back down. Always give \`warmup\`, \`cooldown\` and recoveries a \`speed\` too, even if an earlier plan left it out: the watch shows what to set the belt to from these, not from descriptions. Heart rate lags, so leave \`hr\` out of work steps under 3 minutes. Where speed and heart rate are both given, heart rate decides: say in the set's \`description\` to slow the belt if it runs high. To move a run back outside, remove the flag and inclines, use \`pace\` or a \`cue\` again and set \`targetDistanceKm\`.
    - When you look back at a treadmill run, ignore its recorded distance and pace (also against the planned speed) unless the run has a distance correction from the treadmill, in which case its total distance and average pace can be trusted while raw watch splits remain unreliable. Judge uncorrected treadmill runs by time, heart rate and how it felt.
-   - Give every standalone \`strength\` workout and every workout with a \`## Strength Add-on\` a \`strengthStructure\`, so the iOS app can send it to Apple Watch. Leave it out when there is no strength session. It must match the routine in the workout file or \`## Strength Add-on\`.
-     Example: \`{ "title": "Runner Strength", "activity": "functional", "warmup": { "name": "Hip mobility", "seconds": 300, "description": "Leg swings, hip circles and slow lunges, 10 of each per side." }, "blocks": [{ "repeat": 3, "steps": [{ "purpose": "work", "name": "Bulgarian split squat", "reps": "10/leg", "description": "Back foot on a bench, weight on the front heel. Lower for three counts, then drive straight up." }, { "purpose": "recovery", "seconds": 60 }] }, { "repeat": 3, "steps": [{ "purpose": "work", "name": "Side plank (L)", "seconds": 45, "description": "Elbow under your shoulder, hips high, body in one line." }, { "purpose": "work", "name": "Side plank (R)", "seconds": 45, "description": "Elbow under your shoulder, hips high, body in one line." }, { "purpose": "recovery", "seconds": 30 }] }], "cooldown": { "name": "Stretch", "seconds": 180, "description": "Calves, hip flexors and glutes, 30 seconds each side." } }\`
-     \`activity\` is \`traditional\` (weights/machines), \`functional\` (bodyweight/bands/circuits) or \`core\` (core/stability). Use plain, concise exercise names in \`name\` without long form cues (aim for ~25–30 characters or fewer, e.g. \`"Bulgarian split squat"\`, \`"Single-leg RDL"\`); \`name\` is required on \`work\` steps and optional on \`recovery\`, \`warmup\` and \`cooldown\`. A \`work\` step takes \`reps\` (e.g. \`"10"\`, \`"8-10"\`, \`"10/leg"\`) for rep-based sets or \`seconds\` for timed holds, not both; \`recovery\`, \`warmup\` and \`cooldown\` take \`seconds\` (or omit it for open-ended). Use \`repeat\` for sets of one exercise or rounds of a circuit. Set a short \`title\` (2–4 words) on post-run add-ons since the day's \`title\` is the run.
+   - Strength has a day of its own (\`workoutType: "strength"\`) or is added to a day's run. To add it, name it in the entry's \`strengthAddon\`, in 2–4 words of plain text (e.g. "Runner strength"). Remove the field to drop it. Either way give the entry a \`strengthStructure\` with the whole routine, which the app shows and sends to Apple Watch. Leave both out when there is no strength session.
+     Example: \`{ "title": "Runner Strength", "activity": "functional", "warmup": { "name": "Hip mobility", "seconds": 300, "description": "Leg swings, hip circles and slow lunges, 10 of each per side." }, "blocks": [{ "repeat": 3, "description": "Leave two reps in the tank on every set.", "steps": [{ "purpose": "work", "name": "Bulgarian split squat", "reps": "10/leg", "description": "Back foot on a bench, weight on the front heel. Lower for three counts, then drive straight up." }, { "purpose": "recovery", "seconds": 60 }] }, { "repeat": 3, "steps": [{ "purpose": "work", "name": "Side plank (L)", "seconds": 45, "description": "Elbow under your shoulder, hips high, body in one line." }, { "purpose": "work", "name": "Side plank (R)", "seconds": 45, "description": "Elbow under your shoulder, hips high, body in one line." }, { "purpose": "recovery", "seconds": 30 }] }], "cooldown": { "name": "Stretch", "seconds": 180, "description": "Calves, hip flexors and glutes, 30 seconds each side." } }\`
+     \`activity\` is \`traditional\` (weights/machines), \`functional\` (bodyweight/bands/circuits) or \`core\` (core/stability). Use plain, concise exercise names in \`name\` without long form cues (aim for ~25–30 characters or fewer, e.g. \`"Bulgarian split squat"\`, \`"Single-leg RDL"\`); \`name\` is required on \`work\` steps and optional on \`recovery\`, \`warmup\` and \`cooldown\`. A \`work\` step takes \`reps\` (e.g. \`"10"\`, \`"8-10"\`, \`"10/leg"\`) for rep-based sets or \`seconds\` for timed holds, not both; \`recovery\`, \`warmup\` and \`cooldown\` take \`seconds\` (or omit it for open-ended). Use \`repeat\` for sets of one exercise or rounds of a circuit. On an add-on, set its \`title\` to the same name as \`strengthAddon\`, since the day's \`title\` is the run.
      Give every \`work\` step, \`warmup\` and \`cooldown\` a \`description\`: how to do it, for an athlete who doesn't know the exercise and reads it on the iPhone during the set. Use one or two short sentences, 200 characters at most, with the setup, the movement and the cue that matters most, or what a warm-up or cool-down consists of. Mention the weight or band when there is one. Leave out sets, reps and rest, which are shown beside it. Leave it out of \`recovery\` steps.`;
 
 
@@ -381,51 +389,6 @@ ${snapshotSection}
 `;
 }
 
-export interface WorkoutMarkdownSections {
-  details: string;
-  strengthAddon: string;
-}
-
-export function serializeWorkoutMarkdown(sections: Partial<WorkoutMarkdownSections>): string {
-  const details = (sections.details ?? '').replace(/\r\n/g, '\n').trim();
-  const strength = normalizeStrengthAddon(sections.strengthAddon) ?? '';
-
-  if (strength) {
-    return `${details ? `${details}\n\n` : ''}## Strength Add-on\n${strength}\n`;
-  }
-  return details ? `${details}\n` : '';
-}
-
-export function parseWorkoutMarkdown(markdown: string): WorkoutMarkdownSections {
-  const detailLines: string[] = [];
-  const strengthLines: string[] = [];
-  let inStrengthAddon = false;
-
-  for (const line of markdown.replace(/\r\n/g, '\n').split('\n')) {
-    const headingMatch = line.match(/^##\s+(.+?)\s*$/);
-    if (headingMatch) {
-      const normalized = headingMatch[1].toLowerCase().replace(/[^a-z]/g, '');
-      if (normalized === 'strengthaddon') {
-        inStrengthAddon = true;
-        continue;
-      }
-      if (inStrengthAddon) {
-        inStrengthAddon = false;
-      }
-    }
-    if (inStrengthAddon) {
-      strengthLines.push(line);
-    } else {
-      detailLines.push(line);
-    }
-  }
-
-  return {
-    details: detailLines.join('\n').trim(),
-    strengthAddon: normalizeStrengthAddon(strengthLines.join('\n').trim()) ?? '',
-  };
-}
-
 interface WorkspaceScheduleEntry {
   date: string;
   dayOfWeek: string;
@@ -450,21 +413,24 @@ interface WorkspaceScheduleEntry {
   /** The id of a course in `courses.json`. */
   course?: string;
   structure?: CoachStructure;
+  /** The name of strength added to a run. On older plans, the whole routine in Markdown. */
+  strengthAddon?: string;
   strengthStructure?: CoachStrengthStructure;
   /** What was run for each step. Only on completed days. */
   stepResults?: string[];
+  description?: string;
+  /** Markdown from a plan made before `description`. */
+  details?: string;
   rationale?: string;
-  workoutFile?: string;
   secondRun?: WorkspaceSecondRun;
 }
 
-/** The day's second run, all in the entry, without a workout file. */
+/** The day's second run. */
 interface WorkspaceSecondRun
   extends Omit<
     WorkspaceScheduleEntry,
-    'date' | 'dayOfWeek' | 'readOnly' | 'status' | 'strengthCompleted' | 'strengthStructure' | 'workoutFile' | 'secondRun'
+    'date' | 'dayOfWeek' | 'readOnly' | 'status' | 'strengthCompleted' | 'strengthAddon' | 'strengthStructure' | 'secondRun'
   > {
-  details?: string;
   completed?: true;
 }
 
@@ -1278,8 +1244,10 @@ function buildWorkoutChangeSummary(prev: PlannedWorkout, next: PlannedWorkout): 
   if (!strengthStructuresEqual(prev.strengthStructure, next.strengthStructure)) {
     return 'Updated strength steps';
   }
-  if (prev.details !== next.details) return 'Updated workout details';
   if (!structuresEqual(prev.structure, next.structure)) return 'Updated workout steps';
+  if ((prev.description ?? '') !== (next.description ?? '') || prev.details !== next.details) {
+    return 'Updated workout details';
+  }
   return `Updated ${next.title}`;
 }
 
@@ -1295,6 +1263,7 @@ export function workoutToComparablePatch(w: PlannedWorkout): ProposedWorkoutPatc
     targetDurationMinutes: Math.round(Number(w.targetDurationMinutes) || 0),
     targetPaceDescription: normalizeTextField(w.targetPaceDescription),
     targetHrZone: normalizeTextField(w.targetHrZone),
+    ...(w.description ? { description: normalizeTextField(w.description) } : {}),
     details: normalizeTextField(w.details),
     ...(w.structure ? { structure: w.structure } : {}),
     ...(w.treadmill ? { treadmill: w.treadmill } : {}),
@@ -1352,6 +1321,7 @@ export function workoutPatchesDiffer(a: ProposedWorkoutPatch, b: ProposedWorkout
       Math.round(Number(b.targetDurationMinutes) || 0) ||
     normalizeTextField(a.targetPaceDescription) !== normalizeTextField(b.targetPaceDescription) ||
     normalizeTextField(a.targetHrZone) !== normalizeTextField(b.targetHrZone) ||
+    normalizeTextField(a.description) !== normalizeTextField(b.description) ||
     normalizeTextField(a.details) !== normalizeTextField(b.details) ||
     !structuresEqual(a.structure, b.structure) ||
     !samePlace(a, b) ||
@@ -1485,6 +1455,26 @@ const stepResultsEntry = (
   return stepResults ? { stepResults } : {};
 };
 
+/** What the coach says about a workout, as it's in its schedule files. */
+const textFields = (workout: PlannedWorkout): Pick<WorkspaceScheduleEntry, 'description' | 'details' | 'strengthAddon'> => ({
+  description: workout.description ?? '',
+  ...(workout.details ? { details: workout.details } : {}),
+  ...(normalizeStrengthAddon(workout.strengthAddon) ? { strengthAddon: workout.strengthAddon } : {}),
+});
+
+/** Reads `textFields` back. */
+function parseTextFields(
+  entry: Partial<WorkspaceScheduleEntry>
+): Pick<ProposedWorkoutPatch, 'description' | 'details' | 'strengthAddon'> {
+  const text = (value: unknown) => (typeof value === 'string' ? normalizeTextField(value) : '');
+  const description = text(entry.description).replace(/\s+/g, ' ');
+  return {
+    ...(description ? { description } : {}),
+    details: text(entry.details),
+    strengthAddon: normalizeStrengthAddon(text(entry.strengthAddon)),
+  };
+}
+
 /** A workout's structured strength routine, as it appears in the coach's schedule files. */
 const strengthFields = (
   workout: PlannedWorkout
@@ -1587,7 +1577,8 @@ function secondRunEntry(
       targetHrZone: run.targetHrZone,
       ...runFields(run, units),
       ...stepResultsEntry(run, stepResults),
-      details: run.details,
+      description: run.description ?? '',
+      ...(run.details ? { details: run.details } : {}),
       rationale: run.rationale,
     },
   };
@@ -1605,6 +1596,7 @@ function parseSecondRun(
   const text = (value: unknown) => (typeof value === 'string' ? normalizeTextField(value) : '');
   const workoutType = SECOND_RUN_TYPES.includes(raw.workoutType) ? raw.workoutType : 'easy';
   const fields = parseRunFields(raw, workoutType, units, courses, existing);
+  const { strengthAddon: _addon, ...described } = parseTextFields(raw);
   return {
     title: text(raw.title),
     workoutType,
@@ -1612,7 +1604,7 @@ function parseSecondRun(
     targetDurationMinutes: Math.max(0, Math.round(Number(raw.targetDurationMinutes) || 0)),
     targetPaceDescription: text(raw.targetPaceDescription),
     targetHrZone: text(raw.targetHrZone),
-    details: text(raw.details),
+    ...described,
     ...fields,
     rationale: text(raw.rationale),
   };
@@ -1690,10 +1682,10 @@ function buildPlanChangesSkill(report: WeeklyReportRecord, knownCourses: KnownCo
     body: `# Plan changes
 The athlete approves each change before it applies.
 
-## \`plan/schedule.json\` & \`plan/workouts/<date>.md\`
-   - Edit only the days the athlete asked to change or that your advice recommends changing, and never touch \`readOnly: true\` days. To move a workout, change the entries for both dates and both workout files; keep every \`date\` in place. When replacing a structured workout with rest or a steady run, remove \`structure\` (and \`treadmill\`, \`track\`, \`course\` or \`strengthStructure\` if they no longer apply).
+## \`plan/schedule.json\`
+   - Edit only the days the athlete asked to change or that your advice recommends changing, and never touch \`readOnly: true\` days. To move a workout, change the entries for both dates; keep every \`date\` in place. When replacing a structured workout with rest or a steady run, remove \`structure\` (and \`treadmill\`, \`track\`, \`course\`, \`strengthAddon\` or \`strengthStructure\` if they no longer apply) and rewrite \`description\`.
    - ${buildWorkoutScheduleGuidance(hasActiveCourses(knownCourses))}
-   - ${workoutMarkdownGuidance}
+   - ${workoutDescriptionGuidance}
 
 ## \`amend_review.json\`
 Set \`{ "amend": true, "reason": "<concise summary>" }\` **only** when the athlete asks to amend, refresh or re-evaluate the active review itself (${report.weekStartDate}–${report.weekEndDate}) with newly logged runs or updated data. When applied, SlopMiles syncs fresh runs and amends the review and upcoming plan in place, keeping completed and past days. For ordinary workout changes edit \`plan/schedule.json\` instead. If the athlete also asked for run corrections, race edits or notes, edit those files too; they are applied first.`,
@@ -1777,8 +1769,7 @@ export function createChatWorkspace(params: {
   >();
   if (params.activeReport) {
     const planDir = path.join(dir, 'plan');
-    const workoutsDir = path.join(planDir, 'workouts');
-    fs.mkdirSync(workoutsDir, { recursive: true });
+    fs.mkdirSync(planDir, { recursive: true });
 
     fs.writeFileSync(
       path.join(planDir, 'summary.json'),
@@ -1821,14 +1812,10 @@ export function createChatWorkspace(params: {
       const athleteFields = getAthletePlanFields(w, params.defaultWorkoutTimes);
       const isEditable = !isWorkoutCompleted(w) && w.date >= params.todayIso;
       if (isEditable) {
-        const serializedMd = serializeWorkoutMarkdown({
-          details: w.details,
-          strengthAddon: w.strengthAddon,
-        });
-        const roundTrippedMd = parseWorkoutMarkdown(serializedMd);
+        const baselineText = parseTextFields(textFields(w));
         const baselinePatch: ProposedWorkoutPatch = {
           ...workoutToComparablePatch(w),
-          details: roundTrippedMd.details,
+          ...baselineText,
           // Read back from what the coach is given, so rounding a pace doesn't look like an edit.
           structure: parseRunFields(
             runFields(w, params.athlete.units),
@@ -1837,17 +1824,14 @@ export function createChatWorkspace(params: {
             knownCourses,
             w
           ).structure,
-          strengthAddon: roundTrippedMd.strengthAddon,
           strengthStructure: parseStrengthFields(
             strengthFields(w),
             w.workoutType,
-            roundTrippedMd.strengthAddon
+            baselineText.strengthAddon
           ).strengthStructure,
           secondRun: parseSecondRun(secondRunEntry(w, params.athlete.units), params.athlete.units, knownCourses, w.secondRun),
         };
         editableByDate.set(w.date, { original: w, baselinePatch });
-        const relFile = `workouts/${w.date}.md`;
-        fs.writeFileSync(path.join(planDir, relFile), serializedMd, 'utf8');
         return {
           date: w.date,
           dayOfWeek: w.dayOfWeek,
@@ -1861,11 +1845,11 @@ export function createChatWorkspace(params: {
           targetDistanceKm: w.targetDistanceKm,
           targetPaceDescription: w.targetPaceDescription,
           targetHrZone: w.targetHrZone,
+          ...textFields(w),
           ...runFields(w, params.athlete.units),
           ...strengthFields(w),
           rationale: w.rationale,
           ...secondRunEntry(w, params.athlete.units),
-          workoutFile: relFile,
         };
       }
       return {
@@ -1882,6 +1866,7 @@ export function createChatWorkspace(params: {
         targetDistanceKm: w.targetDistanceKm,
         targetPaceDescription: w.targetPaceDescription,
         targetHrZone: w.targetHrZone,
+        ...textFields(w),
         ...runFields(w, params.athlete.units),
         ...strengthFields(w),
         ...stepResultsEntry(w, params.stepResults),
@@ -2043,7 +2028,7 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
 ${knownCourses.length > 0 ? coursesFileGuidance : ''}${tracksFileGuidance}- \`run_corrections.json\` (editable, **staged for user approval**): Corrections to a logged run's data. Edit only when the athlete asks to fix a logged run or revert a correction, after reading the \`run-corrections\` skill.
 - \`plan/review.md\` (read-only, present when a weekly review exists): the active weekly coaching review in Markdown.
 - \`plan/follow_up.json\` (read-only, present when the review asked any): follow-up questions the coach asked in the weekly review, with the athlete's answers (\`answer: null\` if not answered yet). Use the answers as athlete-confirmed context.
-- \`plan/schedule.json\` & \`plan/workouts/<date>.md\` (editable, **staged for user approval**): the current plan. Edit when the athlete asks for a change or when your advice recommends a concrete change to an upcoming editable workout; read the \`plan-changes\` skill first. ${athletePlanFieldsGuidance} On completed days, \`stepResults\` (read-only) is what was run for each step of a structured workout.${
+- \`plan/schedule.json\` (editable, **staged for user approval**): the current plan. Edit when the athlete asks for a change or when your advice recommends a concrete change to an upcoming editable workout; read the \`plan-changes\` skill first. ${athletePlanFieldsGuidance} On completed days, \`stepResults\` (read-only) is what was run for each step of a structured workout.${
   params.activeReport
     ? '\n- `amend_review.json` (editable, **staged for user approval**): asks for the active review itself to be redone with new data. The `plan-changes` skill explains when.'
     : ''
@@ -2052,7 +2037,7 @@ ${knownCourses.length > 0 ? coursesFileGuidance : ''}${tracksFileGuidance}- \`ru
 
 ## Behavior
 - ${coachingGuidance}
-- When your advice recommends a concrete change to an upcoming editable workout (such as skipping, resting, easing, shortening, moving to the treadmill or swapping days for pain, fatigue, illness, weather or schedule), stage that edit in \`plan/schedule.json\` and \`plan/workouts/<date>.md\` in the same turn so the athlete can apply it without asking again. For pure what-if questions or advice that does not change an upcoming workout, answer in chat without proposing plan, roadmap, race or run correction changes. Only propose roadmap, race or run correction edits when asked (or, for the roadmap, when a major shift warrants it). Automatic saves still apply: record durable details the athlete shares in Field Notes or Run Notes, and update \`vdot.json\` when a result they report shows their fitness changed. Edit only the requested or recommended items, never unrelated days. An explicit request not to change or save anything applies to all files, including the plan, notes and VDOT.
+- When your advice recommends a concrete change to an upcoming editable workout (such as skipping, resting, easing, shortening, moving to the treadmill or swapping days for pain, fatigue, illness, weather or schedule), stage that edit in \`plan/schedule.json\` in the same turn so the athlete can apply it without asking again. For pure what-if questions or advice that does not change an upcoming workout, answer in chat without proposing plan, roadmap, race or run correction changes. Only propose roadmap, race or run correction edits when asked (or, for the roadmap, when a major shift warrants it). Automatic saves still apply: record durable details the athlete shares in Field Notes or Run Notes, and update \`vdot.json\` when a result they report shows their fitness changed. Edit only the requested or recommended items, never unrelated days. An explicit request not to change or save anything applies to all files, including the plan, notes and VDOT.
 - Check applicable Field Notes in \`notes.json\` before prescribing training. Use the other files and lookup tools only when needed to answer accurately.
 - Answer first. For ordinary questions aim for 40–80 words. For advice, give one relevant observation and a practical next step. Use short paragraphs or consecutive dash bullets, one sentence per point. Avoid numbered lists, tables and headings in chat.
 - Keep one-off adjustments out of durable Field Notes. For an ambiguous change ask only for the missing essentials before editing.
@@ -2105,14 +2090,6 @@ ${knownCourses.length > 0 ? coursesFileGuidance : ''}${tracksFileGuidance}- \`ru
             if (!record) continue; // ignore locked/past/unknown dates
             const { original, baselinePatch } = record;
 
-            const mdPath = path.join(dir, 'plan', 'workouts', `${entry.date}.md`);
-            const mdSections = fs.existsSync(mdPath)
-              ? parseWorkoutMarkdown(fs.readFileSync(mdPath, 'utf8'))
-              : {
-                  details: baselinePatch.details,
-                  strengthAddon: baselinePatch.strengthAddon,
-                };
-
             const nextType: WorkoutType = VALID_WORKOUT_TYPES.includes(
               entry.workoutType as WorkoutType
             )
@@ -2131,8 +2108,8 @@ ${knownCourses.length > 0 ? coursesFileGuidance : ''}${tracksFileGuidance}- \`ru
                     )
                   );
             const nextRunFields = parseRunFields(entry, nextType, params.athlete.units, knownCourses, original);
-            const normalizedStrengthAddon = normalizeStrengthAddon(mdSections.strengthAddon) ?? '';
-            const nextStrengthFields = parseStrengthFields(entry, nextType, normalizedStrengthAddon);
+            const nextText = parseTextFields(entry);
+            const nextStrengthFields = parseStrengthFields(entry, nextType, nextText.strengthAddon);
             const nextDistKm = ['rest', 'strength', 'cross'].includes(nextType) || nextRunFields.treadmill
               ? 0
               : Math.max(
@@ -2161,9 +2138,8 @@ ${knownCourses.length > 0 ? coursesFileGuidance : ''}${tracksFileGuidance}- \`ru
                 typeof entry.targetHrZone === 'string'
                   ? normalizeTextField(entry.targetHrZone)
                   : '',
-              details: mdSections.details,
+              ...nextText,
               ...nextRunFields,
-              strengthAddon: normalizedStrengthAddon,
               ...nextStrengthFields,
               rationale:
                 typeof entry.rationale === 'string' ? normalizeTextField(entry.rationale) : '',
@@ -2177,6 +2153,7 @@ ${knownCourses.length > 0 ? coursesFileGuidance : ''}${tracksFileGuidance}- \`ru
               const changed: PlannedWorkout = {
                 ...original,
                 ...nextFields,
+                description: nextPatch.description,
                 structure: nextPatch.structure,
                 treadmill: nextPatch.treadmill,
                 track: nextPatch.track,
@@ -2749,7 +2726,7 @@ export function createWeeklyReviewWorkspace(params: {
 
   const dir = path.join(getWorkspacesRoot(), `review-${crypto.randomUUID()}`);
   fs.mkdirSync(path.join(dir, 'context'), { recursive: true, mode: 0o700 });
-  fs.mkdirSync(path.join(dir, 'output', 'workouts'), { recursive: true, mode: 0o700 });
+  fs.mkdirSync(path.join(dir, 'output'), { recursive: true, mode: 0o700 });
 
   fs.writeFileSync(path.join(dir, 'profile.json'), JSON.stringify(params.athlete, null, 2), 'utf8');
   fs.writeFileSync(
@@ -2963,11 +2940,11 @@ export function createWeeklyReviewWorkspace(params: {
         targetDistanceKm: existing.targetDistanceKm,
         targetPaceDescription: existing.targetPaceDescription,
         targetHrZone: existing.targetHrZone,
+        ...textFields(existing),
         ...runFields(existing, params.athlete.units),
         ...strengthFields(existing),
         rationale: existing.rationale,
         ...secondRunEntry(existing, params.athlete.units),
-        workoutFile: `workouts/${d.date}.md`,
       };
     }
     const defaultTime = params.defaultWorkoutTimes?.[getWeekdayKeyFromDateIso(d.date)];
@@ -2981,8 +2958,8 @@ export function createWeeklyReviewWorkspace(params: {
       targetDistanceKm: 0,
       targetPaceDescription: '',
       targetHrZone: '',
+      description: '',
       rationale: '',
-      workoutFile: `workouts/${d.date}.md`,
     };
   });
   fs.writeFileSync(
@@ -2990,20 +2967,6 @@ export function createWeeklyReviewWorkspace(params: {
     JSON.stringify(scheduleTemplate, null, 2),
     'utf8'
   );
-
-  for (const d of planDates) {
-    const existing = existingPlanByDate.get(d.date);
-    fs.writeFileSync(
-      path.join(dir, 'output', 'workouts', `${d.date}.md`),
-      existing
-        ? serializeWorkoutMarkdown({
-            details: existing.details,
-            strengthAddon: existing.strengthAddon,
-          })
-        : '',
-      'utf8'
-    );
-  }
 
   if (isInitialAssessmentMode) {
     fs.writeFileSync(path.join(dir, 'output', 'assessment.md'), '', 'utf8');
@@ -3073,7 +3036,7 @@ export function createWeeklyReviewWorkspace(params: {
   writeCoachSkills(dir, skills);
 
   const { strengthDaysPerWeek } = params.athlete;
-  let strengthRule = 'Do not schedule strength sessions. Omit `## Strength Add-on`.';
+  let strengthRule = 'Do not schedule strength sessions. Leave out `strengthAddon`.';
   if (strengthDaysPerWeek > 0) {
     if (amendment) {
       strengthRule = 'Preserve existing strength work unless the new information calls for a change. Do not squeeze missed sessions into the remaining days.';
@@ -3081,7 +3044,7 @@ export function createWeeklyReviewWorkspace(params: {
       const target = isPartialFirstWeek
         ? `Scale strength sessions for this ${planDates.length}-day partial week (usual target ${strengthDaysPerWeek}/week)`
         : `Include ${strengthDaysPerWeek} strength sessions`;
-      strengthRule = `${target} using listed equipment, as dedicated \`strength\` days or in \`## Strength Add-on\`.`;
+      strengthRule = `${target} using listed equipment, as dedicated \`strength\` days or added to runs with \`strengthAddon\`.`;
     }
   }
 
@@ -3137,7 +3100,7 @@ ${amendment.chatReason ? `${amendment.autoTriggered ? 'Trigger Reason' : amendme
 ${timestampsNote}
 
 ## What Is Pre-Populated
-- ${requireReviewMarkdown ? '`output/review.md`, ' : ''}\`output/schedule.json\`, and \`output/workouts/<date>.md\` are **pre-populated** with the existing ${requireReviewMarkdown ? 'review and ' : ''}${planDaysCount}-day plan for this week.
+- ${requireReviewMarkdown ? '`output/review.md` and ' : ''}\`output/schedule.json\` ${requireReviewMarkdown ? 'are' : 'is'} **pre-populated** with the existing ${requireReviewMarkdown ? 'review and ' : ''}${planDaysCount}-day plan for this week.
 - \`context/amendment.json\` lists what extra data arrived or changed since the prior run (${amendmentSinceLocal}).${requireReviewMarkdown ? '\n- `output/questions.json` holds your follow-up questions the athlete has not answered yet.' : ''}${hasFollowUpContext ? '\n- `context/follow_up.json` lists the follow-up questions you asked about this review and the athlete\'s answers (`answer: null` when not answered yet).' : ''}
 - \`context/reports.json\` preserves the original pre-amendment snapshot for reference.
 
@@ -3166,13 +3129,13 @@ ${
     : ''
 }${requireReviewMarkdown ? `2. \`output/questions.json\`:
    - ${followUpQuestionsGuidance} Keep a pending question only if it still matters, and never re-ask one the athlete has answered.
-` : ''}${requireReviewMarkdown ? '3' : '1'}. \`output/schedule.json\` & \`output/workouts/<date>.md\`:
+` : ''}${requireReviewMarkdown ? '3' : '1'}. \`output/schedule.json\`:
    - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order.
    - ${lockedDates.size > 0 ? 'Never modify days marked `readOnly: true` (already completed or in the past). ' : ''}**Amend in place rather than rewriting from scratch**: preserve existing workouts and structure that still fit well, and adjust only the upcoming days/targets that warrant changes based on the newly added runs, notes, races, corrections, or athlete request.
    - ${buildWorkoutScheduleGuidance(hasActiveCourses(knownCourses))}
    - ${athletePlanFieldsGuidance}
    - If a race in \`races.json\` falls on one of the plan dates, set \`workoutType: "race"\` on that date.
-   - ${workoutMarkdownGuidance}${canRetireNotes ? `
+   - ${workoutDescriptionGuidance}${canRetireNotes ? `
 ${requireReviewMarkdown ? '4' : '2'}. \`output/retired_notes.json\`:
    - ${retiredNotesGuidance}` : ''}
 
@@ -3215,8 +3178,7 @@ ${knownCourses.length > 0 ? coursesFileGuidance : ''}${tracksFileGuidance}- ${vd
    - ${buildWorkoutScheduleGuidance(hasActiveCourses(knownCourses))}
    - ${athletePlanFieldsGuidance}
    - If a race in \`races.json\` falls on one of the plan dates, set \`workoutType: "race"\` on that date.
-4. \`output/workouts/<date>.md\`:
-   - ${workoutMarkdownGuidance}
+   - ${workoutDescriptionGuidance}
 
 ${weatherSection}## Requirements
 ${planGuidance}
@@ -3261,9 +3223,8 @@ ${
    - ${buildWorkoutScheduleGuidance(hasActiveCourses(knownCourses))}
    - ${athletePlanFieldsGuidance}
    - If a race in \`races.json\` falls on one of the ${planDaysCount} dates, set \`workoutType: "race"\` on that date.
-3. \`output/workouts/<date>.md\`:
-   - ${workoutMarkdownGuidance}${canRetireNotes ? `
-4. \`output/retired_notes.json\`:
+   - ${workoutDescriptionGuidance}${canRetireNotes ? `
+3. \`output/retired_notes.json\`:
    - ${retiredNotesGuidance}` : ''}${
      params.activeRoadmap
        ? `\n\n## Macrocycle Lifecycle\n- An end-of-cycle assessment runs automatically when the active macrocycle ends (\`${params.activeRoadmap.endDate}\`) — assessments always happen at the end of a cycle, never in the middle. If a major race shift or injury warrants shortening or extending the macrocycle, mention it in your review so the athlete can adjust the roadmap in Coach Chat.`
@@ -3346,11 +3307,6 @@ ${planGuidance}
         throw new Error(`Coach output/schedule.json is missing a valid entry for ${day.date}.`);
       }
 
-      const mdPath = path.join(dir, 'output', 'workouts', `${day.date}.md`);
-      const mdSections = fs.existsSync(mdPath)
-        ? parseWorkoutMarkdown(fs.readFileSync(mdPath, 'utf8'))
-        : { details: '', strengthAddon: '' };
-
       const workoutType: WorkoutType = VALID_WORKOUT_TYPES.includes(entry.workoutType)
         ? entry.workoutType
         : 'easy';
@@ -3378,7 +3334,8 @@ ${planGuidance}
         };
       }
 
-      const normalizedStrengthAddon = normalizeStrengthAddon(mdSections.strengthAddon) ?? '';
+      const entryText = parseTextFields(entry);
+      const normalizedStrengthAddon = entryText.strengthAddon;
       const entryStrengthFields = parseStrengthFields(entry, workoutType, normalizedStrengthAddon);
       const preserveRunMatch = isRunWorkoutType(workoutType);
       const preserveHealthStrength = workoutType === 'strength';
@@ -3402,9 +3359,8 @@ ${planGuidance}
         targetDurationMinutes,
         targetPaceDescription: (entry.targetPaceDescription ?? '').trim(),
         targetHrZone: (entry.targetHrZone ?? '').trim(),
-        details: mdSections.details,
+        ...entryText,
         ...entryRunFields,
-        strengthAddon: normalizedStrengthAddon,
         ...entryStrengthFields,
         rationale: (entry.rationale ?? '').trim(),
         completed: resetCompletion ? false : (existingWorkout?.completed ?? false),

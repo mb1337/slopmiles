@@ -197,6 +197,9 @@ nonisolated struct PlannedWorkout: Codable, Sendable, Hashable, Identifiable {
     var targetDurationMinutes: Double
     var targetPaceDescription: String?
     var targetHrZone: String?
+    /// What the coach says about the whole workout, as plain text. Sets and steps have their own.
+    var description: String?
+    /// Instructions in Markdown, from before `description`. Empty on newer plans.
     var details: String?
     /// Nil for steady runs and from older servers.
     var structure: WorkoutStructure?

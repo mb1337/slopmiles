@@ -7,8 +7,6 @@ import type { AthleteProfile, PlannedWorkout, WeeklyReportRecord } from '../shar
 import {
   createChatWorkspace,
   createWeeklyReviewWorkspace,
-  parseWorkoutMarkdown,
-  serializeWorkoutMarkdown,
 } from '../server/services/coachWorkspace.js';
 
 function makeAthlete(): AthleteProfile {
@@ -93,17 +91,18 @@ describe('weekly review workspace single-markdown output', () => {
         workoutType: i === 0 ? 'rest' : 'easy',
         targetDurationMinutes: i === 0 ? 0 : 40,
         targetDistanceKm: i === 0 ? 0 : 7,
-        ...(i === 1 ? { targetPaceDescription: 'Conversational', rationale: 'Ease back in.' } : {}),
+        ...(i === 1
+          ? {
+              targetPaceDescription: 'Conversational',
+              rationale: 'Ease back in.',
+              description: 'Keep it relaxed.\nStop if the calf tightens.',
+              strengthAddon: 'Split squats',
+            }
+          : {}),
       }));
       fs.writeFileSync(
         path.join(workspace.dir, 'output', 'schedule.json'),
         JSON.stringify(schedule, null, 2),
-        'utf8'
-      );
-
-      fs.writeFileSync(
-        path.join(workspace.dir, 'output', 'workouts', `${days[1].date}.md`),
-        'Build to **tempo effort** for 20 minutes. Jog easy before and after.\n\n## Strength Add-on\n- Split squats 3x10',
         'utf8'
       );
 
@@ -119,16 +118,13 @@ describe('weekly review workspace single-markdown output', () => {
       assert.equal(analysis.nextWeekTargetMinutes, 240);
       assert.equal(analysis.nextWeekTargetDistanceKm, 42);
       assert.equal(analysis.plan.length, 7);
-      assert.equal(analysis.plan[0].details, '');
+      assert.equal(analysis.plan[0].description, undefined);
       assert.equal(analysis.plan[1].targetPaceDescription, 'Conversational');
       assert.equal(analysis.plan[1].rationale, 'Ease back in.');
       assert.equal(analysis.plan[0].strengthAddon, '');
-      assert.equal(analysis.plan[2].details, '');
-      assert.equal(
-        analysis.plan[1].details,
-        'Build to **tempo effort** for 20 minutes. Jog easy before and after.'
-      );
-      assert.equal(analysis.plan[1].strengthAddon, '- Split squats 3x10');
+      assert.equal(analysis.plan[1].description, 'Keep it relaxed. Stop if the calf tightens.');
+      assert.equal(analysis.plan[1].details, '');
+      assert.equal(analysis.plan[1].strengthAddon, 'Split squats');
     } finally {
       workspace.cleanup();
     }
@@ -196,41 +192,6 @@ describe('weekly review workspace single-markdown output', () => {
     }
   });
 
-  it('round-trips free-form workout markdown and preserves coach-authored headings', () => {
-    const structured = [
-      '### Warm-up',
-      '15 min easy + 4 x 15s strides',
-      '',
-      '### Main Set',
-      '3 x 10 min @ threshold',
-      '',
-      '### Cool-down',
-      '10 min easy',
-    ].join('\n');
-
-    const withAddon = serializeWorkoutMarkdown({
-      details: structured,
-      strengthAddon: '- Split squats 3x10\n- Planks 3x45s',
-    });
-    const parsedWithAddon = parseWorkoutMarkdown(withAddon);
-    assert.equal(parsedWithAddon.details, structured);
-    assert.equal(parsedWithAddon.strengthAddon, '- Split squats 3x10\n- Planks 3x45s');
-
-    // Dedicated strength day with a `## Strength` heading must stay in `details`
-    const strengthDay = '## Strength\n- RDLs 3x10\n- Calf raises 3x15';
-    const parsedStrength = parseWorkoutMarkdown(strengthDay);
-    assert.equal(parsedStrength.details, strengthDay);
-    assert.equal(parsedStrength.strengthAddon, '');
-
-    // Simple prose workout with no headings
-    const simple = serializeWorkoutMarkdown({ details: '40 min easy run.', strengthAddon: '' });
-    assert.equal(simple, '40 min easy run.\n');
-    assert.deepEqual(parseWorkoutMarkdown(simple), {
-      details: '40 min easy run.',
-      strengthAddon: '',
-    });
-  });
-
   it('clears optional schedule fields when omitted in Coach Chat plan edits', () => {
     const baseReport: WeeklyReportRecord = {
       id: 'rep-chat-optional',
@@ -285,10 +246,8 @@ describe('weekly review workspace single-markdown output', () => {
         workoutType: 'rest',
         targetDurationMinutes: 0,
         targetDistanceKm: 0,
-        workoutFile: 'workouts/2026-12-08.md',
       };
       fs.writeFileSync(schedPath, JSON.stringify(schedule, null, 2), 'utf8');
-      fs.writeFileSync(path.join(ws.dir, 'plan', 'workouts', '2026-12-08.md'), '', 'utf8');
 
       const changes = ws.readChanges();
       assert.equal(changes.workouts.length, 1);

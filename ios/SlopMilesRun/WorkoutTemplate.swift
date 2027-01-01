@@ -78,7 +78,7 @@ nonisolated extension WorkoutTemplate {
             minutes: structure == nil ? targetDurationMinutes ?? 0 : estimatedMinutes ?? 0,
             meters: (targetDistanceKm ?? 0) * 1000,
             paceCue: targetPaceDescription?.nonEmpty, heartRateCue: targetHrZone?.nonEmpty,
-            structure: structure, isDone: false, adHoc: workoutType
+            structure: structure?.withoutDescriptions, isDone: false, adHoc: workoutType
         ))
     }
 }
@@ -117,7 +117,7 @@ nonisolated extension WatchPlan {
 }
 
 nonisolated extension RunPlan {
-    /// The workout it was made from. Nil for one of the plan's.
+    /// The workout it was made from, without how to run each step. Nil for one of the plan's.
     var template: WorkoutTemplate? {
         guard let adHoc else { return nil }
         return WorkoutTemplate(
@@ -125,7 +125,7 @@ nonisolated extension RunPlan {
             targetDurationMinutes: minutes > 0 ? minutes : nil,
             targetDistanceKm: meters > 0 && !isTreadmill ? meters / 1000 : nil,
             targetPaceDescription: paceCue, targetHrZone: heartRateCue,
-            treadmill: isTreadmill ? true : nil, track: isTrack && !isTreadmill ? true : nil, structure: structure
+            treadmill: isTreadmill ? true : nil, track: isTrack && !isTreadmill ? true : nil, structure: structure?.withoutDescriptions
         )
     }
 }
@@ -136,6 +136,7 @@ nonisolated extension StrengthPlan {
         guard isAdHoc == true else { return nil }
         var structure = structure
         for block in structure.blocks.indices {
+            structure.blocks[block].description = nil
             for step in structure.blocks[block].steps.indices { structure.blocks[block].steps[step].description = nil }
         }
         structure.warmup?.description = nil
@@ -255,6 +256,7 @@ nonisolated extension WorkoutTemplate {
             result.inclinePercent = incline
         }
         result.cue = try text(step.cue, Limits.cue)
+        result.description = try text(step.description, Limits.description)
         return result
     }
 
@@ -271,7 +273,7 @@ nonisolated extension WorkoutTemplate {
                 var valid = try validated(step)
                 valid.purpose = try purpose(step.purpose)
                 return valid
-            })
+            }, description: try text(block.description, Limits.description))
             hasWork = hasWork || result.steps.contains { $0.purpose == "work" }
             if let optional = block.optional {
                 // The athlete decides during the rest before it, so there has to be one.
@@ -318,7 +320,7 @@ nonisolated extension WorkoutTemplate {
                     hasWork = true
                 }
                 return valid
-            })
+            }, description: try text(block.description, Limits.description))
         }
         guard hasWork else { throw Problem(String(localized: "A workout needs at least one step that isn't a recovery.")) }
         return StrengthStructure(

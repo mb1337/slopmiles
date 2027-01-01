@@ -23,6 +23,8 @@ nonisolated struct WorkoutStep: Codable, Sendable, Hashable {
     var splitMeters: Double?
     /// How the step should feel: "Hard but controlled".
     var cue: String?
+    /// How to run it, in a sentence or two.
+    var description: String?
     /// `work` or `recovery` on the steps of a block.
     var purpose: String?
     /// How many times the step is done. Only in comparisons.
@@ -41,13 +43,16 @@ nonisolated struct WorkoutStructure: Codable, Sendable, Hashable {
         var `repeat`: Int
         var steps: [WorkoutStep]
         var optional: Extra?
+        /// What the set is for or how to run it, in a sentence or two.
+        var description: String?
 
-        enum CodingKeys: String, CodingKey { case `repeat`, steps, optional }
+        enum CodingKeys: String, CodingKey { case `repeat`, steps, optional, description }
 
-        init(repeat: Int, steps: [WorkoutStep], optional: Extra? = nil) {
+        init(repeat: Int, steps: [WorkoutStep], optional: Extra? = nil, description: String? = nil) {
             self.repeat = `repeat`
             self.steps = steps
             self.optional = optional
+            self.description = description
         }
 
         init(from decoder: any Decoder) throws {
@@ -55,12 +60,25 @@ nonisolated struct WorkoutStructure: Codable, Sendable, Hashable {
             self.repeat = try c.decodeIfPresent(Int.self, forKey: .repeat) ?? 1
             self.steps = try c.decode([WorkoutStep].self, forKey: .steps)
             self.optional = try c.decodeIfPresent(Extra.self, forKey: .optional)
+            self.description = try c.decodeIfPresent(String.self, forKey: .description)
         }
     }
 
     var warmup: WorkoutStep?
     var blocks: [Block]
     var cooldown: WorkoutStep?
+
+    /// Only what the watch shows, for what is sent to it or kept in Health.
+    var withoutDescriptions: WorkoutStructure {
+        var structure = self
+        structure.warmup?.description = nil
+        structure.cooldown?.description = nil
+        for block in structure.blocks.indices {
+            structure.blocks[block].description = nil
+            for step in structure.blocks[block].steps.indices { structure.blocks[block].steps[step].description = nil }
+        }
+        return structure
+    }
 }
 
 extension WorkoutStep {

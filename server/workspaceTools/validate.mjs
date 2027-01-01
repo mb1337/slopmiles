@@ -175,11 +175,33 @@ function validateSecondRun(w, label) {
   if (typeof run.targetDurationMinutes !== 'number' || run.targetDurationMinutes <= 0) {
     errors.push(`${at}: targetDurationMinutes must be > 0`);
   }
-  if (run.strengthStructure || run.workoutFile) errors.push(`${at}: put strength and the workout file on the day, not on its second run`);
+  if (run.strengthStructure || run.strengthAddon) errors.push(`${at}: put strength on the day, not on its second run`);
+  validateDescription(run, at);
   validateTreadmill(run, at);
   validatePlace(run, at);
   validateStructure(run, at);
 }
+const MAX_DESCRIPTION = 200;
+const MAX_WORKOUT_DESCRIPTION = 400;
+const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
+/** What's wrong with the description of a workout, set or step, if anything. It can be left out or empty. */
+function descriptionProblem(value, max) {
+  if (value === undefined || value === null || value === '') return '';
+  if (typeof value !== 'string') return '"description" must be text';
+  const { length } = oneLine(value);
+  return length > max ? `"description" has ${length} characters; use ${max} at most` : '';
+}
+function validateDescription(w, label) {
+  const problem = descriptionProblem(w?.description, MAX_WORKOUT_DESCRIPTION);
+  if (problem) errors.push(`${label}: ${problem}`);
+}
+/** Everything the coach says about a workout, to look for what it shouldn't. */
+const workoutText = (w) => {
+  const parts = [w.structure, w.strengthStructure].flatMap((s) => [s?.warmup, ...(Array.isArray(s?.blocks) ? s.blocks : []), s?.cooldown]);
+  return [w.title, w.description, w.details, ...parts.flatMap((part) => [part?.description, ...(part?.steps ?? []).map((step) => step?.description)])]
+    .filter((text) => typeof text === 'string')
+    .join('\n');
+};
 const isPreservedUnmeasured = (w) => {
   const kept = w?.date ? preservedUnmeasured[w.date] : undefined;
   return Boolean(kept && kept.place === placeKey(w) && JSON.stringify(w.structure ?? null) === JSON.stringify(kept.structure ?? null));
@@ -306,6 +328,8 @@ function validateStructure(w, label) {
     if (step.cue !== undefined && !(typeof step.cue === 'string' && step.cue.trim() && step.cue.trim().length <= 40)) {
       fail(where, '"cue" must be a few words, 40 characters at most');
     }
+    const described = descriptionProblem(step.description, MAX_DESCRIPTION);
+    if (described) fail(where, described);
     if (step.pace && !isRange(step.pace, new RegExp(`^\\d{1,2}:[0-5]\\d\\s*[-–]\\s*\\d{1,2}:[0-5]\\d(\\s*/\\s*${units})?$`))) {
       fail(where, `"pace" must be a range per ${units}, e.g. "6:25-6:35"`);
     }
@@ -332,6 +356,8 @@ function validateStructure(w, label) {
       fail(`blocks[${b}]`, 'needs a non-empty "steps" array');
       return;
     }
+    const described = descriptionProblem(block.description, MAX_DESCRIPTION);
+    if (described) fail(`blocks[${b}]`, described);
     block.steps.forEach((step, i) => {
       checkStep(step, `blocks[${b}].steps[${i}]`);
       if (step?.purpose === 'work') hasWork = true;
@@ -376,39 +402,22 @@ function validateStructure(w, label) {
     }, 0) / 60;
   if (steps.every((step) => step.seconds || step.meters) && Math.abs(minutes - w.targetDurationMinutes) > Math.max(5, w.targetDurationMinutes * 0.2)) {
     errors.push(
-      `${label}: structure adds up to about ${Math.round(minutes)} min but targetDurationMinutes is ${w.targetDurationMinutes}; make them and the workout file describe the same session`
+      `${label}: structure adds up to about ${Math.round(minutes)} min but targetDurationMinutes is ${w.targetDurationMinutes}; make them describe the same session`
     );
   }
 }
 
-function hasStrengthAddonMarkdown(mdPath) {
-  if (!fs.existsSync(mdPath)) return false;
-  let inStrength = false;
-  const lines = [];
-  for (const line of fs.readFileSync(mdPath, 'utf8').replace(/\r\n/g, '\n').split('\n')) {
-    const heading = line.match(/^##\s+(.+?)\s*$/);
-    if (heading) {
-      const normalized = heading[1].toLowerCase().replace(/[^a-z]/g, '');
-      if (normalized === 'strengthaddon') {
-        inStrength = true;
-        continue;
-      }
-      if (inStrength) inStrength = false;
-    }
-    if (inStrength) lines.push(line);
-  }
-  const text = lines.join('\n').trim();
-  return Boolean(text && !EMPTY_STRENGTH_ADDON_RE.test(text));
-}
+const hasStrengthAddon = (w) =>
+  typeof w?.strengthAddon === 'string' && Boolean(w.strengthAddon.trim()) && !EMPTY_STRENGTH_ADDON_RE.test(w.strengthAddon.trim());
 
 /** Mirrors `parseCoachStrengthStructure` in shared/workoutStructure.ts. */
-function validateStrengthStructure(w, label, mdPath) {
+function validateStrengthStructure(w, label) {
   const s = w?.strengthStructure;
   if (s === undefined || s === null) return;
   const fail = (where, message) => errors.push(`${label}: strengthStructure.${where} ${message}`);
-  const hasStrength = w.workoutType === 'strength' || hasStrengthAddonMarkdown(mdPath);
+  const hasStrength = w.workoutType === 'strength' || hasStrengthAddon(w);
   if (!hasStrength) {
-    errors.push(`${label}: "strengthStructure" is only for strength days or workouts with a "## Strength Add-on" section; remove it`);
+    errors.push(`${label}: "strengthStructure" is only for strength days or days with a "strengthAddon"; name the strength there, or remove it`);
     return;
   }
   if (typeof s !== 'object' || Array.isArray(s) || !Array.isArray(s.blocks) || s.blocks.length === 0) {
@@ -452,15 +461,8 @@ function validateStrengthStructure(w, label, mdPath) {
     if (step.seconds !== undefined && !(isNum(step.seconds) && step.seconds >= 5 && step.seconds <= 21600)) {
       fail(where, '"seconds" must be a number from 5 to 21600');
     }
-    if (
-      step.description !== undefined &&
-      step.description !== '' &&
-      (typeof step.description !== 'string' ||
-        !step.description.trim() ||
-        step.description.replace(/\s+/g, ' ').trim().length > 200)
-    ) {
-      fail(where, '"description" must be a non-empty string up to 200 characters');
-    }
+    const described = descriptionProblem(step.description, MAX_DESCRIPTION);
+    if (described) fail(where, described);
     return undefined;
   };
   let totalSteps = 0;
@@ -479,6 +481,8 @@ function validateStrengthStructure(w, label, mdPath) {
       fail(`blocks[${b}]`, 'needs a non-empty "steps" array');
       return;
     }
+    const described = descriptionProblem(block.description, MAX_DESCRIPTION);
+    if (described) fail(`blocks[${b}]`, described);
     block.steps.forEach((step, i) => {
       if (step?.purpose === 'work') hasWork = true;
       else if (step?.purpose !== 'recovery') {
@@ -631,16 +635,13 @@ function validateChatWorkspace() {
           if (typeof w?.targetDurationMinutes !== 'number' || w.targetDurationMinutes < 0) {
             errors.push(`plan/schedule.json[${i}] (${w?.date}): targetDurationMinutes must be >= 0`);
           }
-          const mdPath = path.join(root, 'plan', w?.workoutFile || `workouts/${w?.date}.md`);
           if (!w?.readOnly) {
             validateTreadmill(w, `plan/schedule.json[${i}] (${w?.date})`);
             validatePlace(w, `plan/schedule.json[${i}] (${w?.date})`);
             validateStructure(w, `plan/schedule.json[${i}] (${w?.date})`);
-            validateStrengthStructure(w, `plan/schedule.json[${i}] (${w?.date})`, mdPath);
+            validateStrengthStructure(w, `plan/schedule.json[${i}] (${w?.date})`);
+            validateDescription(w, `plan/schedule.json[${i}] (${w?.date})`);
             validateSecondRun(w, `plan/schedule.json[${i}] (${w?.date})`);
-          }
-          if (!w?.readOnly && w?.workoutFile && !fs.existsSync(path.join(root, 'plan', w.workoutFile))) {
-            errors.push(`plan/${w.workoutFile}: file missing`);
           }
         });
       }
@@ -872,16 +873,13 @@ function validateReviewWorkspace() {
         if (typeof w?.targetDistanceKm !== 'number' || w.targetDistanceKm < 0) {
           errors.push(`output/schedule.json[${i}] (${w?.date}): targetDistanceKm must be >= 0`);
         }
-        const mdPath = path.join(root, 'output', w?.workoutFile || `workouts/${w?.date}.md`);
         if (!w?.readOnly) {
           validateTreadmill(w, `output/schedule.json[${i}] (${w?.date})`);
           validatePlace(w, `output/schedule.json[${i}] (${w?.date})`);
           validateStructure(w, `output/schedule.json[${i}] (${w?.date})`);
-          validateStrengthStructure(w, `output/schedule.json[${i}] (${w?.date})`, mdPath);
+          validateStrengthStructure(w, `output/schedule.json[${i}] (${w?.date})`);
+          validateDescription(w, `output/schedule.json[${i}] (${w?.date})`);
           validateSecondRun(w, `output/schedule.json[${i}] (${w?.date})`);
-        }
-        if (!fs.existsSync(mdPath)) {
-          errors.push(`Missing workout markdown: ${path.relative(root, mdPath)}`);
         }
       }
     }
@@ -922,7 +920,7 @@ function printRoadmapTotals(rel) {
 function printPlanTotals(rel, roadmapRel) {
   const plan = readJson(rel);
   if (!Array.isArray(plan) || plan.length === 0 || !plan.every((w) => isIso(w?.date))) return;
-  const seconds = plan.filter((w) => !w.readOnly && w.secondRun).map((w) => ({ ...w.secondRun, date: w.date, text: w.secondRun.details }));
+  const seconds = plan.filter((w) => !w.readOnly && w.secondRun).map((w) => ({ ...w.secondRun, date: w.date }));
   const runs = [...plan, ...plan.flatMap((w) => (w.readOnly && w.secondRun ? [{ ...w.secondRun, date: w.date, readOnly: true }] : [])), ...seconds].filter(
     (w) => !NON_RUN_TYPES.has(w.workoutType)
   );
@@ -960,8 +958,7 @@ function printPlanTotals(rel, roadmapRel) {
   }
   for (const w of runs) {
     if (w.readOnly || w.treadmill || w.track || w.course || w.workoutType === 'race' || isPreservedUnmeasured(w)) continue;
-    const file = path.join(path.dirname(path.join(root, rel)), w.workoutFile || `workouts/${w.date}.md`);
-    const text = `${w.title}\n${w.text ?? (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')}`;
+    const text = workoutText(w);
     // "10K effort" and "8:30 per mile" are fine: they say how fast to run, not how far.
     const found =
       text.match(/\b\d+(?:\.\d+)?[\s-]?(?:mi|miles?|km|k|m|meters?|kilometers?)\b(?!\s*(?:race\s+)?(?:pace|effort|race))/i) ??
@@ -978,9 +975,7 @@ function printPlanTotals(rel, roadmapRel) {
   }
   for (const w of plan) {
     if (w.readOnly) continue;
-    const mdDir = path.dirname(path.join(root, rel));
-    const mdPath = path.join(mdDir, w.workoutFile || `workouts/${w.date}.md`);
-    if (!w.strengthStructure && (w.workoutType === 'strength' || hasStrengthAddonMarkdown(mdPath))) {
+    if (!w.strengthStructure && (w.workoutType === 'strength' || hasStrengthAddon(w))) {
       console.log(`- CHECK: ${w.date} "${w.title}" has strength work without a "strengthStructure", so it can't be sent to the watch`);
     }
   }

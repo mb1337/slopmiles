@@ -1,9 +1,9 @@
 import { allWorkouts } from '../../shared/doubles.js';
 import { workoutPlaceLabel } from '../../shared/courses.js';
 import { formatDistance } from '../../shared/format.js';
+import { strengthAddonInstructions, workoutInstructions } from '../../shared/workoutOutline.js';
 import type { DefaultWorkoutTimes, UnitPreference, WeeklyReportRecord } from '../../shared/types.js';
 import {
-  normalizeStrengthAddon,
   parseScheduledTimeMinutes,
   resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils.js';
@@ -42,6 +42,7 @@ export function buildIcsForReport(
     const durationMin = w.targetDurationMinutes > 0 ? w.targetDurationMinutes : 45;
     const label = workoutPlaceLabel(w);
     const place = label ? ` (${w.course ? label : label.toLowerCase()})` : '';
+    const strength = strengthAddonInstructions(w, units);
     const desc = [
       `Type: ${w.workoutType.toUpperCase()}${place}`,
       w.targetDurationMinutes > 0
@@ -51,10 +52,8 @@ export function buildIcsForReport(
         ? `Target Pace / Effort: ${w.targetPaceDescription.trim()}`
         : '',
       w.targetHrZone?.trim() ? `HR / Zone: ${w.targetHrZone.trim()}` : '',
-      w.details ? w.details.trim() : '',
-      normalizeStrengthAddon(w.strengthAddon)
-        ? `Strength / Stability:\n${normalizeStrengthAddon(w.strengthAddon)}`
-        : '',
+      workoutInstructions(w, units),
+      strength ? `Strength / Stability:\n${strength}` : '',
       w.rationale ? `Coach Rationale: ${w.rationale}` : '',
     ]
       .filter(Boolean)

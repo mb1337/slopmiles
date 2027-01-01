@@ -13,7 +13,7 @@ import type {
   WorkoutTemplate,
   WorkoutType,
 } from '../../shared/types';
-import { formatStepGoal, formatStepTarget } from '../../shared/workoutStructure';
+import { formatStepGoal } from '../../shared/workoutStructure';
 import {
   isPaceZone,
   PERCENT_LIMITS,
@@ -62,6 +62,7 @@ export interface RunStepDraft {
   speed: string;
   incline: string;
   cue: string;
+  description: string;
 }
 
 export interface StrengthStepDraft {
@@ -78,6 +79,7 @@ export interface BlockDraft<Step> {
   key: string;
   repeat: number;
   steps: Step[];
+  description?: string;
   optional?: WorkoutBlock['optional'];
 }
 
@@ -153,6 +155,7 @@ export function runStepDraft(
     speed: speeds.join('-'),
     incline: step.inclinePercent === undefined ? '' : trimNumber(step.inclinePercent, 1),
     cue: step.cue ?? '',
+    description: step.description ?? '',
   };
 }
 
@@ -237,7 +240,11 @@ function defaultRun(type: WorkoutType, treadmill: boolean) {
 }
 
 function toStepsDraft<Raw, Step>(
-  raw: { warmup?: Raw; blocks: { repeat: number; steps: Raw[]; optional?: WorkoutBlock['optional'] }[]; cooldown?: Raw },
+  raw: {
+    warmup?: Raw;
+    blocks: (Pick<WorkoutBlock, 'repeat' | 'description' | 'optional'> & { steps: Raw[] })[];
+    cooldown?: Raw;
+  },
   toDraft: (step: Raw) => Step
 ): StepsDraft<Step> {
   return {
@@ -246,6 +253,7 @@ function toStepsDraft<Raw, Step>(
       key: newKey(),
       repeat: block.repeat,
       steps: block.steps.map(toDraft),
+      ...(block.description ? { description: block.description } : {}),
       ...(block.optional ? { optional: block.optional } : {}),
     })),
     cooldown: raw.cooldown ? toDraft(raw.cooldown) : null,
@@ -409,6 +417,7 @@ function fromRunStep(step: RunStepDraft, units: UnitPreference, treadmill: boole
     Object.assign(result, { minHeartrate: low, maxHeartrate: high });
   }
   if (step.cue.trim()) result.cue = step.cue.trim();
+  if (step.description.trim()) result.description = step.description.trim();
   return result;
 }
 
@@ -432,6 +441,7 @@ function fromStepsDraft<Step, Raw>(steps: StepsDraft<Step>, isRecovery: (step: S
     blocks: steps.blocks.map((block) => ({
       repeat: block.repeat,
       steps: block.steps.map((step) => ({ purpose: isRecovery(step) ? 'recovery' : 'work', ...from(step) })),
+      ...(block.description?.trim() ? { description: block.description.trim() } : {}),
       ...(block.optional ? { optional: block.optional } : {}),
     })),
     ...(steps.cooldown ? { cooldown: from(steps.cooldown) } : {}),
@@ -459,7 +469,7 @@ export function fromDraft(draft: WorkoutDraft, units: UnitPreference): WorkoutTe
     const only = onlyStep(draft);
     const step = structure.blocks[0]?.steps[0];
     // One step without a target is a steady run.
-    if (only && step && !step.minSpeedMps && !step.minHeartrate && !step.targetZone && step.inclinePercent === undefined) {
+    if (only && step && !step.minSpeedMps && !step.minHeartrate && !step.targetZone && step.inclinePercent === undefined && !step.description) {
       if (step.durationSeconds) raw.targetDurationMinutes = step.durationSeconds / 60;
       if (step.distanceMeters) raw.targetDistanceKm = step.distanceMeters / 1000;
       if (step.cue) raw.targetPaceDescription = step.cue;
@@ -483,6 +493,7 @@ export function onlyStep({ workoutType, run }: WorkoutDraft): RunStepDraft | nul
     run.blocks.length === 1 &&
     block.repeat === 1 &&
     !block.optional &&
+    !block.description?.trim() &&
     block.steps.length === 1;
   return isOnly ? block.steps[0] : null;
 }
@@ -559,48 +570,6 @@ export function workoutFacts(workout: WorkoutTemplate, units: UnitPreference, co
     workout.track ? 'Track' : '',
     courseName ?? '',
   ].filter(Boolean);
-}
-
-type Steps = Pick<WorkoutTemplate, 'structure' | 'strengthStructure' | 'treadmill' | 'targetPaceDescription'>;
-
-/** Each step on a line, with repeats together. */
-export function workoutLines(workout: Steps, units: UnitPreference): string[] {
-  const { structure, strengthStructure } = workout;
-  if (strengthStructure) {
-    const describe = (step: StrengthStep) =>
-      [step.reps, step.durationSeconds && `${Math.round(step.durationSeconds)} sec`, step.name].filter(Boolean).join(' ');
-    const part = (step: StrengthStep | undefined, name: string) =>
-      step ? [`${describe(step) || name}${step.name ? '' : ` ${name.toLowerCase()}`}`] : [];
-    return [
-      ...part(strengthStructure.warmup, 'Warmup'),
-      ...strengthStructure.blocks.flatMap(({ repeat, steps }) => {
-        const lines = steps.map((step) => describe(step) + (step.purpose === 'recovery' ? (step.durationSeconds ? ' rest' : 'Rest') : ''));
-        return repeat > 1 ? [`${repeat} rounds: ${lines.join(', ')}`] : lines;
-      }),
-      ...part(strengthStructure.cooldown, 'Cooldown'),
-    ];
-  }
-  if (!structure) return workout.targetPaceDescription ? [workout.targetPaceDescription] : [];
-  const describe = (step: WorkoutStep, name = '') => {
-    const goal = [formatStepGoal(step, units), name].filter(Boolean).join(' ') || 'Open';
-    const { distanceMeters, splitMeters } = step;
-    const range = zoneRangeOf(step);
-    // "Easy pace 8:15–9:00 /mi"
-    const target = range
-      ? `${formatStepTarget(withoutZoneRange(step), units, workout)} ${formatStepTarget({ distanceMeters, splitMeters, ...range }, units)}`
-      : formatStepTarget(step, units, workout);
-    return `${goal}${target ? ` at ${target}` : ''}${step.cue ? ` (${step.cue})` : ''}`;
-  };
-  return [
-    ...(structure.warmup ? [describe(structure.warmup, 'warmup')] : []),
-    ...structure.blocks.map(
-      ({ repeat, steps, optional }) =>
-        `${repeat > 1 ? `${repeat} × ` : ''}${steps
-          .map((step) => describe(step, step.purpose === 'recovery' ? 'rest' : ''))
-          .join(', ')}${optional ? `, ${optional.repeat} more if ${optional.condition}` : ''}`
-    ),
-    ...(structure.cooldown ? [describe(structure.cooldown, 'cooldown')] : []),
-  ];
 }
 
 const step = <Step extends object>(fields: Step) => ({ purpose: 'work' as const, ...fields });
