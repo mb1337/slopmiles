@@ -19,7 +19,6 @@ struct WorkoutActions<Content: View>: View {
     @State private var isEditing = false
     @State private var isMoving = false
     @State private var isAddingStrength = false
-    @State private var isAddingSecondRun = false
     @State private var confirmsRemoval = false
 
     private var isStrength: Bool { isAddedStrength || workout.workoutType == .strength }
@@ -86,7 +85,7 @@ struct WorkoutActions<Content: View>: View {
 
     private enum Action: Hashable {
         case skip(WorkoutPart), undoSkip(WorkoutPart)
-        case preview, changeTime, resetTime(String), markComplete, markNotComplete, edit, move, addStrength, addSecondRun, remove
+        case preview, changeTime, resetTime(String), markComplete, markNotComplete, edit, move, addStrength, remove
     }
 
     private func actions(previewPlan: WorkoutPlan?) -> [Action] {
@@ -109,11 +108,6 @@ struct WorkoutActions<Content: View>: View {
                 if workout.workoutType != .strength, workout.normalizedStrengthAddon == nil { actions.append(.addStrength) }
             }
             if isAddedStrength || workout.workoutType != .rest { actions.append(.remove) }
-        }
-        // Also once the first is done.
-        if session.canEditPlan, day.workoutReportID != nil, !day.isPast, !isAddedStrength, !isSecondRun,
-           workout.canHaveSecondRun, workout.second == nil {
-            actions.insert(.addSecondRun, at: actions.last == .remove ? actions.count - 1 : actions.count)
         }
         return actions
     }
@@ -172,7 +166,6 @@ struct WorkoutActions<Content: View>: View {
         }
         .sheet(isPresented: $isMoving) { MoveWorkoutSheet(day: day) }
         .sheet(isPresented: $isAddingStrength) { PickWorkoutSheet(date: day.date, isStrength: true) }
-        .sheet(isPresented: $isAddingSecondRun) { PickWorkoutSheet(date: day.date, isSecondRun: true) }
         .confirmationDialog(
             "Remove “\(isAddedStrength ? workout.normalizedStrengthAddon ?? "" : workout.title)” from \(DateFormatting.weekdayMonthDay(day.date))?",
             isPresented: $confirmsRemoval, titleVisibility: .visible
@@ -212,7 +205,6 @@ struct WorkoutActions<Content: View>: View {
         case .edit: Button("Edit", systemImage: "pencil") { isEditing = true }
         case .move: Button("Move", systemImage: "calendar") { isMoving = true }
         case .addStrength: Button("Add Strength", systemImage: "dumbbell") { isAddingStrength = true }
-        case .addSecondRun: Button("Add Second Run", systemImage: "plus") { isAddingSecondRun = true }
         case .remove: Button("Remove", systemImage: "trash", role: .destructive) { confirmsRemoval = true }
         }
     }

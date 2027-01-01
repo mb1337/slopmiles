@@ -1,3 +1,4 @@
+import { canHaveSecondRun } from '../../shared/doubles';
 import { isHandBuilt, type PlanDayChange } from '../../shared/planEditing';
 import { addDaysIso, type TrainingDay, type TrainingWeek } from '../../shared/trainingWeeks';
 import type { PlannedWorkout, WeeklyReportRecord, WorkoutTemplate } from '../../shared/types';
@@ -20,6 +21,14 @@ export function replacedBy(workout: WorkoutTemplate, day: Pick<TrainingDay, 'wor
   }
   return planned.workoutType === 'strength' || planned.workoutType === 'rest' ? null : planned.title;
 }
+
+/** Whether the day's run could have the workout as a second one. The first may be done already. */
+export const canAddSecondRun = (workout: WorkoutTemplate, day: Pick<TrainingDay, 'workout' | 'isPast'>): boolean =>
+  !day.isPast &&
+  workout.workoutType !== 'strength' &&
+  day.workout !== null &&
+  canHaveSecondRun(day.workout) &&
+  !day.workout.secondRun;
 
 export const addToDay = (workout: WorkoutTemplate, date: string): PlanDayChange =>
   workout.workoutType === 'strength' ? { date, strength: workout } : { date, workout };

@@ -38,6 +38,40 @@ export function ChoiceChip({
   );
 }
 
+/** Asks before a workout takes the place of another, or puts it beside that one. */
+export function ReplaceConfirmation({
+  question,
+  busy,
+  canAddSecondRun,
+  onCancel,
+  onConfirm,
+}: {
+  question: string;
+  busy: boolean;
+  canAddSecondRun: boolean;
+  onCancel: () => void;
+  onConfirm: (asSecondRun: boolean) => void;
+}) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-slop-ink">
+      <span>{question}</span>
+      <span className="flex flex-wrap gap-2">
+        <button type="button" disabled={busy} onClick={onCancel} className={SECONDARY_BUTTON_CLASS}>
+          Cancel
+        </button>
+        {canAddSecondRun && (
+          <button type="button" disabled={busy} onClick={() => onConfirm(true)} className={SECONDARY_BUTTON_CLASS}>
+            Add as second run
+          </button>
+        )}
+        <button type="button" disabled={busy} onClick={() => onConfirm(false)} className={PRIMARY_BUTTON_CLASS}>
+          Replace
+        </button>
+      </span>
+    </div>
+  );
+}
+
 /** A dialog that is open for as long as it's rendered. `onClose` may refuse, to ask about changes. */
 export function WorkoutDialog({
   title,

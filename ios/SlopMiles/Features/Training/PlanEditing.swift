@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 struct PlanDayList: View {
     /// The day it's about, which can't be picked.
     var excluded: String?
+    /// For a run, which can follow one that's done.
+    var allowsSecondRun = false
     var onPick: (TrainingDay) -> Void
 
     @Environment(AppSession.self) private var session
@@ -40,7 +42,7 @@ struct PlanDayList: View {
         VStack(spacing: 0) {
             ForEach(days) { day in
                 if day.id != days.first?.id { Hairline() }
-                let isOff = day.date == excluded || day.isPlanDone
+                let isOff = day.date == excluded || (day.isPlanDone && !(allowsSecondRun && day.canAddSecondRun))
                 Button { onPick(day) } label: {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -75,6 +77,7 @@ struct PlanDayList: View {
 private struct DaySheet<Header: View>: View {
     var title: LocalizedStringKey
     var excluded: String?
+    var allowsSecondRun = false
     @ViewBuilder var header: Header
     var onPick: (TrainingDay) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -84,7 +87,7 @@ private struct DaySheet<Header: View>: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header
-                    PlanDayList(excluded: excluded, onPick: onPick)
+                    PlanDayList(excluded: excluded, allowsSecondRun: allowsSecondRun, onPick: onPick)
                 }
                 .readableWidth(640)
                 .padding(16)
@@ -108,17 +111,18 @@ struct AddToDaySheet: View {
     @State private var error: ErrorMessage?
 
     var body: some View {
-        DaySheet(title: "Add to a Day") {
+        DaySheet(title: "Add to a Day", allowsSecondRun: !workout.isStrength) {
             Text(workout.title).displayFont(20)
         } onPick: { day in
-            if replaced(on: day) == nil { add(to: day) } else { replacing = day }
+            // What's done stays, so there's nothing to ask.
+            if day.isPlanDone { add(to: day, asSecondRun: true) } else if replaced(on: day) == nil { add(to: day) } else { replacing = day }
         }
         .confirmationDialog(
             "Replace “\(replacing.flatMap(replaced) ?? "")”?",
             isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }),
             titleVisibility: .visible, presenting: replacing
         ) { day in
-            if !workout.isStrength, day.workout?.canHaveSecondRun == true, day.workout?.second == nil {
+            if !workout.isStrength, day.canAddSecondRun {
                 Button("Add as Second Run") { add(to: day, asSecondRun: true) }
             }
             Button("Replace", role: .destructive) { add(to: day) }
@@ -182,7 +186,6 @@ struct PickWorkoutSheet: View {
     var date: String
     /// To add to the day's run.
     var isStrength = false
-    var isSecondRun = false
 
     @Environment(AppSession.self) private var session
     @Environment(WorkoutLibrary.self) private var library
@@ -225,8 +228,8 @@ struct PickWorkoutSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .navigationDestination(for: WorkoutRoute.self) { route in
                 if case .editor(let workout, _) = route {
-                    WorkoutEditorView(workout: workout, path: $path, finishTitle: String(localized: "Add to \(dayName)"), runsOnly: isSecondRun, onFinish: { workout in
-                        try await session.plan(workout, on: date, asSecondRun: isSecondRun)
+                    WorkoutEditorView(workout: workout, path: $path, finishTitle: String(localized: "Add to \(dayName)"), onFinish: { workout in
+                        try await session.plan(workout, on: date)
                         dismiss()
                     })
                 }
@@ -235,7 +238,7 @@ struct PickWorkoutSheet: View {
         }
     }
 
-    private func fits(_ workout: WorkoutTemplate) -> Bool { isStrength ? workout.isStrength : !isSecondRun || !workout.isStrength }
+    private func fits(_ workout: WorkoutTemplate) -> Bool { !isStrength || workout.isStrength }
 
     private func row(_ workout: WorkoutTemplate, action: @escaping () -> Void) -> some View {
         Button(action: action) { WorkoutRow(workout: workout, symbol: "plus") }.buttonStyle(.plain)
@@ -244,7 +247,7 @@ struct PickWorkoutSheet: View {
     private func add(_ workout: WorkoutTemplate, savedID: String? = nil) {
         Task {
             await $error.capture("Couldn't add the workout") {
-                try await session.plan(workout, on: date, savedID: savedID, asSecondRun: isSecondRun)
+                try await session.plan(workout, on: date, savedID: savedID)
                 dismiss()
             }
         }

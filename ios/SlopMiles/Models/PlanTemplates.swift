@@ -128,6 +128,9 @@ nonisolated extension TrainingDay {
         return workout.completed == true || workout.strengthCompleted == true
     }
 
+    /// Its run doesn't have a second one yet. The first may be done already.
+    var canAddSecondRun: Bool { !isPast && workout?.canHaveSecondRun == true && workout?.second == nil }
+
     /// The workout that isn't rest.
     var plannedWorkout: PlannedWorkout? {
         guard let workout, workout.workoutType != .rest || workout.normalizedStrengthAddon != nil else { return nil }

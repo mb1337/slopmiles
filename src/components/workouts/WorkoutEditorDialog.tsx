@@ -29,6 +29,7 @@ import {
   LABEL_CLASS,
   PRIMARY_BUTTON_CLASS,
   QUIET_BUTTON_CLASS,
+  ReplaceConfirmation,
   SECONDARY_BUTTON_CLASS,
   WorkoutDialog,
 } from './WorkoutDialog';
@@ -423,6 +424,7 @@ export function WorkoutEditorDialog({
   submitLabel,
   lockType = false,
   runsOnly = false,
+  replaces,
   onSubmit,
   onClose,
 }: {
@@ -436,8 +438,10 @@ export function WorkoutEditorDialog({
   lockType?: boolean;
   /** For a second run, which can't be strength. */
   runsOnly?: boolean;
+  /** What the workout would take the place of, to ask first. */
+  replaces?: (workout: WorkoutTemplate) => { title: string; canAddSecondRun: boolean } | null;
   /** Rejects when it wasn't saved, which keeps the dialog open. */
-  onSubmit: (workout: WorkoutTemplate) => Promise<void>;
+  onSubmit: (workout: WorkoutTemplate, asSecondRun: boolean) => Promise<void>;
   onClose: () => void;
 }) {
   const nameId = useId();
@@ -450,6 +454,7 @@ export function WorkoutEditorDialog({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmsLeaving, setConfirmsLeaving] = useState(false);
+  const [replacing, setReplacing] = useState<{ title: string; canAddSecondRun: boolean } | null>(null);
 
   const isStrength = draft.workoutType === 'strength';
   const treadmill = draft.place === 'treadmill';
@@ -462,6 +467,7 @@ export function WorkoutEditorDialog({
     setDraft(isStale ? { ...next, title: '' } : next);
     setError(null);
     setConfirmsLeaving(false);
+    setReplacing(null);
   };
   const stepsOf = ({ run, strength }: WorkoutDraft) => draftFingerprint({ ...draft, run, strength });
   const isUntouched = stepsOf(draft) === stepsOf(untouched);
@@ -493,11 +499,19 @@ export function WorkoutEditorDialog({
     if (draftFingerprint(draft) === draftFingerprint(original) || confirmsLeaving) onClose();
     else setConfirmsLeaving(true);
   };
-  const submit = async () => {
+  /** Without an answer yet, asks first when it would replace a workout. */
+  const submit = async (asSecondRun?: boolean) => {
     setError(null);
     setSaving(true);
     try {
-      await onSubmit(fromDraft(draft, units));
+      const made = fromDraft(draft, units);
+      const replaced = asSecondRun === undefined ? replaces?.(made) : null;
+      if (replaced) {
+        setReplacing(replaced);
+        setSaving(false);
+        return;
+      }
+      await onSubmit(made, asSecondRun ?? false);
       onClose();
     } catch (err) {
       setError(errorText(err));
@@ -526,6 +540,14 @@ export function WorkoutEditorDialog({
               </button>
             </span>
           </div>
+        ) : replacing ? (
+          <ReplaceConfirmation
+            question={`Replace “${replacing.title}”?`}
+            busy={saving}
+            canAddSecondRun={replacing.canAddSecondRun}
+            onCancel={() => setReplacing(null)}
+            onConfirm={(asSecondRun) => void submit(asSecondRun)}
+          />
         ) : (
           <button type="button" disabled={saving} onClick={() => void submit()} className={`${PRIMARY_BUTTON_CLASS} w-full`}>
             {saving ? 'Saving...' : submitLabel}
