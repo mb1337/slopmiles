@@ -563,6 +563,12 @@ export interface StrengthStructure {
   cooldown?: StrengthStep;
 }
 
+/**
+ * What can be skipped on a day: its workout, the strength added to it, or the warmup or cooldown that a
+ * race day records by itself.
+ */
+export type WorkoutPart = 'main' | 'strength' | 'warmup' | 'cooldown';
+
 export interface PlannedWorkout {
   id: string;
   dayOfWeek: string; // Monday..Sunday
@@ -613,7 +619,17 @@ export interface PlannedWorkout {
    * strength add-on. Present while that completion is `synced_health`, which can't be unchecked.
    */
   matchedStrength?: MatchedHealthStrength;
+  /**
+   * What the athlete decided not to do. Never counts as done, and nothing recorded that day completes it
+   * until the skip is taken back. Read it with `isPartSkipped`.
+   */
+  skipped?: WorkoutPart[];
   athleteNotes?: string;
+  /**
+   * The day's other run, on a day with two. It has its own ID, time, results and skip, and never
+   * strength or a second run of its own. See shared/doubles.ts.
+   */
+  secondRun?: PlannedWorkout;
 }
 
 /**
@@ -1145,7 +1161,11 @@ export interface ProposedWorkoutPatch {
   strengthAddon: string;
   strengthStructure?: StrengthStructure;
   rationale: string;
+  /** The day's second run afterwards. Left out when it has none. */
+  secondRun?: ProposedSecondRun;
 }
+
+export type ProposedSecondRun = Omit<ProposedWorkoutPatch, 'strengthAddon' | 'strengthStructure' | 'secondRun'>;
 
 export interface ProposedWorkoutChange extends WorkoutAdjustmentSummary {
   patch: ProposedWorkoutPatch;

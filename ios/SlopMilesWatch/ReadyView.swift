@@ -19,6 +19,11 @@ struct ReadyView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", systemImage: "xmark") { run.cancel() }
                 }
+                if run.skippable != nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Skip Workout", systemImage: "forward.end.fill") { run.skipWorkout() }
+                    }
+                }
             }
         }
     }

@@ -25,6 +25,10 @@ nonisolated struct RunPlan: Codable, Sendable, Hashable, Identifiable {
     var isDone: Bool
     /// What kind of run it is when it was started by itself, on no plan. Nil for one of the plan's.
     var adHoc: WorkoutType?
+    /// Which part of a race day it is, when that's recorded in parts. Nil for any other run.
+    var racePart: RacePart?
+    /// The athlete skipped it. Nil from an iPhone app that didn't know skipping.
+    var isSkipped: Bool?
 
     var optionalRepeats: Int { structure?.blocks.reduce(0) { $0 + ($1.optional?.repeat ?? 0) } ?? 0 }
     var usesTrackDistances: Bool {
@@ -34,7 +38,7 @@ nonisolated struct RunPlan: Codable, Sendable, Hashable, Identifiable {
     var suitsTrack: Bool { !isTreadmill && course == nil && (isTrack || usesTrackDistances) }
 
     enum CodingKeys: String, CodingKey {
-        case id, date, time, title, isTreadmill, isTrack, course, minutes, meters, paceCue, heartRateCue, structure, isDone, adHoc
+        case id, date, time, title, isTreadmill, isTrack, course, minutes, meters, paceCue, heartRateCue, structure, isDone, adHoc, racePart, isSkipped
     }
 }
 
@@ -55,6 +59,8 @@ extension RunPlan {
         structure = try c.decodeIfPresent(WorkoutStructure.self, forKey: .structure)
         isDone = try c.decode(Bool.self, forKey: .isDone)
         adHoc = try c.decodeIfPresent(WorkoutType.self, forKey: .adHoc)
+        racePart = try c.decodeIfPresent(RacePart.self, forKey: .racePart)
+        isSkipped = try c.decodeIfPresent(Bool.self, forKey: .isSkipped)
     }
 }
 
@@ -136,10 +142,17 @@ nonisolated enum WatchPlan: Codable, Sendable, Hashable, Identifiable {
 }
 
 extension RunPlanBook {
-    /// All of them by day, with a day's strength after its run.
+    /// All of them by day, with strength after the run it's added to, which a second run may follow.
     nonisolated var workouts: [WatchPlan] {
         let all = plans.map(WatchPlan.run) + (strength ?? []).map(WatchPlan.strength)
-        return all.enumerated().sorted { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }.map(\.element)
+        var sorted = all.enumerated().sorted { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }.map(\.element)
+        for addon in strength ?? [] {
+            guard let run = plans.last(where: { StrengthPlan.id(for: $0.workoutID) == addon.id }),
+                  let from = sorted.firstIndex(where: { $0.id == addon.id }) else { continue }
+            let moved = sorted.remove(at: from)
+            sorted.insert(moved, at: (sorted.firstIndex { $0.id == run.id } ?? from - 1) + 1)
+        }
+        return sorted
     }
 }
 

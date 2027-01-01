@@ -886,5 +886,8 @@
    ]
   },
   "reads": null
- }
+ },
+  {"name": "a day with two runs", "file": {"format": "slopmiles", "version": 1, "kind": "week", "days": [{"day": "Monday", "workout": {"title": "Easy Run", "workoutType": "easy", "targetDurationMinutes": 30}, "secondRun": {"title": "Shakeout", "workoutType": "easy", "targetDurationMinutes": 30, "courseId": "home"}}]}, "reads": {"format": "slopmiles", "version": 1, "kind": "week", "days": [{"day": "Monday", "workout": {"title": "Easy Run", "workoutType": "easy", "targetDurationMinutes": 30}, "secondRun": {"title": "Shakeout", "workoutType": "easy", "targetDurationMinutes": 30}}]}},
+  {"name": "strength as a second run", "file": {"format": "slopmiles", "version": 1, "kind": "week", "days": [{"day": "Monday", "workout": {"title": "Easy Run", "workoutType": "easy", "targetDurationMinutes": 30}, "secondRun": {"title": "Core", "workoutType": "strength"}}]}, "reads": null},
+  {"name": "a second run without a first", "file": {"format": "slopmiles", "version": 1, "kind": "week", "days": [{"day": "Monday", "strength": {"title": "Core", "workoutType": "strength"}, "secondRun": {"title": "Easy Run", "workoutType": "easy", "targetDurationMinutes": 30}}]}, "reads": null}
 ]

@@ -1,3 +1,4 @@
+import { allWorkouts, dayWorkouts } from './doubles.js';
 import { sharesHistory } from './dataSources.js';
 import type {
   AdHocStrength,
@@ -12,6 +13,7 @@ import {
   getRunLocalDateIso,
   isCompletableWorkout,
   isRunWorkoutType,
+  isPartSkipped,
   isWorkoutCompleted,
   withRestDayCompletion,
 } from './workoutUtils.js';
@@ -172,7 +174,7 @@ export function getPlanTargetMinutes(report: WeeklyReportRecord | null): number 
   ) {
     return report.analysis.nextWeekTargetMinutes;
   }
-  return report.analysis.plan
+  return allWorkouts(report.analysis.plan)
     .filter((w) => isRunWorkoutType(w.workoutType))
     .reduce((acc, w) => acc + (w.targetDurationMinutes || 0), 0);
 }
@@ -430,9 +432,10 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
       ? getPlanTargetMinutes(planReport)
       : days.reduce(
           (acc, d) =>
-            d.workout && isRunWorkoutType(d.workout.workoutType)
-              ? acc + (d.workout.targetDurationMinutes || 0)
-              : acc,
+            dayWorkouts(d.workout).reduce(
+              (sum, w) => (isRunWorkoutType(w.workoutType) ? sum + (w.targetDurationMinutes || 0) : sum),
+              acc
+            ),
           0
         );
 
@@ -483,10 +486,8 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
  */
 export function isWeekReadyForEarlyReview(week: TrainingWeek): boolean {
   if (!week.isCurrentWeek || !week.planReport || week.reviewReport) return false;
-  const workouts = week.days.flatMap((d) =>
-    d.workout && isCompletableWorkout(d.workout) ? [d.workout] : []
-  );
-  return workouts.length > 0 && workouts.every(isWorkoutCompleted);
+  const workouts = week.days.flatMap((d) => dayWorkouts(d.workout)).filter(isCompletableWorkout);
+  return workouts.length > 0 && workouts.every((w) => isWorkoutCompleted(w) || isPartSkipped(w, 'main'));
 }
 
 export function getDefaultTrainingWeekId(weeks: TrainingWeek[], todayIso: string): string | null {
@@ -512,7 +513,10 @@ export function getDefaultDayDateForWeek(week: TrainingWeek, todayIso: string): 
 
   if (week.isFutureWeek && week.planReport) {
     const nextActiveIncomplete = week.days.find(
-      (d) => d.workout && !d.workout.completed && d.workout.workoutType !== 'rest'
+      (d) =>
+        dayWorkouts(d.workout).some(
+          (w) => !w.completed && !isPartSkipped(w, 'main') && w.workoutType !== 'rest'
+        )
     );
     if (nextActiveIncomplete) return nextActiveIncomplete.date;
     const nextIncomplete = week.days.find((d) => d.workout && !d.workout.completed);

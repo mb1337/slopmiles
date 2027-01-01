@@ -1,8 +1,9 @@
 /**
  * Plans the athlete writes: putting workouts on days, moving and clearing them. The coach isn't
- * involved. One day has one workout, and strength can be added to a run.
+ * involved. One day has one workout, and strength and a second run can be added to a run.
  */
 import { toWorkoutCourse } from './courses.js';
+import { asSecondRun, canHaveSecondRun } from './doubles.js';
 import { addDaysIso, getDayOfWeekName } from './trainingWeeks.js';
 import type {
   DefaultWorkoutTimes,
@@ -36,12 +37,14 @@ export type PlanDayChange =
   | { date: string; from: string }
   /**
    * Left out keeps what the day has, and `null` removes it. `editing` is the ID of the workout that
-   * `workout` is a new version of, which keeps its time and notes.
+   * `workout` or `secondRun` is a new version of, which keeps its time and notes. On a day without a
+   * run yet, `secondRun` becomes the day's workout.
    */
   | {
       date: string;
       workout?: WorkoutTemplate | null;
       strength?: WorkoutTemplate | null;
+      secondRun?: WorkoutTemplate | null;
       editing?: string;
     };
 
@@ -85,13 +88,18 @@ export function parsePlanDayChanges(raw: unknown, todayIso: string): PlanDayChan
     }
     const workout = parseTemplate(day.workout);
     const strength = parseTemplate(day.strength);
-    if (workout === undefined && strength === undefined) return fail('Each day needs a workout.');
+    const secondRun = parseTemplate(day.secondRun);
+    if (workout === undefined && strength === undefined && secondRun === undefined) {
+      return fail('Each day needs a workout.');
+    }
+    if (secondRun?.workoutType === 'strength') return fail('"secondRun" must be a run.');
     if (strength && strength.workoutType !== 'strength') return fail('"strength" must be a strength workout.');
     if (strength && workout?.workoutType === 'strength') return fail('A day can have only one strength workout.');
     return {
       date,
       ...(workout !== undefined ? { workout } : {}),
       ...(strength !== undefined ? { strength } : {}),
+      ...(secondRun !== undefined ? { secondRun } : {}),
       ...(typeof day.editing === 'string' ? { editing: day.editing } : {}),
     };
   });
@@ -172,20 +180,37 @@ export function applyPlanDayChanges(
   }
   const isVacated = (date: string) => {
     const entry = changeByDate.get(date);
-    return Boolean(entry && !('strength' in entry && entry.workout === undefined));
+    return Boolean(
+      entry && !(('strength' in entry || 'secondRun' in entry) && entry.workout === undefined)
+    );
   };
   const onDay = (
     date: string,
     fields: Omit<PlannedWorkout, 'date' | 'dayOfWeek' | 'scheduledTime'>,
     time?: PlannedWorkout | null
-  ): PlannedWorkout => ({
-    ...fields,
-    date,
-    dayOfWeek: getDayOfWeekName(date),
-    ...(time?.scheduledTimeCustomized && time.scheduledTime
-      ? { scheduledTime: time.scheduledTime, scheduledTimeCustomized: true }
-      : { scheduledTime: context.defaultTimes[getWeekdayKeyFromDateIso(date)] }),
-  });
+  ): PlannedWorkout => {
+    const day: PlannedWorkout = {
+      ...fields,
+      date,
+      dayOfWeek: getDayOfWeekName(date),
+      ...(time?.scheduledTimeCustomized && time.scheduledTime
+        ? { scheduledTime: time.scheduledTime, scheduledTimeCustomized: true }
+        : { scheduledTime: context.defaultTimes[getWeekdayKeyFromDateIso(date)] }),
+    };
+    return day.secondRun ? { ...day, secondRun: asSecondRun(day.secondRun, day) } : day;
+  };
+  /** The day with that second run, or none. Without a run to follow, it's the day's own. */
+  const withSecondRun = (workout: PlannedWorkout | null, second: PlannedWorkout | null): PlannedWorkout | null => {
+    if (!second) {
+      if (!workout) return null;
+      const { secondRun: _second, ...alone } = workout;
+      return alone;
+    }
+    if (!workout) return second;
+    return canHaveSecondRun(workout)
+      ? { ...workout, secondRun: asSecondRun(second, workout) }
+      : withStrength(second, strengthOf(workout));
+  };
   const fromTemplate = (date: string, workout: WorkoutTemplate, edited: PlannedWorkout | null) => {
     const course = workout.courseId
       ? context.courses.find(({ id, track }) => id === workout.courseId && !track)
@@ -219,8 +244,11 @@ export function applyPlanDayChanges(
       strengthCompleted: _completed,
       strengthCompletionSource: _source,
       matchedStrength: _matched,
-      ...run
+      skipped,
+      ...others
     } = workout;
+    const stillSkipped = skipped?.filter((part) => part !== 'strength');
+    const run = { ...others, ...(stillSkipped?.length ? { skipped: stillSkipped } : {}) };
     return strength
       ? {
           ...run,
@@ -233,8 +261,30 @@ export function applyPlanDayChanges(
     Boolean(workout && workout.workoutType !== 'rest' && workout.completed);
 
   const change = (day: PlanDayChange): PlannedWorkout | null => {
+    const now = context.planned(day.date);
+    const second = now?.secondRun ?? null;
+    if ('clear' in day || 'from' in day) {
+      if (second?.completed) return fail("A workout that's already done can't be changed.");
+      return changeFirst(day, now);
+    }
+    const { secondRun, ...rest } = day;
+    const wouldLoseStrength =
+      secondRun && now && !canHaveSecondRun(now) && (isDone(now) || Boolean(now.strengthCompleted));
+    if ((secondRun !== undefined && second?.completed) || wouldLoseStrength) {
+      return fail("A workout that's already done can't be changed.");
+    }
+    // The rest of the day, which stays as it is when only the second run changes.
+    const first =
+      day.workout === undefined && day.strength === undefined ? withSecondRun(now, null) : changeFirst(rest, now);
+    if (secondRun === undefined) return withSecondRun(first, second);
+    return withSecondRun(
+      first,
+      secondRun && fromTemplate(day.date, secondRun, second && second.id === day.editing ? second : null)
+    );
+  };
+
+  const changeFirst = (day: PlanDayChange, now: PlannedWorkout | null): PlannedWorkout | null => {
     const { date } = day;
-    const now = context.planned(date);
     const keepsWorkout = 'strength' in day && day.workout === undefined;
     if ((isDone(now) && !(keepsWorkout && now && !isStrengthOnly(now))) || now?.strengthCompleted) {
       return fail("A workout that's already done can't be changed.");
@@ -244,8 +294,12 @@ export function applyPlanDayChanges(
     if ('from' in day) {
       const source = context.planned(day.from);
       if (!source || (source.workoutType === 'rest' && !strengthOf(source))) return null;
+      // On another day it's planned again.
+      const { skipped: _skipped, secondRun, ...first } = source;
+      const planned: PlannedWorkout = first;
       if (isVacated(day.from) && fromCount.get(day.from) === 1) {
-        return onDay(date, source, source);
+        const { skipped: _secondSkipped, ...second } = secondRun ?? {};
+        return onDay(date, secondRun ? { ...planned, secondRun: second as PlannedWorkout } : planned, source);
       }
       const {
         completed: _completed,
@@ -258,15 +312,26 @@ export function applyPlanDayChanges(
         athleteNotes: _notes,
         rationale: _rationale,
         ...copy
-      } = source;
+      } = planned;
       if (source.workoutType === 'strength') {
         const { strengthAddon: _addon, ...standalone } = copy;
         return onDay(date, { ...standalone, id: context.newId(), rationale: '' }, source);
       }
-      return withStrength(
+      const copied = withStrength(
         onDay(date, { ...copy, id: context.newId(), rationale: '' }, source),
         strengthOf(source)
       );
+      if (!secondRun) return copied;
+      const {
+        completed: _secondCompleted,
+        completionSource: _secondSource,
+        matchedRun: _secondRun,
+        matchedRuns: _secondRuns,
+        skipped: _secondSkipped,
+        athleteNotes: _secondNotes,
+        ...second
+      } = secondRun;
+      return withSecondRun(copied, { ...second, id: context.newId(), rationale: '' });
     }
 
     const kept = strengthOf(now);

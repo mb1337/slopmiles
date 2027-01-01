@@ -26,6 +26,14 @@ final class WatchLink: NSObject {
 
     private(set) var status = Status.noWatch
 
+    /// What was skipped on the watch and isn't in the plan yet, oldest first. Kept, since the watch may start the
+    /// app in the background, or the server be away.
+    @ObservationIgnored var pendingSkips: [WatchSkip] = UserDefaults.standard.data(forKey: "watchSkips")
+        .flatMap { try? JSONDecoder().decode([WatchSkip].self, from: $0) } ?? [] {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(pendingSkips), forKey: "watchSkips") }
+    }
+    @ObservationIgnored var onSkip: (() -> Void)?
+
     private var latest: RunPlanBook?
     @ObservationIgnored private var sent: RunPlanBook?
     /// Gets a shoe's photo from the server.
@@ -52,16 +60,18 @@ final class WatchLink: NSObject {
 
     /// The day's workout or its strength, as the watch app would run it. Nil when there's no watch with the
     /// app, or no steps to follow.
-    func plan(for workoutID: String, isStrength: Bool) -> WatchPlan? {
+    func plan(for workout: PlannedWorkout, isStrength: Bool) -> WatchPlan? {
         switch status {
         case .noWatch, .notInstalled: return nil
         case .waiting, .sent: break
         }
         if isStrength {
-            let id = StrengthPlan.id(for: workoutID)
+            let id = StrengthPlan.id(for: workout.id)
             return latest?.strength?.first { $0.id == id }.map(WatchPlan.strength)
         }
-        return latest?.plans.first { $0.id == workoutID }.map(WatchPlan.run)
+        guard let plan = latest?.plans.first(where: { $0.id == workout.id }) else { return nil }
+        guard plan.racePart != nil, let units = latest?.units else { return .run(plan) }
+        return Self.nextRacePart(of: workout, units: units).map(WatchPlan.run)
     }
 
     /// Asks the watch to do something with the workout going on. Returns the workout after it.
@@ -169,30 +179,72 @@ final class WatchLink: NSObject {
         let workouts = weeks.flatMap(\.days)
             .filter { $0.date >= today && $0.date <= last }
             .sorted { $0.date < $1.date }
-            .compactMap(\.workout)
+            .flatMap(\.workoutsInOrder)
         let plans = workouts
             .filter(\.workoutType.isRun)
-            .map { workout in
-                RunPlan(
-                    id: workout.id,
-                    date: workout.date,
-                    time: workout.resolvedScheduledTime(defaults: defaultTimes),
-                    title: workout.title,
-                    isTreadmill: workout.isTreadmill,
-                    isTrack: workout.track == true,
-                    course: workout.course,
-                    minutes: workout.targetDurationMinutes,
-                    meters: workout.targetDistanceKm * 1000,
-                    paceCue: workout.targetPaceDescription?.nonEmpty,
-                    heartRateCue: workout.targetHrZone?.nonEmpty,
-                    structure: workout.structure,
-                    isDone: workout.completed == true
-                )
-            }
+            .flatMap { runPlans(for: $0, units: units, defaultTimes: defaultTimes) }
         return RunPlanBook(
             units: units, plans: plans, strength: workouts.compactMap(strengthPlan), tracks: courses?.compactMap(\.savedTrack),
             shoes: shoes, accent: accent, theme: theme, saved: saved
         )
+    }
+
+    /// The planned run, or a race day's warm-up, race and cooldown.
+    nonisolated static func runPlans(
+        for workout: PlannedWorkout, units: UnitPreference, defaultTimes: [String: String]? = nil
+    ) -> [RunPlan] {
+        let plan = RunPlan(
+            id: workout.id,
+            date: workout.date,
+            time: workout.resolvedScheduledTime(defaults: defaultTimes),
+            title: workout.title,
+            isTreadmill: workout.isTreadmill,
+            isTrack: workout.track == true,
+            course: workout.course,
+            minutes: workout.targetDurationMinutes,
+            meters: workout.targetDistanceKm * 1000,
+            paceCue: workout.targetPaceDescription?.nonEmpty,
+            heartRateCue: workout.targetHrZone?.nonEmpty,
+            structure: workout.structure,
+            isDone: workout.completed == true
+        )
+        var whole = plan
+        whole.isSkipped = workout.isSkipped(.main)
+        guard workout.workoutType == .race else { return [whole] }
+        var parts = whole.raceParts(units: units)
+        for index in parts.indices {
+            let isPartSkipped = switch parts[index].racePart {
+            case .warmup: workout.isSkipped(.warmup)
+            case .cooldown: workout.isSkipped(.cooldown)
+            case .race, nil: false
+            }
+            // Without the race there's nothing to warm up for.
+            parts[index].isSkipped = workout.isSkipped(.main) || isPartSkipped
+        }
+        // The warm-up alone completes the day, and runs don't say which part they were. So the parts are only
+        // done here once all of the day is. Until then the watch knows which ones it has saved.
+        if parts.count > 1, !isRaceDayOver(workout, parts: parts.count { $0.isSkipped != true }) {
+            for index in parts.indices { parts[index].isDone = false }
+        }
+        return parts
+    }
+
+    /// Checked off by hand, recorded in as many runs as it has parts, or all in one.
+    private nonisolated static func isRaceDayOver(_ workout: PlannedWorkout, parts: Int) -> Bool {
+        guard workout.completed == true else { return false }
+        let runs = workout.sessionRuns
+        return runs.isEmpty || runs.count >= parts
+            || (runs.count == 1 && runs[0].movingTimeSeconds >= workout.targetDurationMinutes * 60 * 0.9)
+    }
+
+    /// The part of a race day to start next, going by how many runs were recorded and what was skipped. Nil when it isn't recorded in
+    /// parts, or they're all done.
+    nonisolated static func nextRacePart(of workout: PlannedWorkout, units: UnitPreference) -> RunPlan? {
+        let all = runPlans(for: workout, units: units)
+        let parts = all.filter { $0.isSkipped != true }
+        let next = workout.sessionRuns.count
+        guard all.count > 1, parts.indices.contains(next), !parts[next].isDone else { return nil }
+        return parts[next]
     }
 
     /// The shoes in the rotation, called what Siri calls them.
@@ -216,7 +268,8 @@ final class WatchLink: NSObject {
             title: structure.title?.nonEmpty ?? (isWholeDay ? workout.title : String(localized: "Strength")),
             minutes: isWholeDay && workout.targetDurationMinutes > 0 ? workout.targetDurationMinutes : nil,
             structure: structure,
-            isDone: (isWholeDay ? workout.completed : workout.strengthCompleted) == true
+            isDone: (isWholeDay ? workout.completed : workout.strengthCompleted) == true,
+            isSkipped: workout.isSkipped(isWholeDay ? .main : .strength)
         )
     }
 }
@@ -232,6 +285,12 @@ extension WatchLink: WCSessionDelegate {
     /// Its end, when the watch couldn't reach the iPhone at the time.
     nonisolated func session(_: WCSession, didReceiveUserInfo info: [String: Any] = [:]) {
         if let data = info[LiveWorkout.key] as? Data { receive(data) }
+        if let skip = (info[WatchSkip.key] as? Data).flatMap({ try? JSONDecoder().decode(WatchSkip.self, from: $0) }) {
+            Task { @MainActor in
+                self.pendingSkips.append(skip)
+                self.onSkip?()
+            }
+        }
     }
 
     /// Which photos the watch has. One that went out and isn't among them was lost, as when the watch app

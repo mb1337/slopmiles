@@ -209,16 +209,16 @@ struct TrainingLogicTests {
             date: "2026-12-12", weekday: 7, isToday: true, isPast: false, isFuture: false,
             workout: workout, workoutReportID: "r", runs: [], races: []
         )
-        #expect(day.sessionTotals == nil)
+        #expect(day.sessionTotals(of: workout) == nil)
 
         // An older server sends only `matchedRun`; a single run keeps its own averages.
         workout.matchedRun = race
         day.workout = workout
-        #expect(day.sessionTotals?.averageSpeedMps == 4.2)
+        #expect(day.sessionTotals(of: workout)?.averageSpeedMps == 4.2)
 
         workout.matchedRuns = [warmup, race, cooldown]
         day.workout = workout
-        let totals = try #require(day.sessionTotals)
+        let totals = try #require(day.sessionTotals(of: workout))
         #expect(totals.distanceMeters == 11000)
         #expect(totals.movingTimeSeconds == 3600)
         // The cooldown recorded no heart rate, so it doesn't count.
@@ -229,8 +229,8 @@ struct TrainingLogicTests {
 
         // Loaded runs win over the plan's summaries.
         day.runs = [try loaded("other", meters: 900, seconds: 300), try loaded("race", meters: 5100, seconds: 1200)]
-        #expect(day.sessionTotals?.distanceMeters == 11100)
-        #expect(day.workoutRuns.map(\.id) == ["race"])
+        #expect(day.sessionTotals(of: workout)?.distanceMeters == 11100)
+        #expect(day.runs(of: workout).map(\.id) == ["race"])
     }
 
     /// Same rows as "reads a warmup, race and cooldown" and "describes the result" in tests/workoutComparison.test.ts.

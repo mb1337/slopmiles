@@ -60,6 +60,8 @@ nonisolated struct StrengthPlan: Codable, Sendable, Hashable, Identifiable {
     var isDone: Bool
     /// It was started by itself, on no plan.
     var isAdHoc: Bool?
+    /// The athlete skipped it. Nil from an iPhone app that didn't know skipping.
+    var isSkipped: Bool?
 
     static func id(for workoutID: String) -> String { "\(workoutID).strength" }
 

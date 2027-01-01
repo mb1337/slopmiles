@@ -139,7 +139,7 @@ final class RunSession: NSObject {
         guard phase == .idle else { return }
         let plan = PhoneLink.shared.todaysPlans().first {
             let own = $0.healthConfiguration
-            return !PhoneLink.shared.isDone($0) && own.activityType == configuration.activityType
+            return PhoneLink.shared.isLeft($0) && own.activityType == configuration.activityType
                 && own.locationType == configuration.locationType
         }
         if let plan {
@@ -241,6 +241,20 @@ final class RunSession: NSObject {
         close()
         LocationFeed.shared.stop()
         phase = .idle
+    }
+
+    /// The workout that's ready, when it can be skipped.
+    var skippable: WatchPlan? {
+        guard phase == .ready else { return nil }
+        let plan = upcoming?.strength.map(WatchPlan.strength) ?? upcoming?.plan.map(WatchPlan.run)
+        return plan.flatMap { PhoneLink.shared.canSkip($0) ? $0 : nil }
+    }
+
+    /// Goes back to the list, where the Action button gets the one after it ready.
+    func skipWorkout() {
+        guard let plan = skippable else { return }
+        cancel()
+        PhoneLink.shared.setSkipped(plan, true)
     }
 
     private func endReady() {
@@ -600,15 +614,28 @@ final class RunSession: NSObject {
 
     // MARK: The athlete
 
-    /// The Action button starts a workout that's ready, and then marks its splits or ends its sets.
+    /// The Action button gets today's next workout ready, starts it, and then marks its splits or ends its sets.
     func pressActionButton() async {
-        if needsShoe {
+        if phase == .idle {
+            await prepareNext()
+        } else if phase == .summary, isSaved, nextToday != nil {
+            // Straight on, as from a race day's warm-up to the race. With nothing left to do the summary stays up.
+            closeSummary()
+            await prepareNext()
+        } else if needsShoe {
             Haptics.playNothingToDo()
         } else if phase == .ready {
             await start()
         } else {
             pressSplit()
         }
+    }
+
+    private var nextToday: WatchPlan? { PhoneLink.shared.todaysPlans().first(where: PhoneLink.shared.isLeft) }
+
+    /// Today's next run or strength workout, or an easy run when there's none left to do.
+    private func prepareNext() async {
+        if let plan = nextToday { await prepare(plan) } else { await prepare(plan: nil, units: PhoneLink.shared.units) }
     }
 
     /// The Action button, a double tap, or the split or next button in Controls. A press never goes unanswered: with
@@ -780,9 +807,9 @@ final class RunSession: NSObject {
             try await writeWorkout(end: end)
             isSaved = true
             if let strength {
-                if strength.countsAsDone, let plan = strength.plan { PhoneLink.shared.markDone(plan.id) }
+                if strength.countsAsDone, let plan = strength.plan { PhoneLink.shared.markDone(.strength(plan)) }
             } else if engine.countsAsDone, let plan = engine.plan {
-                PhoneLink.shared.markDone(plan.id)
+                PhoneLink.shared.markDone(.run(plan), others: plan.idsDone)
             }
             close()
             if isRouteMissing {

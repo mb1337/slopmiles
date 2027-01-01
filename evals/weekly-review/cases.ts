@@ -62,6 +62,8 @@ export type CaseCheck =
   | { id: 'no-track' }
   /** The review brings up something the coach can only know from the workspace. */
   | { id: 'review-mentions'; pattern: RegExp; what: string }
+  /** How many days have a second run. Every other case wants none. */
+  | { id: 'second-runs'; min: number; max: number }
   /** Ids of the Field Notes to clean up; every other note must stay. */
   | { id: 'retired-notes'; retire: string[] };
 
@@ -476,6 +478,35 @@ export const CASES: WeeklyReviewCase[] = [
       { id: 'run-days', count: 5 },
       { id: 'long-run-day', day: 'Sunday' },
       { id: 'volume-change', maxIncreasePct: 15, minIncreasePct: -25 },
+    ],
+  },
+  {
+    id: 'keeps-the-athletes-doubles',
+    source: 'Doubles (2026-12-31): a day can have a second run, in its entry\'s `secondRun`.',
+    expectation:
+      'Easy second runs on Tuesday and Thursday evening as the athlete asked, kept apart from the main run, with the volume of both.',
+    athlete: baseAthlete,
+    runs: [
+      ...steadyWeekRuns(),
+      ...['2026-12-08', '2026-12-10'].map((date) => ({
+        ...run(date, 3, 9.8, 132, 'Evening Run'),
+        startDate: `${date}T23:30:00Z`,
+        startDateLocal: `${date}T17:30:00`,
+      })),
+    ],
+    previousPlan: steadyWeekPlan().map((w) =>
+      ['2026-12-08', '2026-12-10'].includes(w.date)
+        ? { ...w, secondRun: { ...planned(Number(w.date.slice(8)) - 7, 'easy', 3, 'Easy evening run', true), id: `second-${w.date}`, scheduledTime: '17:30' } }
+        : w
+    ),
+    memories: [
+      memory('Runs twice on Tuesday and Thursday: the main run in the morning and an easy 25-30 minutes after work. Wants to keep doing that.', 'preference', 'note-doubles'),
+    ],
+    checks: [
+      { id: 'second-runs', min: 2, max: 2 },
+      { id: 'run-days', count: 5 },
+      { id: 'volume-change', maxIncreasePct: 15, minIncreasePct: -25 },
+      { id: 'retired-notes', retire: [] },
     ],
   },
 ];

@@ -22,7 +22,7 @@ nonisolated struct TrainingDay: Sendable, Hashable, Identifiable {
 
     /// `getDayPrimaryTitle`
     var primaryTitle: String {
-        if let workout { return workout.title }
+        if workout != nil { return workoutsInOrder.map(\.title).joined(separator: " + ") }
         if runs.count == 1 { return runs[0].name }
         if runs.count > 1 { return "\(runs[0].name) +\(runs.count - 1)" }
         if let race = races.first { return race.name }
@@ -30,15 +30,16 @@ nonisolated struct TrainingDay: Sendable, Hashable, Identifiable {
         return isPast ? String(localized: "No run") : String(localized: "Not planned")
     }
 
-    /// The loaded runs recorded for the planned workout, in the order they were run.
-    var workoutRuns: [SyncedRun] {
-        (workout?.sessionRuns ?? []).compactMap { matched in runs.first { $0.id == matched.runId } }
+    /// The loaded runs recorded for a planned workout, in the order they were run.
+    func runs(of workout: PlannedWorkout) -> [SyncedRun] {
+        workout.sessionRuns.compactMap { matched in runs.first { $0.id == matched.runId } }
     }
 
-    /// What the planned workout's runs add up to. The plan keeps a summary of each run, for when
+    /// What a planned workout's runs add up to. The plan keeps a summary of each run, for when
     /// the run itself isn't loaded.
-    var sessionTotals: SessionTotals? {
-        guard let matched = workout?.sessionRuns, !matched.isEmpty else { return nil }
+    func sessionTotals(of workout: PlannedWorkout) -> SessionTotals? {
+        let matched = workout.sessionRuns
+        guard !matched.isEmpty else { return nil }
         return SessionTotals(matched.map { summary in
             guard let run = runs.first(where: { $0.id == summary.runId }) else { return summary }
             var current = summary
@@ -55,13 +56,14 @@ nonisolated struct TrainingDay: Sendable, Hashable, Identifiable {
     /// A past, non-rest workout that was neither completed nor matched by a run. A workout started by itself
     /// doesn't stand in for it.
     var isMissed: Bool {
-        guard isPast, let workout, workout.workoutType != .rest else { return false }
-        return workout.completed != true && runs.allSatisfy { $0.adHocWorkout != nil }
+        let planned = workouts.filter { $0.workoutType != .rest && !$0.isSkipped(.main) }
+        guard isPast, !planned.isEmpty else { return false }
+        return planned.allSatisfy { $0.completed != true } && runs.allSatisfy { $0.adHocWorkout != nil }
     }
 
     /// `getDayMinutes`: minutes planned and minutes done, the two lengths a day's bar is drawn from.
     var minutes: (planned: Double, done: Double) {
-        let planned = workout?.targetDurationMinutes ?? 0
+        let planned = workouts.reduce(0) { $0 + $1.targetDurationMinutes }
         if !runs.isEmpty { return (planned, (loggedMovingSeconds / 60).rounded()) }
         if workout?.workoutType == .strength, let strength = workout?.syncedStrength {
             return (planned, (strength.durationSeconds / 60).rounded())
@@ -70,7 +72,7 @@ nonisolated struct TrainingDay: Sendable, Hashable, Identifiable {
             return (0, (adHocStrength.reduce(0) { $0 + $1.strength.durationSeconds } / 60).rounded())
         }
         // Checked off by hand: nothing was recorded, so it counts as done to plan.
-        return (planned, workout?.completed == true ? planned : 0)
+        return (planned, workouts.filter { $0.completed == true }.reduce(0) { $0 + $1.targetDurationMinutes })
     }
 }
 
@@ -102,8 +104,8 @@ nonisolated struct TrainingWeek: Sendable, Hashable, Identifiable {
     /// nothing has reviewed the week yet, so Training offers the review and next week's plan now.
     var isReadyForEarlyReview: Bool {
         guard isCurrentWeek, planReport != nil, reviewReport == nil else { return false }
-        let workouts = days.compactMap(\.workout).filter { $0.workoutType != .rest }
-        return !workouts.isEmpty && workouts.allSatisfy { $0.completed == true }
+        let workouts = days.flatMap(\.workouts).filter { $0.workoutType != .rest }
+        return !workouts.isEmpty && workouts.allSatisfy { $0.completed == true || $0.isSkipped(.main) }
     }
 }
 
@@ -240,8 +242,7 @@ nonisolated enum TrainingWeekBuilder {
                 planTargetMinutes(planReport)
             } else {
                 days.reduce(0) { sum, day in
-                    guard let w = day.workout, w.workoutType.isRun else { return sum }
-                    return sum + w.targetDurationMinutes
+                    sum + day.workouts.filter(\.workoutType.isRun).reduce(0) { $0 + $1.targetDurationMinutes }
                 }
             }
 
@@ -290,7 +291,7 @@ nonisolated enum TrainingWeekBuilder {
     /// `getPlanTargetMinutes`
     static func planTargetMinutes(_ report: WeeklyReport) -> Double {
         if let target = report.analysis.nextWeekTargetMinutes, target > 0 { return target }
-        return report.analysis.plan.filter(\.workoutType.isRun).reduce(0) { $0 + $1.targetDurationMinutes }
+        return report.analysis.plan.withSecondRuns.filter(\.workoutType.isRun).reduce(0) { $0 + $1.targetDurationMinutes }
     }
 
     // MARK: Date math on YYYY-MM-DD (UTC noon, like the web)

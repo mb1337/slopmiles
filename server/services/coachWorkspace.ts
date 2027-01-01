@@ -26,6 +26,7 @@ import type {
   ProposedRunCorrectionRemoval,
   ProposedRunNoteRemoval,
   ProposedWorkoutChange,
+  ProposedSecondRun,
   ProposedWorkoutPatch,
   RaceEvent,
   RaceUpdateSummary,
@@ -43,8 +44,10 @@ import type {
   VdotRecord,
   WorkoutCourse,
   WorkoutStep,
+  WorkoutPart,
   WorkoutType,
 } from '../../shared/types.js';
+import { allWorkouts, asSecondRun, canHaveSecondRun, dayWorkouts } from '../../shared/doubles.js';
 import {
   applyRunCorrections,
   buildRunCorrectionChangeSummary,
@@ -91,7 +94,9 @@ import {
   isCompletableWorkout,
   isRunWorkoutType,
   isValidIsoDate,
+  isPartSkipped,
   isWorkoutCompleted,
+  skippableParts,
   normalizeStrengthAddon,
   resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils.js';
@@ -243,6 +248,7 @@ ${
     : '     The athlete has saved no measured courses, so leave \`course\` out.'
 }
      A run has at most one of \`track\`, \`course\` and \`treadmill\`.
+   - A day with a run can have a second one, in its entry's \`secondRun\`: an object with a \`title\`, a run's \`workoutType\`, \`targetDurationMinutes\` and \`targetDistanceKm\`, the same optional fields as any run, and its text in \`details\` instead of a workout file. The day's own workout is the main one, and the second is usually easy and later that day. Only plan second runs when the athlete asks for them, or their notes, profile or training show they run twice a day. Otherwise put the volume into single runs. Weekly volume counts both. To drop one, remove \`secondRun\`.
    - Give every run with distinct parts (intervals, tempo, hills, strides, races, progression runs) a \`structure\`, so the app can compare each part with what was run. Leave it out of steady runs. It must describe the same session as the workout file, and its parts must add up to \`targetDurationMinutes\`.
      Example with \`track: true\`: \`{ "warmup": { "seconds": 900 }, "blocks": [{ "repeat": 4, "steps": [{ "purpose": "work", "meters": 1200, "time": "4:48-4:54", "split": 400 }, { "purpose": "recovery", "seconds": 180 }], "optional": { "repeat": 1, "if": "you feel good and rep 4 was on time" } }], "cooldown": { "seconds": 600 } }\`
      Each step takes \`seconds\` or \`meters\`, not both. \`purpose\` is \`work\` or \`recovery\`. Use several blocks when the sets differ. A race is one \`work\` step of the race distance, with the warm-up and cool-down around it by time.
@@ -426,6 +432,8 @@ interface WorkspaceScheduleEntry {
   readOnly?: boolean;
   status?: 'completed' | 'past' | 'editable';
   strengthCompleted?: boolean;
+  /** What the athlete decided not to do. Shown to the coach, ignored when its edits are read back. */
+  skipped?: WorkoutPart[];
   /** In the order they were run. */
   matchedRunIds?: string[];
   /** Set by the athlete in the app. Shown to the coach, ignored when its edits are read back. */
@@ -447,6 +455,17 @@ interface WorkspaceScheduleEntry {
   stepResults?: string[];
   rationale?: string;
   workoutFile?: string;
+  secondRun?: WorkspaceSecondRun;
+}
+
+/** The day's second run, all in the entry, without a workout file. */
+interface WorkspaceSecondRun
+  extends Omit<
+    WorkspaceScheduleEntry,
+    'date' | 'dayOfWeek' | 'readOnly' | 'status' | 'strengthCompleted' | 'strengthStructure' | 'workoutFile' | 'secondRun'
+  > {
+  details?: string;
+  completed?: true;
 }
 
 interface WorkspaceRaceEntry {
@@ -834,14 +853,16 @@ function buildContextReports(reports: WeeklyReportRecord[], timezone?: string) {
           })),
         }
       : {}),
-    planSummary: r.analysis.plan.map((w) => ({
+    planSummary: r.analysis.plan.flatMap(dayWorkouts).map((w, i, all) => ({
       date: w.date,
+      ...(all[i - 1]?.secondRun === w ? { isSecondRun: true } : {}),
       dayOfWeek: w.dayOfWeek,
       title: w.title,
       workoutType: w.workoutType,
       targetDurationMinutes: w.targetDurationMinutes,
       ...(isCompletableWorkout(w) ? { completed: Boolean(w.completed) } : {}),
       ...(hasSeparateStrengthAddon(w) ? { strengthCompleted: Boolean(w.strengthCompleted) } : {}),
+      ...skippedEntry(w),
       ...(w.matchedRun ? { matchedRunIds: getSessionRuns(w).map((run) => run.runId) } : {}),
     })),
   }));
@@ -1243,6 +1264,15 @@ function buildWorkoutChangeSummary(prev: PlannedWorkout, next: PlannedWorkout): 
           : `moved off ${place(prev)}`
     );
   }
+  const [before, after] = [prev.secondRun, next.secondRun];
+  if (after && !before) parts.push(`second run added: ${after.title}, ${after.targetDurationMinutes}m`);
+  else if (before && !after) parts.push(`second run removed: ${before.title}`);
+  else if (before && after) {
+    const change = buildWorkoutChangeSummary(before, after);
+    if (workoutPatchesDiffer(workoutToComparablePatch(before), workoutToComparablePatch(after))) {
+      parts.push(`second run: ${change}`);
+    }
+  }
   if (parts.length > 0) return parts.join(' · ');
   if ((prev.strengthAddon ?? '') !== (next.strengthAddon ?? '')) return 'Updated strength add-on';
   if (!strengthStructuresEqual(prev.strengthStructure, next.strengthStructure)) {
@@ -1273,6 +1303,42 @@ export function workoutToComparablePatch(w: PlannedWorkout): ProposedWorkoutPatc
     strengthAddon: normalizeStrengthAddon(w.strengthAddon) ?? '',
     ...(w.strengthStructure ? { strengthStructure: w.strengthStructure } : {}),
     rationale: normalizeTextField(w.rationale),
+    ...(w.secondRun ? { secondRun: toProposedSecondRun(w.secondRun) } : {}),
+  };
+}
+
+function toProposedSecondRun(run: PlannedWorkout): ProposedSecondRun {
+  const { strengthAddon: _addon, strengthStructure: _structure, secondRun: _second, ...patch } = workoutToComparablePatch(run);
+  return patch;
+}
+
+/** The day with the second run that the coach wants on it, or without. One that's done stays as it is. */
+export function withSecondRunPatch(
+  day: PlannedWorkout,
+  patch: ProposedSecondRun | undefined,
+  existing: PlannedWorkout | undefined
+): PlannedWorkout {
+  const { secondRun: _second, ...alone } = day;
+  const canHave = canHaveSecondRun(day);
+  if (existing?.completed) return canHave ? { ...alone, secondRun: existing } : existing;
+  if (!patch || !canHave) return alone;
+  const isSame = existing?.title === patch.title && existing.workoutType === patch.workoutType;
+  return {
+    ...alone,
+    secondRun: asSecondRun(
+      {
+        ...patch,
+        id: existing?.id ?? crypto.randomUUID(),
+        date: day.date,
+        dayOfWeek: day.dayOfWeek,
+        completed: false,
+        ...(existing?.scheduledTimeCustomized ? { scheduledTime: existing.scheduledTime, scheduledTimeCustomized: true } : {}),
+        ...(existing?.athleteNotes ? { athleteNotes: existing.athleteNotes } : {}),
+        // The skip was of this workout, not of what the coach puts in its place.
+        ...(isSame && existing.skipped ? { skipped: existing.skipped } : {}),
+      },
+      day
+    ),
   };
 }
 
@@ -1292,7 +1358,13 @@ export function workoutPatchesDiffer(a: ProposedWorkoutPatch, b: ProposedWorkout
     (normalizeStrengthAddon(a.strengthAddon) ?? '') !==
       (normalizeStrengthAddon(b.strengthAddon) ?? '') ||
     !strengthStructuresEqual(a.strengthStructure, b.strengthStructure) ||
-    normalizeTextField(a.rationale) !== normalizeTextField(b.rationale)
+    normalizeTextField(a.rationale) !== normalizeTextField(b.rationale) ||
+    Boolean(a.secondRun) !== Boolean(b.secondRun) ||
+    Boolean(
+      a.secondRun &&
+        b.secondRun &&
+        workoutPatchesDiffer({ ...a.secondRun, strengthAddon: '' }, { ...b.secondRun, strengthAddon: '' })
+    )
   );
 }
 
@@ -1313,12 +1385,16 @@ function buildPreservedValidation(
   const removedIds = new Set(courses.filter((c) => 'removed' in c).map((c) => c.id));
   const preservedUnmeasured: Record<string, { place: string; structure: CoachStructure }> = {};
   const preservedCourses: Record<string, string> = {};
-  for (const workout of workouts) {
+  const keyed = [...workouts].flatMap((day) => [
+    { key: day.date, workout: day },
+    ...(day.secondRun ? [{ key: `${day.date}#2`, workout: day.secondRun }] : []),
+  ]);
+  for (const { key, workout } of keyed) {
     if (workout.course && removedIds.has(workout.course.id)) {
-      preservedCourses[workout.date] = workout.course.id;
+      preservedCourses[key] = workout.course.id;
     }
     if (workout.structure && hasUnmeasuredSteps(workout)) {
-      preservedUnmeasured[workout.date] = {
+      preservedUnmeasured[key] = {
         place: `${Boolean(workout.treadmill)}|${Boolean(workout.track)}|${workout.course?.id ?? ''}`,
         structure: toCoachStructure(workout.structure, units, workout),
       };
@@ -1334,7 +1410,7 @@ function collectCourses(
   const known = new Map<string, KnownCourse>(
     (courses ?? []).filter((course) => !course.track).map((course) => [course.id, course])
   );
-  for (const { course } of workouts) {
+  for (const { course } of allWorkouts([...workouts])) {
     if (course && !known.has(course.id)) known.set(course.id, { ...course, removed: true });
   }
   return [...known.values()];
@@ -1483,6 +1559,60 @@ function parseRunFields(
   };
 }
 
+const SECOND_RUN_TYPES = VALID_WORKOUT_TYPES.filter(isRunWorkoutType);
+
+/** A day's second run as it's in the coach's schedule files. */
+function secondRunEntry(
+  day: PlannedWorkout,
+  units: UnitPreference,
+  stepResults?: StepResults | null
+): Pick<WorkspaceScheduleEntry, 'secondRun'> {
+  const run = day.secondRun;
+  if (!run) return {};
+  return {
+    secondRun: {
+      ...getAthletePlanFields(run),
+      ...(run.completed ? { completed: true as const } : {}),
+      ...(run.matchedRun ? { matchedRunIds: getSessionRuns(run).map(({ runId }) => runId) } : {}),
+      title: run.title,
+      workoutType: run.workoutType,
+      targetDurationMinutes: run.targetDurationMinutes,
+      targetDistanceKm: run.targetDistanceKm,
+      targetPaceDescription: run.targetPaceDescription,
+      targetHrZone: run.targetHrZone,
+      ...runFields(run, units),
+      ...stepResultsEntry(run, stepResults),
+      details: run.details,
+      rationale: run.rationale,
+    },
+  };
+}
+
+/** Reads the second run of an entry. Undefined when there's none, or nothing that can be planned. */
+function parseSecondRun(
+  entry: Partial<WorkspaceScheduleEntry>,
+  units: UnitPreference,
+  courses: KnownCourse[],
+  existing?: PlannedWorkout
+): ProposedSecondRun | undefined {
+  const raw = entry.secondRun;
+  if (!raw || typeof raw !== 'object' || typeof raw.title !== 'string' || !raw.title.trim()) return undefined;
+  const text = (value: unknown) => (typeof value === 'string' ? normalizeTextField(value) : '');
+  const workoutType = SECOND_RUN_TYPES.includes(raw.workoutType) ? raw.workoutType : 'easy';
+  const fields = parseRunFields(raw, workoutType, units, courses, existing);
+  return {
+    title: text(raw.title),
+    workoutType,
+    targetDistanceKm: fields.treadmill ? 0 : Math.max(0, Math.round((Number(raw.targetDistanceKm) || 0) * 10) / 10),
+    targetDurationMinutes: Math.max(0, Math.round(Number(raw.targetDurationMinutes) || 0)),
+    targetPaceDescription: text(raw.targetPaceDescription),
+    targetHrZone: text(raw.targetHrZone),
+    details: text(raw.details),
+    ...fields,
+    rationale: text(raw.rationale),
+  };
+}
+
 export interface ChatWorkspaceChanges {
   workouts: ProposedWorkoutChange[];
   racesAdded: ProposedRaceAddition[];
@@ -1510,18 +1640,25 @@ export interface ChatWorkspaceChanges {
 }
 
 const athletePlanFieldsGuidance =
-  '`scheduledTime` (planned local start, often just their usual time for that weekday) and `athleteNotes` (what the athlete wrote about that workout) are read-only, and any edits to them are ignored. Use them for timing and recovery. The athlete changes both in the app.';
+  '`scheduledTime` (planned local start, often just their usual time for that weekday) and `athleteNotes` (what the athlete wrote about that workout) are read-only, and so is `skipped`: the parts of the day the athlete called off on purpose (`main` is the workout itself). Any edits to them are ignored. Use them for timing and recovery. The athlete changes both in the app.';
 
 /** The parts of a planned workout that only the athlete sets. */
+/** What of the day the athlete called off: a confirmed skip, unlike a workout that's only missing. */
+function skippedEntry(workout: PlannedWorkout): Pick<WorkspaceScheduleEntry, 'skipped'> {
+  const skipped = skippableParts(workout).filter((part) => isPartSkipped(workout, part));
+  return skipped.length > 0 ? { skipped } : {};
+}
+
 function getAthletePlanFields(
   workout: PlannedWorkout,
   defaultWorkoutTimes?: DefaultWorkoutTimes
-): Pick<WorkspaceScheduleEntry, 'scheduledTime' | 'athleteNotes'> {
+): Pick<WorkspaceScheduleEntry, 'scheduledTime' | 'athleteNotes' | 'skipped'> {
   const scheduledTime = resolveWorkoutScheduledTime(workout, defaultWorkoutTimes);
   const athleteNotes = workout.athleteNotes?.trim();
   return {
     ...(scheduledTime ? { scheduledTime } : {}),
     ...(athleteNotes ? { athleteNotes } : {}),
+    ...skippedEntry(workout),
   };
 }
 
@@ -1701,6 +1838,7 @@ export function createChatWorkspace(params: {
             w.workoutType,
             roundTrippedMd.strengthAddon
           ).strengthStructure,
+          secondRun: parseSecondRun(secondRunEntry(w, params.athlete.units), params.athlete.units, knownCourses, w.secondRun),
         };
         editableByDate.set(w.date, { original: w, baselinePatch });
         const relFile = `workouts/${w.date}.md`;
@@ -1721,6 +1859,7 @@ export function createChatWorkspace(params: {
           ...runFields(w, params.athlete.units),
           ...strengthFields(w),
           rationale: w.rationale,
+          ...secondRunEntry(w, params.athlete.units),
           workoutFile: relFile,
         };
       }
@@ -1742,6 +1881,7 @@ export function createChatWorkspace(params: {
         ...strengthFields(w),
         ...stepResultsEntry(w, params.stepResults),
         rationale: w.rationale,
+        ...secondRunEntry(w, params.athlete.units, params.stepResults),
       };
     });
 
@@ -2022,18 +2162,23 @@ ${knownCourses.length > 0 ? coursesFileGuidance : ''}${tracksFileGuidance}- \`ru
               ...nextStrengthFields,
               rationale:
                 typeof entry.rationale === 'string' ? normalizeTextField(entry.rationale) : '',
+              secondRun: canHaveSecondRun({ workoutType: nextType })
+                ? parseSecondRun(entry, params.athlete.units, knownCourses, original.secondRun)
+                : undefined,
             };
 
             if (workoutPatchesDiffer(baselinePatch, nextPatch)) {
-              const nextWorkout: PlannedWorkout = {
+              const { secondRun: nextSecondRun, ...nextFields } = nextPatch;
+              const changed: PlannedWorkout = {
                 ...original,
-                ...nextPatch,
+                ...nextFields,
                 structure: nextPatch.structure,
                 treadmill: nextPatch.treadmill,
                 track: nextPatch.track,
                 course: nextPatch.course,
                 strengthStructure: nextPatch.strengthStructure,
               };
+              const nextWorkout = withSecondRunPatch(changed, nextSecondRun, original.secondRun);
               workouts.push({
                 date: original.date,
                 dayOfWeek: original.dayOfWeek,
@@ -2703,10 +2848,11 @@ export function createWeeklyReviewWorkspace(params: {
     fs.writeFileSync(
       path.join(dir, 'previous_plan.json'),
       JSON.stringify(
-        previousPlanWorkouts.map((w) => {
+        previousPlanWorkouts.flatMap(dayWorkouts).map((w, i, all) => {
           const sessionRuns = getSessionRuns(w);
           return {
             date: w.date,
+            ...(all[i - 1]?.secondRun === w ? { isSecondRun: true } : {}),
             dayOfWeek: w.dayOfWeek,
             title: w.title,
             workoutType: w.workoutType,
@@ -2815,6 +2961,7 @@ export function createWeeklyReviewWorkspace(params: {
         ...runFields(existing, params.athlete.units),
         ...strengthFields(existing),
         rationale: existing.rationale,
+        ...secondRunEntry(existing, params.athlete.units),
         workoutFile: `workouts/${d.date}.md`,
       };
     }
@@ -2945,7 +3092,7 @@ export function createWeeklyReviewWorkspace(params: {
   const timestampsNote =
     'Timestamps: All dates and times in this workspace (`tools/runs.mjs`, `context/runs.json`, plans, notes) are already normalized to local time — do not convert from UTC.';
   const planDateSet = new Set(planDates.map(({ date }) => date));
-  const replacedWorkouts = handBuiltWorkouts
+  const replacedWorkouts = allWorkouts(handBuiltWorkouts)
     .filter((w) => planDateSet.has(w.date) && w.workoutType !== 'rest')
     .sort((a, b) => a.date.localeCompare(b.date));
   const ownTrainingGuidance = [
@@ -2973,7 +3120,7 @@ export function createWeeklyReviewWorkspace(params: {
 - Follow \`coachingPhilosophy\` for tone and training design. Respect constraints, races and Field Notes. Use recent sustainable running to choose any preferences left blank.
 - ${strengthRule}
 - Check that the scheduled sessions, running totals and written recommendations agree. Match plans to runs by date. Each historical report pairs a review with targets for the following plan.`;
-  const planContextFiles = `${!isInitialAssessmentMode && params.activeRoadmap ? '- `roadmap.json` — the active **Macrocycle Roadmap** (current phase guidance and weekly volume targets)\n' : ''}${previousPlanWorkouts.length > 0 ? '- `previous_plan.json` — the planned workouts for the week you are reviewing (with completion status, matched runs, and athlete notes). A workout recorded as several runs, such as a warmup, race and cooldown, lists them in order in `matchedRuns`; compare its targets with `sessionTotals`, which adds them up. Judge a structured workout by `stepResults`, what was run for each planned step, rather than its overall pace\n' : ''}`;
+  const planContextFiles = `${!isInitialAssessmentMode && params.activeRoadmap ? '- `roadmap.json` — the active **Macrocycle Roadmap** (current phase guidance and weekly volume targets)\n' : ''}${previousPlanWorkouts.length > 0 ? '- `previous_plan.json` — the planned workouts for the week you are reviewing (with completion status, matched runs, and athlete notes). A day with two runs has an entry for each, the later one with `isSecondRun`. `skipped` is what the athlete called off on purpose. A workout recorded as several runs, such as a warmup, race and cooldown, lists them in order in `matchedRuns`; compare its targets with `sessionTotals`, which adds them up. Judge a structured workout by `stepResults`, what was run for each planned step, rather than its overall pace\n' : ''}`;
   let instructions: string;
 
   if (amendment) {
@@ -3240,7 +3387,7 @@ ${planGuidance}
           !existingWorkout?.completed &&
           existingWorkout?.completionSource === 'manual');
 
-      return {
+      const planned: PlannedWorkout = {
         id: existingWorkout?.id ?? crypto.randomUUID(),
         dayOfWeek: day.dayOfWeek,
         date: day.date,
@@ -3292,14 +3439,26 @@ ${planGuidance}
         ...(existingWorkout?.athleteNotes !== undefined
           ? { athleteNotes: existingWorkout.athleteNotes }
           : {}),
+        // The skip was of this workout, not of what the coach puts in its place.
+        ...(existingWorkout?.skipped &&
+        existingWorkout.workoutType === workoutType &&
+        existingWorkout.title === entry.title.trim()
+          ? { skipped: existingWorkout.skipped }
+          : {}),
       };
+      return withSecondRunPatch(
+        planned,
+        parseSecondRun(entry, params.athlete.units, knownCourses, existingWorkout?.secondRun),
+        existingWorkout?.secondRun
+      );
     });
 
-    const computedRunMinutes = plan
+    const workouts = allWorkouts(plan);
+    const computedRunMinutes = workouts
       .filter((p) => !['rest', 'cross', 'strength'].includes(p.workoutType))
       .reduce((acc, p) => acc + p.targetDurationMinutes, 0);
     const computedDistKm =
-      Math.round(plan.reduce((acc, p) => acc + p.targetDistanceKm, 0) * 10) / 10;
+      Math.round(workouts.reduce((acc, p) => acc + p.targetDistanceKm, 0) * 10) / 10;
 
     const roadmapDraft = isInitialAssessmentMode
       ? parseRoadmapFile(path.join(dir, 'output', 'roadmap.json'), params.races)

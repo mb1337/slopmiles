@@ -113,6 +113,7 @@ import {
 } from './db.js';
 import { saveHandBuiltWorkouts } from './services/coachTakeover.js';
 import { assertCoachEnabled, CoachOffError } from './services/coachSwitch.js';
+import { findWorkout } from '../shared/doubles.js';
 import { resolveDefaultChatSession } from '../shared/chatSessions.js';
 import { API_VERSION, MIN_SUPPORTED_API_VERSION } from '../shared/apiVersion.js';
 import {
@@ -1268,7 +1269,7 @@ app.delete('/api/roadmaps/:id', (req, res) => {
 // How hard a workout's matched runs were compared with its plan
 app.get('/api/reports/:reportId/workouts/:workoutId/effort', async (req, res) => {
   const report = getWeeklyReportById(req.params.reportId);
-  const workout = report?.analysis.plan.find((w) => w.id === req.params.workoutId);
+  const workout = report && findWorkout(report.analysis.plan, req.params.workoutId);
   if (!report || !workout) {
     res.status(404).json({ error: 'Report or workout not found' });
     return;

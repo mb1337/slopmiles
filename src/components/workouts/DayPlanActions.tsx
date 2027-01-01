@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ArrowLeftRight, Bookmark, CalendarX, Download, Dumbbell, Pencil, Plus, Shuffle } from 'lucide-react';
+import { canHaveSecondRun } from '../../../shared/doubles';
 import type { PlanDayChange } from '../../../shared/planEditing';
 import type { TrainingDay } from '../../../shared/trainingWeeks';
 import type { UnitPreference, WorkoutTemplate } from '../../../shared/types';
@@ -13,8 +14,14 @@ import { errorText, QUIET_BUTTON_CLASS } from './WorkoutDialog';
 import { WorkoutEditorDialog } from './WorkoutEditorDialog';
 
 type Open =
-  | { kind: 'pick' | 'move' }
-  | { kind: 'edit'; workout: WorkoutTemplate | null; editing?: string; isAddedStrength?: boolean };
+  | { kind: 'pick' | 'move'; isSecondRun?: boolean }
+  | {
+      kind: 'edit';
+      workout: WorkoutTemplate | null;
+      editing?: string;
+      isAddedStrength?: boolean;
+      isSecondRun?: boolean;
+    };
 
 /** Plans a day by hand: adds, changes, moves and clears its workout. */
 export function DayPlanActions(props: {
@@ -28,8 +35,12 @@ export function DayPlanActions(props: {
   const [open, setOpen] = useState<Open | null>(null);
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
   const { day, onChangePlan } = props;
-  if (!canPlanDay(day)) return null;
   const planned = plannedWorkout(day);
+  const second = planned?.secondRun;
+  // The first may be done already, and the second still to plan.
+  const canPlanSecond = !day.isPast && planned !== null && canHaveSecondRun(planned) && !second?.completed;
+  const canPlanFirst = canPlanDay(day);
+  if (!canPlanFirst && !canPlanSecond) return null;
   const workout = planned && plannedWorkoutTemplate(planned);
   const strength = planned && strengthAddonTemplate(planned);
 
@@ -45,11 +56,40 @@ export function DayPlanActions(props: {
   return (
     <div>
       <div className="-ml-2.5 flex flex-wrap">
-        <button type="button" onClick={() => show({ kind: 'pick' })} className={QUIET_BUTTON_CLASS}>
-          {planned ? <Shuffle aria-hidden="true" className="h-3.5 w-3.5" /> : <Plus aria-hidden="true" className="h-3.5 w-3.5" />}
-          {planned ? 'Add or swap' : 'Add workout'}
-        </button>
-        {workout && (
+        {canPlanFirst && (
+          <button type="button" onClick={() => show({ kind: 'pick' })} className={QUIET_BUTTON_CLASS}>
+            {planned ? <Shuffle aria-hidden="true" className="h-3.5 w-3.5" /> : <Plus aria-hidden="true" className="h-3.5 w-3.5" />}
+            {planned ? 'Add or swap' : 'Add workout'}
+          </button>
+        )}
+        {canPlanSecond && (
+          <>
+            <button
+              type="button"
+              onClick={() =>
+                show(
+                  second
+                    ? { kind: 'edit', workout: plannedWorkoutTemplate(second), editing: second.id, isSecondRun: true }
+                    : { kind: 'pick', isSecondRun: true }
+                )
+              }
+              className={QUIET_BUTTON_CLASS}
+            >
+              {second ? <Pencil aria-hidden="true" className="h-3.5 w-3.5" /> : <Plus aria-hidden="true" className="h-3.5 w-3.5" />}
+              {second ? 'Edit second run' : 'Add second run'}
+            </button>
+            {second && (
+              <button
+                type="button"
+                onClick={() => change([{ date: day.date, secondRun: null }])}
+                className={QUIET_BUTTON_CLASS}
+              >
+                Remove second run
+              </button>
+            )}
+          </>
+        )}
+        {canPlanFirst && workout && (
           <button
             type="button"
             onClick={() => show({ kind: 'edit', workout, editing: planned.id })}
@@ -59,7 +99,7 @@ export function DayPlanActions(props: {
             Edit
           </button>
         )}
-        {strength && (
+        {canPlanFirst && strength && (
           <>
             <button
               type="button"
@@ -80,7 +120,7 @@ export function DayPlanActions(props: {
             )}
           </>
         )}
-        {planned && (
+        {canPlanFirst && planned && (
           <>
             <button type="button" onClick={() => show({ kind: 'move' })} className={QUIET_BUTTON_CLASS}>
               <ArrowLeftRight aria-hidden="true" className="h-3.5 w-3.5" />
@@ -168,16 +208,19 @@ function DayPlanDialogs({
     case 'pick':
       return (
         <PickWorkoutDialog
-          title={`Workout for ${day.dayOfWeek}`}
+          title={`${open.isSecondRun ? 'Second run' : 'Workout'} for ${day.dayOfWeek}`}
+          runsOnly={open.isSecondRun}
           note={
-            planned && planned.workoutType !== 'strength' && planned.workoutType !== 'rest'
+            !open.isSecondRun && planned && planned.workoutType !== 'strength' && planned.workoutType !== 'rest'
               ? `Another run replaces “${planned.title}”. Strength is added to it.`
               : undefined
           }
           library={library}
           units={units}
-          onPick={(workout) => onChangePlan([addToDay(workout, day.date)])}
-          onNew={() => setOpen({ kind: 'edit', workout: null })}
+          onPick={(workout) =>
+            onChangePlan([open.isSecondRun ? { date: day.date, secondRun: workout } : addToDay(workout, day.date)])
+          }
+          onNew={() => setOpen({ kind: 'edit', workout: null, isSecondRun: open.isSecondRun })}
           onClose={close}
         />
       );
@@ -200,9 +243,12 @@ function DayPlanDialogs({
           courses={library.courses}
           submitLabel={open.workout ? 'Save' : `Add to ${day.dayOfWeek}`}
           lockType={open.isAddedStrength === true}
+          runsOnly={open.isSecondRun}
           onSubmit={(workout) =>
             onChangePlan([
-              open.isAddedStrength && workout.workoutType === 'strength'
+              open.isSecondRun
+                ? { date: day.date, secondRun: workout, ...(open.editing ? { editing: open.editing } : {}) }
+                : open.isAddedStrength && workout.workoutType === 'strength'
                 ? { date: day.date, strength: workout }
                 : open.editing
                   ? { date: day.date, workout, editing: open.editing }

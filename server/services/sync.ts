@@ -4,6 +4,7 @@
  * Keeps the normalized `planned_workouts` table and legacy `weekly_reports` projections strictly in sync
  * so native local-first clients (iOS/iPadOS) and the Web UI share one coherent server state.
  */
+import { allWorkouts } from '../../shared/doubles.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
@@ -159,7 +160,14 @@ function isSameTraining(a: PlannedWorkout, b: PlannedWorkout): boolean {
   const training = (w: PlannedWorkout): unknown =>
     JSON.parse(
       JSON.stringify(
-        [w.date, w.workoutType, w.targetDurationMinutes, w.targetDistanceKm, w.structure, w.strengthStructure],
+        allWorkouts([w]).map((run) => [
+          run.date,
+          run.workoutType,
+          run.targetDurationMinutes,
+          run.targetDistanceKm,
+          run.structure,
+          run.strengthStructure,
+        ]),
         (_key, value: unknown) => (value === null ? undefined : value)
       )
     );
@@ -339,6 +347,15 @@ function completeWorkout(item: SyncPlannedWorkout): PlannedWorkout {
     targetHrZone: item.workout.targetHrZone ?? '',
     details: item.workout.details ?? '',
     rationale: item.workout.rationale ?? '',
+    ...(item.workout.secondRun
+      ? {
+          secondRun: completeWorkout({
+            ...item,
+            id: item.workout.secondRun.id,
+            workout: { ...item.workout.secondRun, secondRun: undefined },
+          }),
+        }
+      : {}),
   };
 }
 

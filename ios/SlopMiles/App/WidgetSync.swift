@@ -33,11 +33,11 @@ enum WidgetSnapshotBuilder {
             )
         }
 
-        let workouts: [WidgetSnapshot.Workout] = relevant.flatMap(\.days).compactMap { day in
-            guard day.date >= today, let workout = day.workout, workout.workoutType != .rest else { return nil }
+        let workouts: [WidgetSnapshot.Workout] = relevant.flatMap(\.days).filter { $0.date >= today }.flatMap(\.workoutsInOrder).compactMap { workout in
+            guard workout.workoutType != .rest, !workout.isSkipped(.main) else { return nil }
             return WidgetSnapshot.Workout(
                 id: workout.id,
-                date: day.date,
+                date: workout.date,
                 scheduledTime: workout.resolvedScheduledTime(defaults: defaultTimes),
                 title: workout.title,
                 workoutType: workout.workoutType.rawValue,

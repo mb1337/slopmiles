@@ -17,6 +17,7 @@ import { parseCourseFields } from '../shared/courses.js';
 import { isDataSourceMode, isHealthDataSource } from '../shared/dataSources.js';
 import { isThemeColorId } from '../shared/pwaIcons.js';
 import { parsePlanDayChanges, PlanEditError } from '../shared/planEditing.js';
+import { findWorkout } from '../shared/doubles.js';
 import { parseFinishTime } from '../shared/races.js';
 import {
   buildManualRunCorrection,
@@ -839,24 +840,35 @@ export function trainingRoutes(host: TrainingHost): TrainingRoute[] {
 
   // Toggle workout / strength completion / notes / scheduled time
   patch('/api/reports/:reportId/workouts/:workoutId', ({ params, body: raw }) => {
-    const { completed, strengthCompleted, athleteNotes, scheduledTime } = fields(raw);
+    const { completed, strengthCompleted, athleteNotes, scheduledTime, skip: rawSkip } = fields(raw);
+    const skip = Object.fromEntries(
+      Object.entries(rawSkip && typeof rawSkip === 'object' ? rawSkip : {}).filter(
+        ([part, value]) => ['main', 'strength', 'warmup', 'cooldown'].includes(part) && typeof value === 'boolean'
+      )
+    );
     const change = {
       ...(typeof completed === 'boolean' ? { completed } : {}),
       ...(typeof strengthCompleted === 'boolean' ? { strengthCompleted } : {}),
       ...(typeof athleteNotes === 'string' ? { athleteNotes } : {}),
       ...(scheduledTime === null || typeof scheduledTime === 'string' ? { scheduledTime } : {}),
+      ...(Object.keys(skip).length > 0 ? { skip } : {}),
     };
     if (Object.keys(change).length === 0) {
-      throw bad('Provide completed, strengthCompleted, athleteNotes, or scheduledTime.');
+      throw bad('Provide completed, strengthCompleted, athleteNotes, scheduledTime, or skip.');
     }
     const report = checked(() => updateWorkoutCompletion(params.reportId, params.workoutId, change));
+    // A skipped workout leaves its runs to the day's others, and planned again it gets them back.
+    if (report && Object.keys(skip).length > 0) {
+      syncMatchedRunsToReports({ dataSource: getDataSource(), timezone: getScheduleConfig().timezone });
+      return { body: { report: required(getWeeklyReportById(params.reportId), 'Report or workout not found') } };
+    }
     return { body: { report: required(report, 'Report or workout not found') } };
   });
 
   // A structured workout's planned steps next to what was run for each
   get('/api/reports/:reportId/workouts/:workoutId/comparison', ({ params }) => {
     const report = getWeeklyReportById(params.reportId);
-    const workout = report?.analysis.plan.find((w) => w.id === params.workoutId);
+    const workout = report && findWorkout(report.analysis.plan, params.workoutId);
     if (!report || !workout) throw missing('Report or workout not found');
     const body: WorkoutComparisonResponse = {
       comparison: compareWorkout(workout, report.dataSource),

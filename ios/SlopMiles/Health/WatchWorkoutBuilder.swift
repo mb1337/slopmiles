@@ -40,19 +40,19 @@ nonisolated enum WatchWorkoutBuilder {
         defaultTimes: [String: String]?
     ) -> WatchSchedule {
         var schedule = WatchSchedule(today: today)
-        for day in weeks.flatMap(\.days).sorted(by: { $0.date < $1.date }) {
-            guard let workout = day.workout else { continue }
+        let days = weeks.flatMap(\.days).sorted { $0.date < $1.date }
+        for (day, workout) in days.flatMap({ day in day.workoutsInOrder.map { (day, $0) } }) {
             if let primary = watchWorkout(for: workout, units: units, defaultTimes: defaultTimes) {
                 if workout.completed == true {
                     schedule.completed.insert(primary.plan.id)
-                } else if day.date >= today {
+                } else if day.date >= today, !workout.isSkipped(.main) {
                     schedule.upcoming.append(primary)
                 }
             }
             if let addon = strengthAddonWatchWorkout(for: workout, defaultTimes: defaultTimes) {
                 if workout.strengthCompleted == true {
                     schedule.completed.insert(addon.plan.id)
-                } else if day.date >= today {
+                } else if day.date >= today, !workout.isSkipped(.strength) {
                     schedule.upcoming.append(addon)
                 }
             }

@@ -407,9 +407,11 @@ nonisolated extension APIClient {
         var strengthCompleted: Bool?
         var athleteNotes: String?
         var scheduledTime: TimeChange?
+        /// Parts to skip, or to plan again. Older servers don't know it.
+        var skip: [WorkoutPart: Bool]?
 
         private enum CodingKeys: String, CodingKey {
-            case completed, strengthCompleted, athleteNotes, scheduledTime
+            case completed, strengthCompleted, athleteNotes, scheduledTime, skip
         }
 
         func encode(to encoder: any Encoder) throws {
@@ -417,6 +419,10 @@ nonisolated extension APIClient {
             try container.encodeIfPresent(completed, forKey: .completed)
             try container.encodeIfPresent(strengthCompleted, forKey: .strengthCompleted)
             try container.encodeIfPresent(athleteNotes, forKey: .athleteNotes)
+            // By name, or it would be sent as a list.
+            try container.encodeIfPresent(
+                skip.map { Dictionary(uniqueKeysWithValues: $0.map { ($0.key.rawValue, $0.value) }) }, forKey: .skip
+            )
             switch scheduledTime {
             case .set(let time): try container.encode(time, forKey: .scheduledTime)
             case .reset: try container.encodeNil(forKey: .scheduledTime)

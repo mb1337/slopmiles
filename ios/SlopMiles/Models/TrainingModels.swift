@@ -221,7 +221,12 @@ nonisolated struct PlannedWorkout: Codable, Sendable, Hashable, Identifiable {
     var strengthCompletionSource: String?
     /// The Health workout that completed this day's strength (the strength day or its add-on).
     var matchedStrength: MatchedHealthStrength?
+    /// The parts the athlete decided not to do. Read it with `isSkipped(_:)`. Plain text, so a part from a newer
+    /// server doesn't lose the workout.
+    var skipped: [String]?
     var athleteNotes: String?
+    /// A second run that day. Read it with `second`.
+    var secondRun: SecondRun?
 
     var isTreadmill: Bool { treadmill == true }
 

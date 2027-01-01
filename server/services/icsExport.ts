@@ -1,3 +1,4 @@
+import { allWorkouts } from '../../shared/doubles.js';
 import { workoutPlaceLabel } from '../../shared/courses.js';
 import { formatDistance } from '../../shared/format.js';
 import type { DefaultWorkoutTimes, UnitPreference, WeeklyReportRecord } from '../../shared/types.js';
@@ -31,7 +32,7 @@ export function buildIcsForReport(
     'CALSCALE:GREGORIAN',
   ];
 
-  for (const w of report.analysis.plan) {
+  for (const w of allWorkouts(report.analysis.plan)) {
     const dateCompact = w.date.replace(/-/g, '');
     const nextDay = new Date(`${w.date}T00:00:00Z`);
     nextDay.setUTCDate(nextDay.getUTCDate() + 1);

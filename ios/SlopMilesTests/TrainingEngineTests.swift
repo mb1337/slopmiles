@@ -150,6 +150,31 @@ struct LocalDatabaseTests {
         #expect(try await store.createCourse(course(400, splits: [200])).map(\.name) == ["River path"])
     }
 
+    /// The same rule as `splitRunsBetweenWorkouts` in shared/workoutSession.ts.
+    @Test func sharesADaysRunsOutBetweenItsWorkouts() throws {
+        func run(_ id: String, minutes: Double) throws -> SyncedRun {
+            try JSONDecoder().decode(SyncedRun.self, from: Data("""
+            {"id":"\(id)","name":"\(id)","sportType":"Run","startDate":"2026-12-12T15:00:00Z","distanceMeters":5000,
+             "movingTimeSeconds":\(minutes * 60),"elapsedTimeSeconds":\(minutes * 60),"totalElevationGainMeters":0,
+             "averageSpeedMps":3,"source":"apple_health"}
+            """.utf8))
+        }
+        func planned(_ minutes: Double, at time: String) throws -> PlannedWorkout {
+            try JSONDecoder().decode(PlannedWorkout.self, from: Data("""
+            {"id":"\(time)","dayOfWeek":"Saturday","date":"2026-12-12","title":"Run","workoutType":"easy","scheduledTime":"\(time)",
+             "targetDistanceKm":0,"targetDurationMinutes":\(minutes)}
+            """.utf8))
+        }
+        func split(_ runs: [SyncedRun], _ workouts: [PlannedWorkout]) -> [[String]] {
+            DayRunSharing.split(runs, between: workouts).map { $0.map(\.id) }
+        }
+        let (long, short) = (try planned(60, at: "17:00"), try planned(25, at: "07:00"))
+        let (first, second, third) = (try run("a", minutes: 26), try run("b", minutes: 15), try run("c", minutes: 46))
+        #expect(split([first, second, third], [long, short]) == [["b", "c"], ["a"]])
+        #expect(split([try run("only", minutes: 58)], [long, short]) == [["only"], []])
+        #expect(split([try run("only", minutes: 24)], [long, short]) == [[], ["only"]])
+    }
+
     @Test func storesPlansMatchesHealthRunsAndComputesFitness() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = makeStore()
@@ -206,6 +231,43 @@ struct LocalDatabaseTests {
         let todayPlan = try #require(afterReports.flatMap(\.analysis.plan).first { $0.date == today })
         #expect(todayPlan.completed == true)
         #expect(todayPlan.matchedRun?.runId == "hk-run-1")
+
+        // Done can't be skipped. Tomorrow's can, which the widget passes over, and planned again.
+        func skip(_ workout: PlannedWorkout, _ isSkipped: Bool) async throws -> PlannedWorkout? {
+            try await client.updateWorkout(reportID: "", workoutID: workout.id, patch: .init(skip: [.main: isSkipped]))
+                .analysis.plan.first { $0.id == workout.id }
+        }
+        func nextOnWidget() -> String? {
+            WidgetDatabaseReader.readSummary(todayIso: today, weekStartIso: today, weekEndIso: today, folder: folder)?.nextWorkoutTitle
+        }
+        await #expect(throws: APIError.self) { try await skip(todayPlan, true) }
+        let tomorrowPlan = try #require(afterReports.flatMap(\.analysis.plan).first { $0.date == tomorrow })
+        #expect(try await skip(tomorrowPlan, true)?.isSkipped(.main) == true && nextOnWidget() == nil)
+        #expect(try await skip(tomorrowPlan, false)?.skipped == nil && nextOnWidget() == "Track 6x400")
+
+        // A second run once the first is done. It gets the evening's run, has its own results, and can be skipped alone.
+        let double = try await client.changePlanDays([PlanDayChange(
+            date: today, secondRun: .set(WorkoutTemplate(title: "Shakeout", workoutType: .recovery, targetDurationMinutes: 20))
+        )]).flatMap(\.analysis.plan).first { $0.date == today }
+        let shakeout = try #require(double?.second)
+        #expect(double?.completed == true && shakeout.completed != true && shakeout.scheduledTime == "17:00")
+        #expect(nextOnWidget() == "Shakeout")
+        let sent = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(double)) as? [String: Any])
+        #expect((sent["secondRun"] as? [String: Any])?["title"] as? String == "Shakeout")
+        func second(_ patch: APIClient.WorkoutPatch) async throws -> PlannedWorkout? {
+            try await client.updateWorkout(reportID: "", workoutID: shakeout.id, patch: patch).analysis.plan.first { $0.date == today }
+        }
+        let skipped = try await second(.init(skip: [.main: true]))
+        #expect(skipped?.second?.isSkipped(.main) == true && skipped?.skipped == nil && skipped?.completed == true)
+        #expect(try await second(.init(skip: [.main: false]))?.second?.skipped == nil)
+        #expect(try await second(.init(scheduledTime: .set("19:15")))?.second?.scheduledTime == "19:15")
+        #expect(try await second(.init(scheduledTime: .reset))?.second?.scheduledTime == "17:00")
+        // A change to the first keeps it, and it can go again.
+        #expect(try await client.changePlanDays([PlanDayChange(
+            date: today, strength: .set(WorkoutTemplate(title: "Core", workoutType: .strength))
+        )]).flatMap(\.analysis.plan).workout(id: shakeout.id)?.title == "Shakeout")
+        #expect(try await client.changePlanDays([PlanDayChange(date: today, strength: .remove)]).flatMap(\.analysis.plan).workout(id: shakeout.id) != nil)
+        #expect(try await client.changePlanDays([PlanDayChange(date: today, secondRun: .remove)]).flatMap(\.analysis.plan).workout(id: shakeout.id) == nil)
 
         let afterShoes = try await client.shoes()
         #expect(afterShoes.first?.loggedDistanceMeters == 6000)

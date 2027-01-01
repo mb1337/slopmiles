@@ -67,12 +67,14 @@ struct DayRow: View {
     }
 
     private var title: some View {
-        let isCrossedOff = day.workout?.isCrossedOff == true
-        let isDone = day.workout.map { $0.completed == true } ?? (!day.runs.isEmpty || !day.adHocStrength.isEmpty)
+        let workouts = day.workouts
+        let isCrossedOff = !workouts.isEmpty && workouts.allSatisfy(\.isCrossedOff)
+        let isSkipped = !workouts.isEmpty && workouts.allSatisfy { $0.isSkipped(.main) }
+        let isDone = !workouts.isEmpty ? workouts.allSatisfy { $0.completed == true } : (!day.runs.isEmpty || !day.adHocStrength.isEmpty)
         return HStack(spacing: 6) {
             Text(day.primaryTitle)
                 .bodyFont(15, weight: day.isEmpty ? .regular : .bold)
-                .foregroundStyle(day.isEmpty || day.isMissed || isCrossedOff ? SlopTheme.muted : SlopTheme.ink)
+                .foregroundStyle(day.isEmpty || day.isMissed || isCrossedOff || isSkipped ? SlopTheme.muted : SlopTheme.ink)
                 .strikethrough(isCrossedOff)
                 .lineLimit(isSelected && !isSplit || typeSize.isAccessibilitySize ? nil : 1)
                 .multilineTextAlignment(.leading)
@@ -115,8 +117,8 @@ struct DayRow: View {
 
     private var distance: String? {
         if !day.runs.isEmpty { return units.distance(meters: day.loggedDistanceMeters) }
-        guard let workout = day.workout, workout.targetDistanceKm > 0 else { return nil }
-        return "~\(units.distance(km: workout.targetDistanceKm))"
+        let planned = day.workouts.reduce(0) { $0 + $1.targetDistanceKm }
+        return planned > 0 ? "~\(units.distance(km: planned))" : nil
     }
 
     /// A run on a rest day is extra, not rest, so it takes the color of an unplanned one.
@@ -130,10 +132,16 @@ struct DayRow: View {
         let hasRuns = !day.runs.isEmpty
         var parts: [Text] = []
         if day.isMissed { parts.append(Text("Missed").bold().foregroundStyle(Hue.rose.strongText)) }
+        let skipped = day.workouts.count { $0.isSkipped(.main) }, done = day.workouts.count { $0.completed == true }
+        if skipped > 0 {
+            parts.append(skipped == day.workouts.count ? Text("Skipped").bold() : Text("1 skipped"))
+        } else if done == 1, day.workouts.count == 2 {
+            parts.append(Text("1 of 2 done"))
+        }
         if let type = workout?.workoutType {
             parts.append(Text(type.label).fontWeight(.semibold).foregroundStyle(type.hue.text))
         }
-        if let workout, !hasRuns, !day.isMissed, !workout.isScheduleSettled,
+        if let workout, !hasRuns, !day.isMissed, !workout.isScheduleSettled, !day.workouts.allSatisfy(\.isSettled),
            let time = workout.resolvedScheduledTime(defaults: session.settings?.defaultWorkoutTimes) {
             parts.append(Text(DateFormatting.clockTime(time)))
         }
@@ -220,7 +228,6 @@ struct DayDetailContent: View {
     @Environment(\.units) private var units
     @Environment(\.slop) private var theme
     @State private var error: ErrorMessage?
-    @State private var editingNotes = false
     @State private var isAddingWorkout = false
 
     var body: some View {
@@ -229,8 +236,10 @@ struct DayDetailContent: View {
                 raceLine(race)
             }
 
-            if let workout = day.workout {
-                workoutSection(workout)
+            let workouts = day.workoutsInOrder
+            ForEach(workouts) { workout in
+                if workout.id != workouts.first?.id { Hairline() }
+                PlannedWorkoutSection(day: day, workout: workout, title: workouts.count > 1 ? workout.title : nil, error: $error)
             }
 
             if !day.runs.isEmpty || day.workout?.syncedStrength != nil || !day.adHocStrength.isEmpty {
@@ -272,27 +281,87 @@ struct DayDetailContent: View {
         }
     }
 
-    // MARK: Workout
+    // MARK: Runs
 
-    @ViewBuilder
-    private func workoutSection(_ workout: PlannedWorkout) -> some View {
+    private var runsSection: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            if day.workout != nil { Hairline().padding(.bottom, -8) }
+            if day.runs.count > 1 {
+                Text("\(day.runs.count) runs, \(Text(UnitFormatter.compactDuration(seconds: day.loggedMovingSeconds)).bold().foregroundStyle(SlopTheme.ink)), \(units.distance(meters: day.loggedDistanceMeters))")
+                    .bodyFont(14)
+                    .foregroundStyle(SlopTheme.secondary)
+                    .padding(.bottom, -12)
+            }
+            if let strength = day.workout?.syncedStrength {
+                LoggedStrengthView(strength: strength)
+            }
+            ForEach(day.adHocStrength) { LoggedStrengthView(strength: $0.strength, title: $0.title) }
+            ForEach(day.runs) { run in
+                let planned = day.workouts.first { $0.sessionRuns.contains { $0.runId == run.id } }
+                if planned == nil, let workout = PlannedWorkout(adHoc: run, date: day.date), workout.hasSpecs {
+                    adHocRun(run, workout: workout)
+                } else {
+                    LoggedRunView(
+                        run: run,
+                        isMatched: planned != nil,
+                        isComparedToPlan: planned.map { $0.hasSpecs && $0.sessionRuns.count == 1 } ?? false,
+                        isTreadmill: run.isTreadmillRun(workout: planned),
+                        onAddShoe: onAddShoe
+                    )
+                }
+            }
+        }
+    }
+
+    /// A run started as a workout of its own, next to that workout's targets.
+    private func adHocRun(_ run: SyncedRun, workout: PlannedWorkout) -> some View {
+        LoggedRunView(
+            run: run, isMatched: false, isTreadmill: run.isTreadmillRun(workout: workout), onAddShoe: onAddShoe,
+            targets: AnyView(PlanVsActualTable(
+                workout: workout,
+                pace: workout.targetPaceDescription.flatMap(\.meaningful),
+                heartRate: workout.targetHrZone.flatMap(\.meaningful),
+                totals: SessionTotals(workout.sessionRuns),
+                reportID: nil,
+                runs: [run]
+            ).id(workout.id))
+        )
+    }
+}
+
+/// One planned workout of a day, next to what was run for it.
+private struct PlannedWorkoutSection: View {
+    let day: TrainingDay
+    let workout: PlannedWorkout
+    /// Names the workout on a day with two.
+    let title: String?
+    @Binding var error: ErrorMessage?
+
+    @Environment(AppSession.self) private var session
+    @Environment(\.isSplit) private var isSplit
+    @Environment(\.units) private var units
+    @Environment(\.slop) private var theme
+    @State private var editingNotes = false
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 20) {
+            if let title { heading(title) }
             if let comparedSession {
                 VStack(alignment: .leading, spacing: 0) {
                     PlanVsActualTable(
                         workout: workout,
-                        pace: workout.targetPaceDescription.flatMap(meaningful),
-                        heartRate: workout.targetHrZone.flatMap(meaningful),
+                        pace: workout.targetPaceDescription.flatMap(\.meaningful),
+                        heartRate: workout.targetHrZone.flatMap(\.meaningful),
                         totals: comparedSession,
                         reportID: day.workoutReportID,
-                        runs: day.workoutRuns
+                        runs: day.runs(of: workout)
                     )
                     .id(workout.id)
                     if session.hasCoach, let reportID = day.workoutReportID {
                         WorkoutEffortLine(
                             reportID: reportID,
                             workout: workout,
-                            runs: day.workoutRuns
+                            runs: day.runs(of: workout)
                         )
                         .id(workout.id)
                     }
@@ -339,32 +408,24 @@ struct DayDetailContent: View {
         }
     }
 
-    private func hasSpecs(_ workout: PlannedWorkout) -> Bool {
-        workout.targetDurationMinutes > 0 || workout.targetDistanceKm > 0
-            || workout.targetPaceDescription.flatMap(meaningful) != nil
-            || workout.targetHrZone.flatMap(meaningful) != nil
-            || workout.placeLabel != nil
-    }
-
     /// What the workout's runs add up to, to show next to its targets.
     private var comparedSession: SessionTotals? {
-        guard let workout = day.workout, hasSpecs(workout) else { return nil }
-        return day.sessionTotals
+        workout.hasSpecs ? day.sessionTotals(of: workout) : nil
     }
 
     /// Under its row, a day leaves out the duration and distance, which the row shows.
     private func targets(_ workout: PlannedWorkout) -> [Figure] {
         var figures: [Figure] = []
-        if isSplit, workout.targetDurationMinutes > 0 {
+        if isSplit || title != nil, workout.targetDurationMinutes > 0 {
             figures.append(Figure(String(localized: "Duration"), "\(Int(workout.targetDurationMinutes)) min"))
         }
-        if isSplit, workout.targetDistanceKm > 0 {
+        if isSplit || title != nil, workout.targetDistanceKm > 0 {
             figures.append(Figure(String(localized: "Distance"), "~\(units.distance(km: workout.targetDistanceKm))"))
         }
-        if let pace = workout.targetPaceDescription.flatMap(meaningful) {
+        if let pace = workout.targetPaceDescription.flatMap(\.meaningful) {
             figures.append(Figure(workout.isTreadmill ? String(localized: "Treadmill pace") : String(localized: "Pace"), pace))
         }
-        if let heartRate = workout.targetHrZone.flatMap(meaningful) {
+        if let heartRate = workout.targetHrZone.flatMap(\.meaningful) {
             figures.append(Figure(String(localized: "Heart rate"), heartRate))
         }
         if let place = workout.placeLabel {
@@ -372,13 +433,6 @@ struct DayDetailContent: View {
             figures.append(Figure(String(localized: "Where"), place + course))
         }
         return figures
-    }
-
-    /// `isMeaningfulMetricLabel`: hides "N/A", "—" and friends.
-    private func meaningful(_ value: String) -> String? {
-        guard let trimmed = value.nonEmpty else { return nil }
-        let lowered = trimmed.lowercased()
-        return ["n/a", "na", "-", "—", "none", "null"].contains(lowered) ? nil : trimmed
     }
 
     private func strengthSection(_ workout: PlannedWorkout, content: String) -> some View {
@@ -413,7 +467,8 @@ struct DayDetailContent: View {
 
     /// A logged run takes its own notes, so the workout only offers one when there is no run.
     private var canAddNotes: Bool {
-        day.workoutReportID != nil && !day.isFuture && day.runs.isEmpty
+        day.workoutReportID != nil && !day.isFuture
+            && (title == nil ? day.runs.isEmpty : workout.sessionRuns.isEmpty)
     }
 
     @ViewBuilder
@@ -441,51 +496,31 @@ struct DayDetailContent: View {
         }
     }
 
-    // MARK: Runs
-
-    private var runsSection: some View {
-        let matchedIDs = Set((day.workout?.sessionRuns ?? []).map(\.runId))
-        return VStack(alignment: .leading, spacing: 28) {
-            if day.workout != nil { Hairline().padding(.bottom, -8) }
-            if day.runs.count > 1 {
-                Text("\(day.runs.count) runs, \(Text(UnitFormatter.compactDuration(seconds: day.loggedMovingSeconds)).bold().foregroundStyle(SlopTheme.ink)), \(units.distance(meters: day.loggedDistanceMeters))")
-                    .bodyFont(14)
-                    .foregroundStyle(SlopTheme.secondary)
-                    .padding(.bottom, -12)
-            }
-            if let strength = day.workout?.syncedStrength {
-                LoggedStrengthView(strength: strength)
-            }
-            ForEach(day.adHocStrength) { LoggedStrengthView(strength: $0.strength, title: $0.title) }
-            ForEach(day.runs) { run in
-                if !matchedIDs.contains(run.id), let workout = PlannedWorkout(adHoc: run, date: day.date), hasSpecs(workout) {
-                    adHocRun(run, workout: workout)
-                } else {
-                    LoggedRunView(
-                        run: run,
-                        isMatched: matchedIDs.contains(run.id),
-                        isComparedToPlan: comparedSession != nil && matchedIDs == [run.id],
-                        isTreadmill: run.isTreadmillRun(workout: matchedIDs.contains(run.id) ? day.workout : nil),
-                        onAddShoe: onAddShoe
-                    )
-                }
-            }
+    private func heading(_ title: String) -> some View {
+        let time = workout.resolvedScheduledTime(defaults: session.settings?.defaultWorkoutTimes).map(DateFormatting.clockTime)
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(title).displayFont(18).foregroundStyle(SlopTheme.ink)
+            Text([workout.workoutType.label, time].compactMap(\.self).joined(separator: " · "))
+                .bodyFont(13, weight: .bold)
+                .foregroundStyle(workout.workoutType.hue.text)
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
+}
 
-    /// A run started as a workout of its own, next to that workout's targets.
-    private func adHocRun(_ run: SyncedRun, workout: PlannedWorkout) -> some View {
-        LoggedRunView(
-            run: run, isMatched: false, isTreadmill: run.isTreadmillRun(workout: workout), onAddShoe: onAddShoe,
-            targets: AnyView(PlanVsActualTable(
-                workout: workout,
-                pace: workout.targetPaceDescription.flatMap(meaningful),
-                heartRate: workout.targetHrZone.flatMap(meaningful),
-                totals: SessionTotals(workout.sessionRuns),
-                reportID: nil,
-                runs: [run]
-            ).id(workout.id))
-        )
+private extension PlannedWorkout {
+    var hasSpecs: Bool {
+        targetDurationMinutes > 0 || targetDistanceKm > 0 || targetPaceDescription?.meaningful != nil
+            || targetHrZone?.meaningful != nil || placeLabel != nil
+    }
+}
+
+private extension String {
+    /// `isMeaningfulMetricLabel`: hides "N/A", "—" and friends.
+    var meaningful: String? {
+        guard let trimmed = nonEmpty else { return nil }
+        return ["n/a", "na", "-", "—", "none", "null"].contains(trimmed.lowercased()) ? nil : trimmed
     }
 }
 

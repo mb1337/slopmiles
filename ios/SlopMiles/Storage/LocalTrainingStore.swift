@@ -136,7 +136,13 @@ actor LocalTrainingStore {
         let matches = try await db.loadWorkoutMatches()
 
         func hydrate(_ item: SyncPlannedWorkout) -> PlannedWorkout {
-            var w = item.workout
+            var day = withResults(item.workout)
+            day.second = day.second.map(withResults)
+            return day
+        }
+
+        func withResults(_ workout: PlannedWorkout) -> PlannedWorkout {
+            var w = workout
             if let matchedRuns = matches.runs[w.id], !matchedRuns.isEmpty {
                 w.matchedRuns = matchedRuns
                 w.matchedRun = matchedRuns.max { $0.distanceMeters < $1.distanceMeters }
@@ -296,7 +302,7 @@ actor LocalTrainingStore {
 
     /// What was run for each step of a planned workout.
     func workoutComparison(workoutID: String) async throws -> WorkoutComparison? {
-        guard let workout = try await loadReports().flatMap(\.analysis.plan).first(where: { $0.id == workoutID }) else { return nil }
+        guard let workout = try await loadReports().flatMap(\.analysis.plan).workout(id: workoutID) else { return nil }
         return try await compare(workout)
     }
 
@@ -321,10 +327,12 @@ actor LocalTrainingStore {
     }
 
     func updateWorkout(reportID: String, workoutID: String, patch: APIClient.WorkoutPatch) async throws -> WeeklyReport {
-        guard var item = try await db.plannedWorkout(id: workoutID) else {
+        var found = try await db.plannedWorkout(id: workoutID)
+        // A second run is kept in its day's workout.
+        if found == nil { found = try await db.listPlannedWorkouts().first { $0.workout.second?.id == workoutID } }
+        guard var item = found, var w = [item.workout].workout(id: workoutID) else {
             throw APIError.server(status: 404, message: String(localized: "Workout not found."))
         }
-        var w = item.workout
         let strengthLocked = (w.workoutType == .strength && w.completionSource == "synced_health")
             || w.strengthCompletionSource == "synced_health"
 
@@ -341,6 +349,19 @@ actor LocalTrainingStore {
                 w.strengthCompletionSource = sc ? "manual" : nil
             }
         }
+        if w.completed == true { w.applySkips([.main: false]) }
+        if w.strengthCompleted == true { w.applySkips([.strength: false]) }
+        if let skip = patch.skip {
+            // The runs that complete a workout are kept apart from it.
+            let shown = try await loadReports().flatMap(\.analysis.plan).workout(id: workoutID) ?? w
+            guard skip.allSatisfy({ !$0.value || shown.isSkipped($0.key) || shown.canSkip($0.key) }) else {
+                throw APIError.server(status: 400, message: String(localized: "A workout that's already done can't be skipped."))
+            }
+            var changed = shown
+            changed.applySkips(skip)
+            w.skipped = changed.skipped
+            if w.isSkipped(.main) == false, changed.isSkipped(.main) { (w.completed, w.completionSource) = (nil, nil) }
+        }
         if let notes = patch.athleteNotes {
             let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
             w.athleteNotes = trimmed.isEmpty ? nil : trimmed
@@ -352,16 +373,18 @@ actor LocalTrainingStore {
                 w.scheduledTimeCustomized = true
             case .reset:
                 let defaults = try await loadSettings().defaultWorkoutTimes ?? [:]
-                w.scheduledTime = defaults[Self.weekdayName(for: w.date).lowercased()]
+                w.scheduledTime = w.id == item.workout.id
+                    ? defaults[Self.weekdayName(for: w.date).lowercased()] : PlannedWorkout.secondRunTime(after: item.workout.scheduledTime)
                 w.scheduledTimeCustomized = nil
             }
         }
-        item.workout = w
+        item.workout.update(id: workoutID) { $0 = w }
         item.updatedAt = LocalDatabase.isoNow()
         try await db.savePlannedWorkout(item, markDirty: true)
+        if patch.skip != nil { try await recomputeWorkoutMatches() }
         notifyMutated()
         let reports = try await loadReports()
-        if let found = reports.first(where: { $0.id == reportID || $0.analysis.plan.contains(where: { $0.id == workoutID }) }) {
+        if let found = reports.first(where: { $0.id == reportID || $0.analysis.plan.workout(id: workoutID) != nil }) {
             return found
         }
         throw APIError.server(status: 404, message: String(localized: "Report not found."))
@@ -619,9 +642,11 @@ actor LocalTrainingStore {
         for item in planned {
             let w = item.workout
             // Match runs on running workout days
-            if w.workoutType.isRun {
-                let dayRuns = (runsByDay[w.date] ?? []).filter { usedRunIDs[item.reportId]?.contains($0.id) != true }.sorted { $0.startDate < $1.startDate }
-                for run in dayRuns {
+            let planned = w.dayWorkouts.filter { $0.workoutType.isRun && !$0.isSkipped(.main) }
+            let dayRuns = planned.isEmpty ? [] : (runsByDay[w.date] ?? [])
+                .filter { usedRunIDs[item.reportId]?.contains($0.id) != true }.sorted { $0.startDate < $1.startDate }
+            for (workout, runs) in zip(planned, DayRunSharing.split(dayRuns, between: planned)) {
+                for run in runs {
                     usedRunIDs[item.reportId, default: []].insert(run.id)
                     let matched = MatchedSyncedRun(
                         runId: run.id,
@@ -634,12 +659,12 @@ actor LocalTrainingStore {
                         averageHeartrate: run.averageHeartrate
                     )
                     if let data = try? encoder.encode(matched) {
-                        rows.append((w.id, run.id, "run", String(decoding: data, as: UTF8.self)))
+                        rows.append((workout.id, run.id, "run", String(decoding: data, as: UTF8.self)))
                     }
                 }
             }
             // Match longest eligible strength workout on standalone strength or strengthAddon days
-            if w.workoutType == .strength || w.normalizedStrengthAddon != nil {
+            if w.workoutType == .strength ? !w.isSkipped(.main) : w.normalizedStrengthAddon != nil && !w.isSkipped(.strength) {
                 if let best = (strengthByDay[w.date] ?? []).max(by: { $0.durationSeconds < $1.durationSeconds }) {
                     let matched = MatchedHealthStrength(
                         workoutId: best.id,
@@ -1090,32 +1115,37 @@ actor LocalTrainingStore {
         for report in reports {
             for w in report.analysis.plan where w.date >= today && w.date <= end && !seenDates.contains(w.date) {
                 seenDates.insert(w.date)
-                let isRestWithAddon = w.workoutType == .rest && w.normalizedStrengthAddon != nil
-                if w.workoutType == .rest && !isRestWithAddon { continue }
-                if isRestWithAddon && w.strengthCompleted == true { continue }
-                if !isRestWithAddon && w.completed == true { continue }
-                guard let hhmm = w.scheduledTime ?? defaults[Self.weekdayName(for: w.date).lowercased()],
-                      let mins = Self.parseHHMM(hhmm) else { continue }
-                var fireMins = mins - lead
-                var fireDate = w.date
-                if fireMins < 0 {
-                    fireMins += 1440
-                    fireDate = TrainingWeekBuilder.addDays(w.date, -1)
-                }
-                reminders.append(UpcomingReminder(
-                    date: fireDate,
-                    minuteOfDay: fireMins,
-                    notification: .init(
-                        title: w.title,
-                        body: w.details?.nonEmpty ?? String(localized: "Scheduled at \(DateFormatting.clockTime(hhmm))"),
-                        url: "slopmiles://training?date=\(w.date)",
-                        tag: "workout-\(w.id)",
-                        category: "workout"
-                    )
-                ))
+                reminders += w.dayWorkouts.compactMap { reminder(for: $0) }
             }
         }
         return reminders
+
+        func reminder(for w: PlannedWorkout) -> UpcomingReminder? {
+            let isRestWithAddon = w.workoutType == .rest && w.normalizedStrengthAddon != nil
+            if w.workoutType == .rest && !isRestWithAddon { return nil }
+            if isRestWithAddon && w.strengthCompleted == true { return nil }
+            if !isRestWithAddon && w.completed == true { return nil }
+            if w.isSettled { return nil }
+            guard let hhmm = w.scheduledTime ?? defaults[Self.weekdayName(for: w.date).lowercased()],
+                  let mins = Self.parseHHMM(hhmm) else { return nil }
+            var fireMins = mins - lead
+            var fireDate = w.date
+            if fireMins < 0 {
+                fireMins += 1440
+                fireDate = TrainingWeekBuilder.addDays(w.date, -1)
+            }
+            return UpcomingReminder(
+                date: fireDate,
+                minuteOfDay: fireMins,
+                notification: .init(
+                    title: w.title,
+                    body: w.details?.nonEmpty ?? String(localized: "Scheduled at \(DateFormatting.clockTime(hhmm))"),
+                    url: "slopmiles://training?date=\(w.date)",
+                    tag: "workout-\(w.id)",
+                    category: "workout"
+                )
+            )
+        }
     }
 
     func buildICS(reportID: String) async throws -> Data {
@@ -1129,7 +1159,7 @@ actor LocalTrainingStore {
             "VERSION:2.0",
             "PRODID:-//SlopMiles//Training Plan//EN",
         ]
-        for w in report.analysis.plan where w.workoutType != .rest || w.normalizedStrengthAddon != nil {
+        for w in report.analysis.plan.withSecondRuns where w.workoutType != .rest || w.normalizedStrengthAddon != nil {
             let ymd = w.date.replacingOccurrences(of: "-", with: "")
             let time = (w.scheduledTime ?? defaults[Self.weekdayName(for: w.date).lowercased()] ?? "07:00").replacingOccurrences(of: ":", with: "")
             let durMin = max(15, Int(w.targetDurationMinutes.rounded()))

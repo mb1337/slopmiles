@@ -1,4 +1,5 @@
 /** What happens to the weeks the athlete planned by hand once the coach plans. */
+import { allWorkouts } from '../../shared/doubles.js';
 import { isDeepStrictEqual } from 'node:util';
 import { isHandBuilt } from '../../shared/planEditing.js';
 import type { PlannedWorkout, WeeklyReportRecord } from '../../shared/types.js';
@@ -52,7 +53,7 @@ export function saveCoachPlan(report: WeeklyReportRecord): WeeklyReportRecord {
               .filter(([date]) => !report.analysis.plan.some((workout) => workout.date === date))
               .map(([, workout]) => workout),
           ].sort((a, b) => a.date.localeCompare(b.date));
-    const mergedRunMinutes = mergedPlan.reduce(
+    const mergedRunMinutes = allWorkouts(mergedPlan).reduce(
       (sum, workout) => (isRunWorkoutType(workout.workoutType) ? sum + (workout.targetDurationMinutes || 0) : sum),
       0
     );

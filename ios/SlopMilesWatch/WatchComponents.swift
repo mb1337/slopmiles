@@ -206,11 +206,11 @@ struct HeartRate: View {
 struct StepTitle: ToolbarContent {
     var run: RunSession
 
-    /// A plan with one hard part says what that is better than "Hard part" does.
+    /// A plan with one hard part says what that is better than "Hard part" does, and so does a race day's warm-up.
     private var title: String {
         if let strength = run.strength { return StrengthFormat.title(of: strength.part) }
         let step = run.engine.step
-        if step.kind == .work, step.repCount == 1, let title = run.engine.plan?.title { return title }
+        if let plan = run.engine.plan, step.kind == .work ? step.repCount == 1 : step.kind == .steady && plan.racePart != nil { return plan.title }
         return RunFormat.name(of: step)
     }
 

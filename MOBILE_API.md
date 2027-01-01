@@ -114,7 +114,7 @@ Endpoints a companion app is most likely to use:
 | --- | --- |
 | Weekly plans & reviews | `GET /api/reports`, `GET /api/reports/:id` (see [Matched runs](#matched-runs)) |
 | Plan days by hand | `PUT /api/plan-days` (see [Planning by hand](#planning-by-hand)) |
-| Mark a workout done / adjust it | `PATCH /api/reports/:reportId/workouts/:workoutId` |
+| Mark a workout done, skip it or adjust it | `PATCH /api/reports/:reportId/workouts/:workoutId` (see [Skipped workouts](#skipped-workouts)) |
 | Effort against the plan | `GET /api/reports/:reportId/workouts/:workoutId/effort` → `{ effort: { score, confidence } \| null }`. `score` runs from 0 (much easier than planned) through 2 (as planned) to 4 (much harder) and can fall between levels; `confidence` is 0–1, and below 0.5 the answer is hard to tell. The workout's matched runs are judged together. `null` means scoring is off on the server or the workout has no matched run. `502` means the scoring service failed. |
 | Parts of a structured workout | `GET /api/reports/:reportId/workouts/:workoutId/comparison` → `{ comparison: { steps, estimated } \| null }` (see [Structured workouts](#structured-workouts)) |
 | Delta sync & blobs | `POST /api/sync`, `GET /api/blobs/:hash`, `PUT /api/blobs/:hash` (see [Local-first delta sync](#local-first-delta-sync)) |
@@ -156,7 +156,19 @@ A workout is often recorded as several runs, such as a warmup, a race and a cool
 
 To compare a session with the workout's targets, add up distance and moving time, work out pace from those sums, and weight average heart rate by moving time over the runs that have it (`combineRuns` in [`shared/workoutSession.ts`](./shared/workoutSession.ts)). With a single run, use its own averages. If `matchedRuns` is missing (older servers), use `matchedRun` alone.
 
-The runs in `GET /api/runs` stay separate. If a plan has two run workouts on one date, each run belongs to only one of them.
+The runs in `GET /api/runs` stay separate. On a day with [two runs](#two-runs-in-a-day), each recorded run belongs to only one of them.
+
+### Two runs in a day
+
+A day is one entry of `analysis.plan[]`. A second run that day is in the entry's `secondRun`: a whole workout with its own `id`, `scheduledTime`, targets, `structure`, results, `skipped` and `athleteNotes`. It's never strength, has no `strengthAddon` or `secondRun` of its own, and its `date` is the day's. It can be earlier than the entry it's in, so sort by `scheduledTime` to show them. Rest and strength days have none.
+
+Wherever a route takes a `workoutId`, a second run's works too. Count both in weekly totals. The day's recorded runs are shared out in the order they were run, where the totals come closest to the targets (`splitRunsBetweenWorkouts` in [`shared/workoutSession.ts`](./shared/workoutSession.ts)). In [`POST /api/sync`](#local-first-delta-sync), a second run travels inside its day's workout, so send `secondRun` back with it. Older servers and apps leave the field out.
+
+### Skipped workouts
+
+`skipped` in a workout lists the parts the athlete decided not to do: `main` (the workout itself), `strength` (strength added to it) and, for a race that isn't on a treadmill, `warmup` and `cooldown`. Missing means none. A skipped workout isn't missed: don't remind the athlete of it or offer to start it. Runs recorded that day aren't matched to it. Something that is done anyway counts as done.
+
+`PATCH …/workouts/:workoutId` with `{ "skip": { "main": true } }` skips a part, and `false` plans it again and matches the day's runs again. Other parts stay as they are. Skipping a race also leaves out its warm-up and cooldown. Parts that are done can't be skipped, except a race after only its warm-up. Checking off a workout takes its skip back.
 
 ### Treadmill runs
 
@@ -215,6 +227,7 @@ A run or strength workout started by itself has the template it was started from
 `PUT /api/plan-days` with `{ days }` changes up to 14 days of the plan, all or none, and returns every report as `{ reports }`. Each day has a `date` (today up to 370 days ahead) and one of:
 
 - `workout` and/or `strength`: a [saved workout's](#saved-and-ad-hoc-workouts) `workout` object, `null` to remove that part, or left out to keep it. `strength` is added to the day's run. `editing: "<workout id>"` keeps the time and notes of the workout it replaces.
+- `secondRun`: the same for a [second run](#two-runs-in-a-day), on its own or along with the two above. `editing` can be its ID. On a day without a run, it becomes the day's workout, and when the day's first run is removed, the second takes its place.
 - `from: "YYYY-MM-DD"`: what is planned on that day, as it was before this request. It's a move when that day changes too (with `clear`, or `from` to swap them), and otherwise a copy. The other day can be in the past.
 - `clear: true`: nothing.
 

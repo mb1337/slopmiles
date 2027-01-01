@@ -491,6 +491,20 @@ describe('piece by piece comparison', () => {
     assert.equal(outdoorResult.treadmill, undefined);
   });
 
+  it('finds a race that was recorded without its warmup', () => {
+    const structure = {
+      warmup: { durationSeconds: 900 },
+      blocks: [{ repeat: 1, steps: [{ distanceMeters: 5000, minSpeedMps: 4, maxSpeedMps: 4.4, purpose: 'work' as const }] }],
+    };
+    const workout = { id: 'w-race', date: '2026-12-08', workoutType: 'race', structure } as PlannedWorkout;
+    const upload = makeUpload([[1190, 4.2]], { id: 'w-race-run' });
+    upsertHealthWorkouts([{ workout: upload, isRun: true, localDate: '2026-12-08' }]);
+    for (const skipped of [undefined, ['warmup' as const]]) {
+      const steps = compareWorkout({ ...workout, ...(skipped ? { skipped } : {}) }, 'apple_health', [healthWorkoutToRun(upload, profile)])!.steps;
+      assert.deepEqual(steps.map(({ kind, completed }) => [kind, completed]), [...(skipped ? [] : [['warmup', 0]]), ['work', 1]]);
+    }
+  });
+
   it('leaves distance and pace out of a treadmill run', () => {
     const result = { ...compare(intervals, [makeUpload(asPlanned())])!, treadmill: true as const };
     const text = JSON.stringify([comparisonRows(result, 'km', null).map(({ actual, note }) => [actual, note]), describeComparison(

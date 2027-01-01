@@ -197,7 +197,7 @@ struct TrainingView: View {
     private func defaultDay(in week: TrainingWeek) -> String? {
         if week.days.contains(where: { $0.date == today }) { return today }
         if week.isFutureWeek, week.planReport != nil {
-            return week.days.first { $0.workout.map { $0.completed != true && $0.workoutType != .rest } ?? false }?.date
+            return week.days.first { $0.workout.map { $0.completed != true && $0.workoutType != .rest && !$0.isSkipped(.main) } ?? false }?.date
                 ?? week.days.first { $0.workout != nil && $0.workout?.completed != true }?.date
                 ?? week.days.first?.date
         }
@@ -300,6 +300,7 @@ struct TrainingView: View {
         if day.isToday { add(Text("Today").bold().foregroundStyle(theme.accent)) }
         if let type = day.workout?.workoutType { add(Text(type.label).bold().foregroundStyle(type.hue.text)) }
         if day.isMissed { add(Text("Missed").bold().foregroundStyle(Hue.rose.strongText)) }
+        if !day.workouts.isEmpty, day.workouts.allSatisfy({ $0.isSkipped(.main) }) { add(Text("Skipped").bold()) }
         return SplitDetailHeader(
             caption: caption,
             title: day.primaryTitle,
@@ -345,7 +346,7 @@ struct TrainingView: View {
                 }
             }
 
-            WeekTotals(week: week, strength: strengthProgress(week.days.compactMap(\.workout)))
+            WeekTotals(week: week, strength: strengthProgress(week.days.flatMap(\.workouts)))
 
             if week.planReport != nil, unplanned > 0 {
                 Text(unplanned == 1 ? "1 run day outside this plan" : "\(unplanned) run days outside this plan")
@@ -436,8 +437,7 @@ struct TrainingView: View {
 
     private func planMarkdown(_ week: TrainingWeek) -> String {
         var lines = ["# Training plan: \(DateFormatting.weekRange(week.startDate, week.endDate))", ""]
-        for day in week.days {
-            guard let workout = day.workout else { continue }
+        for (day, workout) in week.days.flatMap({ day in day.workoutsInOrder.map { (day, $0) } }) {
             lines.append("## \(DateFormatting.shortDay(day.date)): \(workout.title) (\(workout.workoutType.label))")
             var specs: [String] = []
             if workout.targetDurationMinutes > 0 { specs.append("\(Int(workout.targetDurationMinutes)) min") }
@@ -590,7 +590,7 @@ private struct WeekTotals: View {
         // Only minutes inside the plan's own dates count toward it.
         let planWindow = (stats.planWindowMovingSeconds / 60).rounded()
         let pct = target > 0 ? min(150, Int((planWindow / target * 100).rounded())) : 0
-        let workouts = week.days.compactMap(\.workout).filter { $0.workoutType != .rest }
+        let workouts = week.days.flatMap(\.workouts).filter { $0.workoutType != .rest }
 
         VStack(alignment: .leading, spacing: 16) {
             Figures(items: [

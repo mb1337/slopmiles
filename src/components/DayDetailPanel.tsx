@@ -20,6 +20,7 @@ import type {
   ShoeWithStats,
   SyncedRun,
   UnitPreference,
+  WorkoutPart,
 } from '../../shared/types';
 import { describeCourse, workoutPlaceLabel } from '../../shared/courses';
 import type { TrainingDay } from '../../shared/trainingWeeks';
@@ -27,6 +28,7 @@ import {
   hasCorrectedDistance,
   isTreadmillRun,
 } from '../../shared/runCorrections';
+import { dayWorkoutsInOrder } from '../../shared/doubles';
 import { combineRuns, getSessionRuns } from '../../shared/workoutSession';
 import {
   describeSyncedStrength,
@@ -36,6 +38,7 @@ import {
   getSyncedStrength,
   hasSeparateStrengthAddon,
   normalizeStrengthAddon,
+  resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils';
 import {
   formatDistance,
@@ -76,6 +79,7 @@ export interface DayDetailContentProps {
   planActions?: ReactNode;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
   onToggleStrength: (reportId: string, workoutId: string, strengthCompleted: boolean) => void;
+  onSkipWorkout?: (reportId: string, workoutId: string, part: WorkoutPart, skipped: boolean) => void;
   onUpdateWorkoutTime?: (
     reportId: string,
     workoutId: string,
@@ -463,64 +467,58 @@ function LoggedRun({
   );
 }
 
-export function DayDetailContent({
+/** One planned workout of a day, next to what was run for it. */
+function PlannedWorkoutSection({
   day,
+  workout,
+  title,
   units,
   isSplit = false,
-  timezone,
   defaultWorkoutTimes,
   receivesRuns,
   hasCoach = true,
-  planActions,
   onToggleWorkout,
   onToggleStrength,
+  onSkipWorkout,
   onUpdateWorkoutTime,
-  onSaveRunCorrection,
-  onRevertRunCorrection,
   onSaveWorkoutNotes,
-  onSaveRunNote,
-  onDeleteRunNote,
-  shoes = [],
   isOffline = false,
-  onSelectRunShoe,
-  onAddShoe,
-}: DayDetailContentProps) {
+}: DayDetailContentProps & {
+  workout: PlannedWorkout;
+  /** Names the workout on a day with two. */
+  title?: string;
+}) {
   const [editingNotes, setEditingNotes] = useState(false);
-  const workout = day.workout;
   const reportId = day.workoutReportId;
   const canEditNotes = Boolean(reportId && onSaveWorkoutNotes);
-  // A logged run takes its own notes, so the workout only offers one when there is no run.
-  const canAddNotes = canEditNotes && !day.isFuture && day.runs.length === 0;
-  const matchedRunIds = new Set(workout && getSessionRuns(workout).map((run) => run.runId));
   // The plan keeps a summary of each matched run, for when the run itself isn't loaded.
   const sessionRuns = useMemo(
     () =>
-      workout
-        ? getSessionRuns(workout).map(
-            (matched) => day.runs.find((run) => run.id === matched.runId) ?? matched
-          )
-        : [],
+      getSessionRuns(workout).map((matched) => day.runs.find((run) => run.id === matched.runId) ?? matched),
     [workout, day.runs]
   );
+  // A logged run takes its own notes, so the workout only offers one when there is no run.
+  const canAddNotes =
+    canEditNotes && !day.isFuture && (title ? sessionRuns.length === 0 : day.runs.length === 0);
   const comparedSession =
-    workout && sessionRuns.length > 0 && hasWorkoutTargets(workout)
+    sessionRuns.length > 0 && hasWorkoutTargets(workout)
       ? combineRuns(sessionRuns)
       : undefined;
   const comparison = useWorkoutComparison(reportId, workout, sessionRuns, isOffline);
-  const strengthContent = workout ? normalizeStrengthAddon(workout.strengthAddon) : '';
-  const hasSeparateStrength = workout ? hasSeparateStrengthAddon(workout) : false;
+  const strengthContent = normalizeStrengthAddon(workout.strengthAddon);
+  const hasSeparateStrength = hasSeparateStrengthAddon(workout);
   const updateTime =
-    workout && reportId && onUpdateWorkoutTime
+    reportId && onUpdateWorkoutTime
       ? (time: string | null) => onUpdateWorkoutTime(reportId, workout.id, time)
       : undefined;
 
   const targets: Figure[] = [];
-  if (workout && !comparedSession) {
+  if (!comparedSession) {
     // Below its row, a day leaves out the duration and distance, which the row shows.
-    if (isSplit && workout.targetDurationMinutes > 0) {
+    if ((isSplit || title) && workout.targetDurationMinutes > 0) {
       targets.push({ label: 'Duration', value: `${workout.targetDurationMinutes} min` });
     }
-    if (isSplit && workout.targetDistanceKm > 0) {
+    if ((isSplit || title) && workout.targetDistanceKm > 0) {
       targets.push({ label: 'Distance', value: `~${formatDistance(workout.targetDistanceKm, units)}` });
     }
     if (isMeaningfulMetricLabel(workout, workout.targetPaceDescription)) {
@@ -537,7 +535,194 @@ export function DayDetailContent({
       });
     }
   }
+
+
+  return (
+    <>
+      {title && (
+        <h3 className="font-display flex flex-wrap items-baseline gap-x-2 text-lg font-semibold text-slop-ink">
+          {title}
+          <span className={`text-sm font-bold ${(WORKOUT_STYLES[workout.workoutType] ?? WORKOUT_STYLES.easy).text}`}>
+            {[(WORKOUT_STYLES[workout.workoutType] ?? WORKOUT_STYLES.easy).label, formatScheduledTime12h(resolveWorkoutScheduledTime(workout, defaultWorkoutTimes))]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        </h3>
+      )}
+      {comparedSession ? (
+        <div>
+          <PlanVsActual
+            workout={workout}
+            session={comparedSession}
+            comparison={comparison}
+            runs={sessionRuns}
+            units={units}
+          />
+          {reportId && !isOffline && (
+            <WorkoutEffortLine
+              key={workout.id}
+              reportId={reportId}
+              workout={workout}
+              runs={sessionRuns}
+            />
+          )}
+        </div>
+      ) : (
+        targets.length > 0 && <Figures className={FIGURE_ROW_CLASS} items={targets} />
+      )}
+
+      <WorkoutActions
+        key={workout.id}
+        day={day}
+        workout={workout}
+        defaultWorkoutTimes={defaultWorkoutTimes}
+        receivesRuns={receivesRuns}
+        onSetDone={
+          reportId
+            ? (done) =>
+                workout.workoutType === 'strength'
+                  ? onToggleStrength(reportId, workout.id, done)
+                  : onToggleWorkout(reportId, workout.id, done)
+            : undefined
+        }
+        onUpdateTime={updateTime}
+        onSkip={
+          reportId && onSkipWorkout
+            ? (part, skipped) => onSkipWorkout(reportId, workout.id, part, skipped)
+            : undefined
+        }
+      >
+        {!workout.details && !comparedSession && (workout.structure || workout.workoutType === 'strength') && (
+          <WorkoutSteps
+            workout={{
+              ...workout,
+              targetPaceDescription: undefined,
+              // Added strength has its own section below.
+              strengthStructure: workout.workoutType === 'strength' ? workout.strengthStructure : undefined,
+            }}
+            units={units}
+          />
+        )}
+        {(workout.details || workout.rationale) && (
+          <div className="max-w-3xl space-y-3 text-sm leading-relaxed">
+            {workout.details && (
+              <MarkdownContent
+                content={workout.details}
+                className="leading-relaxed text-stone-700 dark:text-stone-300"
+              />
+            )}
+            {workout.rationale && (
+              <p className="max-w-[68ch] text-stone-500 dark:text-stone-400">
+                <span className="font-bold text-stone-600 dark:text-stone-300">Coach&apos;s Note: </span>
+                {workout.rationale}
+              </p>
+            )}
+          </div>
+        )}
+      </WorkoutActions>
+
+      {strengthContent && (
+        <section className={`${SECTION_CLASS} space-y-3.5`}>
+          <h3 className="font-display flex items-center gap-2 text-lg font-semibold text-slop-ink">
+            <Dumbbell aria-hidden="true" className="h-4 w-4 text-violet-600 dark:text-violet-400" />
+            Strength &amp; Stability
+          </h3>
+          <WorkoutActions
+            key={workout.id}
+            day={day}
+            workout={workout}
+            isAddedStrength
+            defaultWorkoutTimes={defaultWorkoutTimes}
+            onSetDone={
+              reportId && hasSeparateStrength
+                ? (done) => onToggleStrength(reportId, workout.id, done)
+                : undefined
+            }
+            onUpdateTime={hasSeparateStrength ? updateTime : undefined}
+            onSkip={
+          reportId && onSkipWorkout
+            ? (part, skipped) => onSkipWorkout(reportId, workout.id, part, skipped)
+            : undefined
+        }
+          >
+            {workout.strengthStructure && !strengthContent.includes('\n') && (
+              <WorkoutSteps workout={{ strengthStructure: workout.strengthStructure }} units={units} />
+            )}
+            <MarkdownContent
+              content={strengthContent}
+              className={`max-w-3xl text-sm leading-relaxed ${
+                hasSeparateStrength && workout.strengthCompleted
+                  ? 'text-stone-500 dark:text-stone-400'
+                  : 'text-stone-700 dark:text-stone-300'
+              }`}
+            />
+          </WorkoutActions>
+        </section>
+      )}
+
+      {editingNotes && reportId && onSaveWorkoutNotes ? (
+        <div>
+          <NoteEditor
+            label="Your notes"
+            placeholder={hasCoach ? 'How did it go? Anything your coach should know?' : 'How did it go?'}
+            initialText={workout.athleteNotes}
+            allowEmpty={Boolean(workout.athleteNotes)}
+            onSave={(text) => onSaveWorkoutNotes(reportId, workout.id, text)}
+            onClose={() => setEditingNotes(false)}
+          />
+        </div>
+      ) : workout.athleteNotes ? (
+        <div className="max-w-3xl text-sm leading-relaxed text-stone-700 dark:text-stone-300">
+          <p className="whitespace-pre-wrap break-words">
+            <strong className="text-slop-ink">Your Notes: </strong>
+            {workout.athleteNotes}
+          </p>
+          {canEditNotes && (
+            <button
+              type="button"
+              onClick={() => setEditingNotes(true)}
+              className="mt-1 text-xs font-bold text-slop-accent hover:underline pointer-coarse:py-3"
+            >
+              Edit notes
+            </button>
+          )}
+        </div>
+      ) : (
+        canAddNotes && (
+          <div>
+            <AddNoteButton onClick={() => setEditingNotes(true)}>
+              <SquarePen aria-hidden="true" className="h-3.5 w-3.5" />
+              {hasCoach ? 'Add notes for your coach' : 'Add notes'}
+            </AddNoteButton>
+          </div>
+        )
+      )}
+
+    </>
+  );
+}
+
+export function DayDetailContent(props: DayDetailContentProps) {
+  const {
+  day,
+  units,
+  timezone,
+  hasCoach = true,
+  planActions,
+  onSaveRunCorrection,
+  onRevertRunCorrection,
+  onSaveRunNote,
+  onDeleteRunNote,
+  shoes = [],
+  isOffline = false,
+  onSelectRunShoe,
+  onAddShoe,
+  } = props;
+  const workout = day.workout;
+  const workouts = dayWorkoutsInOrder(workout);
   const syncedStrength = workout ? getSyncedStrength(workout) : undefined;
+  const workoutOfRun = (run: SyncedRun) =>
+    workouts.find((planned) => getSessionRuns(planned).some(({ runId }) => runId === run.id));
 
   return (
     <div className="space-y-5">
@@ -556,149 +741,11 @@ export function DayDetailContent({
         </p>
       ))}
 
-      {workout && (
-        <>
-          {comparedSession ? (
-            <div>
-              <PlanVsActual
-                workout={workout}
-                session={comparedSession}
-                comparison={comparison}
-                runs={sessionRuns}
-                units={units}
-              />
-              {reportId && !isOffline && (
-                <WorkoutEffortLine
-                  key={workout.id}
-                  reportId={reportId}
-                  workout={workout}
-                  runs={sessionRuns}
-                />
-              )}
-            </div>
-          ) : (
-            targets.length > 0 && <Figures className={FIGURE_ROW_CLASS} items={targets} />
-          )}
-
-          <WorkoutActions
-            key={workout.id}
-            day={day}
-            workout={workout}
-            defaultWorkoutTimes={defaultWorkoutTimes}
-            receivesRuns={receivesRuns}
-            onSetDone={
-              reportId
-                ? (done) =>
-                    workout.workoutType === 'strength'
-                      ? onToggleStrength(reportId, workout.id, done)
-                      : onToggleWorkout(reportId, workout.id, done)
-                : undefined
-            }
-            onUpdateTime={updateTime}
-          >
-            {!workout.details && !comparedSession && (workout.structure || workout.workoutType === 'strength') && (
-              <WorkoutSteps
-                workout={{
-                  ...workout,
-                  targetPaceDescription: undefined,
-                  // Added strength has its own section below.
-                  strengthStructure: workout.workoutType === 'strength' ? workout.strengthStructure : undefined,
-                }}
-                units={units}
-              />
-            )}
-            {(workout.details || workout.rationale) && (
-              <div className="max-w-3xl space-y-3 text-sm leading-relaxed">
-                {workout.details && (
-                  <MarkdownContent
-                    content={workout.details}
-                    className="leading-relaxed text-stone-700 dark:text-stone-300"
-                  />
-                )}
-                {workout.rationale && (
-                  <p className="max-w-[68ch] text-stone-500 dark:text-stone-400">
-                    <span className="font-bold text-stone-600 dark:text-stone-300">Coach&apos;s Note: </span>
-                    {workout.rationale}
-                  </p>
-                )}
-              </div>
-            )}
-          </WorkoutActions>
-
-          {strengthContent && (
-            <section className={`${SECTION_CLASS} space-y-3.5`}>
-              <h3 className="font-display flex items-center gap-2 text-lg font-semibold text-slop-ink">
-                <Dumbbell aria-hidden="true" className="h-4 w-4 text-violet-600 dark:text-violet-400" />
-                Strength &amp; Stability
-              </h3>
-              <WorkoutActions
-                key={workout.id}
-                day={day}
-                workout={workout}
-                isAddedStrength
-                defaultWorkoutTimes={defaultWorkoutTimes}
-                onSetDone={
-                  reportId && hasSeparateStrength
-                    ? (done) => onToggleStrength(reportId, workout.id, done)
-                    : undefined
-                }
-                onUpdateTime={hasSeparateStrength ? updateTime : undefined}
-              >
-                {workout.strengthStructure && !strengthContent.includes('\n') && (
-                  <WorkoutSteps workout={{ strengthStructure: workout.strengthStructure }} units={units} />
-                )}
-                <MarkdownContent
-                  content={strengthContent}
-                  className={`max-w-3xl text-sm leading-relaxed ${
-                    hasSeparateStrength && workout.strengthCompleted
-                      ? 'text-stone-500 dark:text-stone-400'
-                      : 'text-stone-700 dark:text-stone-300'
-                  }`}
-                />
-              </WorkoutActions>
-            </section>
-          )}
-
-          {editingNotes && reportId && onSaveWorkoutNotes ? (
-            <div>
-              <NoteEditor
-                label="Your notes"
-                placeholder={hasCoach ? 'How did it go? Anything your coach should know?' : 'How did it go?'}
-                initialText={workout.athleteNotes}
-                allowEmpty={Boolean(workout.athleteNotes)}
-                onSave={(text) => onSaveWorkoutNotes(reportId, workout.id, text)}
-                onClose={() => setEditingNotes(false)}
-              />
-            </div>
-          ) : workout.athleteNotes ? (
-            <div className="max-w-3xl text-sm leading-relaxed text-stone-700 dark:text-stone-300">
-              <p className="whitespace-pre-wrap break-words">
-                <strong className="text-slop-ink">Your Notes: </strong>
-                {workout.athleteNotes}
-              </p>
-              {canEditNotes && (
-                <button
-                  type="button"
-                  onClick={() => setEditingNotes(true)}
-                  className="mt-1 text-xs font-bold text-slop-accent hover:underline pointer-coarse:py-3"
-                >
-                  Edit notes
-                </button>
-              )}
-            </div>
-          ) : (
-            canAddNotes && (
-              <div>
-                <AddNoteButton onClick={() => setEditingNotes(true)}>
-                  <SquarePen aria-hidden="true" className="h-3.5 w-3.5" />
-                  {hasCoach ? 'Add notes for your coach' : 'Add notes'}
-                </AddNoteButton>
-              </div>
-            )
-          )}
-
-        </>
-      )}
+      {workouts.map((planned, index) => (
+        <div key={planned.id} className={`space-y-5 ${index > 0 ? SECTION_CLASS : ''}`}>
+          <PlannedWorkoutSection {...props} workout={planned} title={workouts.length > 1 ? planned.title : undefined} />
+        </div>
+      ))}
 
       {(day.runs.length > 0 || syncedStrength || day.adHocStrength.length > 0) && (
         <div className={workout ? SECTION_CLASS : ''}>
@@ -725,43 +772,44 @@ export function DayDetailContent({
                 timezone={timezone}
               />
             ))}
-            {day.runs.map((run) => (
-              <div key={run.id}>
-                <LoggedRun
-                  run={run}
-                  units={units}
-                  timezone={timezone}
-                  isMatchedToWorkout={matchedRunIds.has(run.id)}
-                  isComparedToPlan={
-                    run.adHocWorkout
-                      ? hasAdHocTargets(adHocPlannedWorkout(run, day.date)!)
-                      : comparedSession !== undefined &&
-                        sessionRuns.length === 1 &&
-                        matchedRunIds.has(run.id)
-                  }
-                  isTreadmill={isTreadmillRun(
-                    run,
-                    matchedRunIds.has(run.id) ? workout : null
-                  )}
-                  shoes={shoes}
-                  isOffline={isOffline}
-                  onSelectRunShoe={onSelectRunShoe}
-                  onAddShoe={onAddShoe}
-                  onSaveRunCorrection={onSaveRunCorrection}
-                  onRevertRunCorrection={onRevertRunCorrection}
-                  onSaveRunNote={
-                    onSaveRunNote ? (noteId, content) => onSaveRunNote(run.id, noteId, content) : undefined
-                  }
-                  onDeleteRunNote={onDeleteRunNote}
-                  hasCoach={hasCoach}
-                  targets={
-                    run.adHocWorkout && (
-                      <AdHocTargets run={run} date={day.date} units={units} isOffline={isOffline} />
-                    )
-                  }
-                />
-              </div>
-            ))}
+            {day.runs.map((run) => {
+              const planned = workoutOfRun(run);
+              return (
+                <div key={run.id}>
+                  <LoggedRun
+                    run={run}
+                    units={units}
+                    timezone={timezone}
+                    isMatchedToWorkout={planned !== undefined}
+                    isComparedToPlan={
+                      run.adHocWorkout
+                        ? hasAdHocTargets(adHocPlannedWorkout(run, day.date)!)
+                        : planned !== undefined && hasWorkoutTargets(planned) && getSessionRuns(planned).length === 1
+                    }
+                    isTreadmill={isTreadmillRun(
+                      run,
+                      planned ?? null
+                    )}
+                    shoes={shoes}
+                    isOffline={isOffline}
+                    onSelectRunShoe={onSelectRunShoe}
+                    onAddShoe={onAddShoe}
+                    onSaveRunCorrection={onSaveRunCorrection}
+                    onRevertRunCorrection={onRevertRunCorrection}
+                    onSaveRunNote={
+                      onSaveRunNote ? (noteId, content) => onSaveRunNote(run.id, noteId, content) : undefined
+                    }
+                    onDeleteRunNote={onDeleteRunNote}
+                    hasCoach={hasCoach}
+                    targets={
+                      run.adHocWorkout && (
+                        <AdHocTargets run={run} date={day.date} units={units} isOffline={isOffline} />
+                      )
+                    }
+                  />
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

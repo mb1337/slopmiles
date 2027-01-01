@@ -391,9 +391,11 @@ nonisolated struct RunEngine: Codable, Sendable {
         return stepSeconds < 10
     }
 
-    /// Enough of the plan was run to call it done.
+    /// Enough of the plan was run to call it done. A race day's warm-up and cooldown are as long as the athlete
+    /// makes them, so the race comes next however short the warm-up was.
     var countsAsDone: Bool {
         guard let plan else { return false }
+        if plan.racePart == .warmup || plan.racePart == .cooldown { return true }
         if plan.minutes > 0 { return now.seconds >= plan.minutes * 60 / 2 }
         return now.meters >= plan.meters / 2
     }

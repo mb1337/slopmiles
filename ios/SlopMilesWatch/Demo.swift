@@ -14,6 +14,24 @@ enum Demo {
             plan.isDone = name == "done"
             return plan
         }
+        if name.hasPrefix("raceday") || name == "autorace" {
+            // `raceday1` with the warm-up saved, `raceday2` with the race too.
+            var race = race
+            race.date = today
+            if name == "autorace" {
+                // Short enough to finish, and new each time, since the watch remembers what's done.
+                (race.id, race.minutes) = (UUID().uuidString, 30.25)
+                race.structure?.blocks = [.init(repeat: 1, steps: [WorkoutStep(durationSeconds: 15, purpose: "work")])]
+            }
+            plans = race.raceParts(units: .mi)
+            let saved = name == "autorace" ? 0 : Int(name.dropFirst("raceday".count)) ?? 0
+            for index in plans.indices { plans[index].isDone = index < saved }
+        }
+        if name == "double" {
+            var evening = treadmill
+            (evening.id, evening.title, evening.time, evening.date) = ("evening", "Evening Shakeout", "17:00", today)
+            plans = [plans[0], evening]
+        }
         for (days, plan) in [(1, marathon), (3, fartlek)] {
             var plan = plan
             plan.date = PhoneLink.day(of: .now.addingTimeInterval(Double(days) * 86400))
@@ -40,6 +58,25 @@ enum Demo {
         let run = RunSession.shared
         switch name {
         case "start": run.showReady(intervals, heartRate: 92)
+        case "racewarmup": run.show(at(race.raceParts(units: .mi)[0], [(500, 2.9)], heart: 141))
+        case "race": run.show(at(race.raceParts(units: .mi)[1], [(700, 4.3)], heart: 178))
+        case "racefinish": run.show(at(race.raceParts(units: .mi)[1], [(1170, 4.3)], heart: 184))
+        case "autorace":
+            // A race day by the Action button alone, but for the shoes and ending each run.
+            Task {
+                for part in ["warm-up", "race", "cooldown"] {
+                    await run.pressActionButton()
+                    print("SAVED \(part) ready", run.phase, run.upcoming?.plan?.title ?? "-", run.needsShoe)
+                    run.wear(shoes[part == "race" ? 1 : 0])
+                    try? await Task.sleep(for: .seconds(3))
+                    await run.pressActionButton()
+                    try? await Task.sleep(for: .seconds(10))
+                    await run.end()
+                    print("SAVED \(part) ok", run.isSaved, run.error ?? "", run.shoe?.name ?? "-")
+                    await printSavedRun()
+                }
+                print("SAVED next", PhoneLink.shared.todaysPlans().first { !PhoneLink.shared.isDone($0) }?.title ?? "-")
+            }
         case "pickshoe", "noshoes": run.showReady(intervals, heartRate: 92, asksForShoe: true)
         case "shoe":
             run.showReady(intervals, heartRate: 92)
@@ -261,6 +298,14 @@ enum Demo {
         warmup: WorkoutStep(durationSeconds: 1200),
         blocks: [.init(repeat: 1, steps: [
             WorkoutStep(distanceMeters: 8 * 1609.344, minSpeedMps: 1609.344 / 465, maxSpeedMps: 1609.344 / 455, purpose: "work"),
+        ])],
+        cooldown: WorkoutStep(durationSeconds: 600)
+    ))
+
+    private static let race = plan("6", "Jingle Bell 5K", 55, WorkoutStructure(
+        warmup: WorkoutStep(durationSeconds: 1200, cue: "Easy, with 4 strides"),
+        blocks: [.init(repeat: 1, steps: [
+            WorkoutStep(distanceMeters: 5000, minSpeedMps: 5000.0 / 1200, maxSpeedMps: 5000.0 / 1170, purpose: "work"),
         ])],
         cooldown: WorkoutStep(durationSeconds: 600)
     ))

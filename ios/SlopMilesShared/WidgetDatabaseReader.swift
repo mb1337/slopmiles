@@ -33,19 +33,28 @@ nonisolated enum WidgetDatabaseReader {
         var nextTitle: String?
         var nextDate: String?
         var count = 0
-        struct MiniWorkout: Decodable { var title: String; var workoutType: String; var completed: Bool? }
+        struct MiniRun: Decodable {
+            var id: String, title: String, workoutType: String
+            var scheduledTime: String?, completed: Bool?, skipped: [String]?
+        }
+        struct SecondRun: Decodable { var secondRun: MiniRun? }
         let decoder = JSONDecoder()
         for row in upcomingRows {
-            guard let id = row.string("id"),
-                  let json = row.string("workout_json"),
+            guard let json = row.string("workout_json"),
                   let data = json.data(using: .utf8),
-                  let w = try? decoder.decode(MiniWorkout.self, from: data),
-                  w.workoutType != "rest" else { continue }
-            count += 1
-            let isDone = w.completed == true || matchedRunIDs.contains(id)
-            if nextTitle == nil && !isDone {
-                nextTitle = w.title
-                nextDate = row.string("date")
+                  let first = try? decoder.decode(MiniRun.self, from: data) else { continue }
+            var workouts = [first]
+            if let second = (try? decoder.decode(SecondRun.self, from: data))?.secondRun {
+                let isEarlier = (second.scheduledTime ?? "~") < (first.scheduledTime ?? "")
+                workouts.insert(second, at: isEarlier ? 0 : 1)
+            }
+            for w in workouts where w.workoutType != "rest" && w.skipped?.contains("main") != true {
+                count += 1
+                let isDone = w.completed == true || matchedRunIDs.contains(w.id)
+                if nextTitle == nil && !isDone {
+                    nextTitle = w.title
+                    nextDate = row.string("date")
+                }
             }
         }
 

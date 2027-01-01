@@ -1,4 +1,5 @@
 import type { PlannedWorkout, WeeklyReviewAnalysis, WorkoutType } from '../../shared/types.js';
+import { allWorkouts } from '../../shared/doubles.js';
 import { allowsStepMeters } from '../../shared/courses.js';
 import { flattenStructure } from '../../shared/workoutStructure.js';
 import { PLAN_DATES, type CaseCheck, type WeeklyReviewCase } from './cases.js';
@@ -31,7 +32,7 @@ const isRun = (w: PlannedWorkout) => RUN_TYPES.has(w.workoutType);
 
 /** Planned running time in minutes: treadmill runs have no distance, so time is the common measure. */
 export function runMinutes(plan: PlannedWorkout[], options?: { excludeDate?: string }): number {
-  return plan
+  return allWorkouts(plan)
     .filter((w) => isRun(w) && w.date !== options?.excludeDate)
     .reduce((sum, w) => sum + (Number.isFinite(w.targetDurationMinutes) ? w.targetDurationMinutes : 0), 0);
 }
@@ -122,6 +123,17 @@ export function caseCheck(
 ): CheckResult {
   const plan = analysis.plan ?? [];
   switch (check.id) {
+    case 'second-runs': {
+      const days = plan.filter((w) => w.secondRun);
+      const hard = days.filter((w) => w.secondRun && HARD_TYPES.has(w.secondRun.workoutType));
+      return {
+        id: check.id,
+        passed: days.length >= check.min && days.length <= check.max && hard.length === 0,
+        detail: days.length
+          ? `second runs on ${days.map((w) => `${w.dayOfWeek} (${w.secondRun?.title})`).join(', ')}`
+          : 'no second runs',
+      };
+    }
     case 'run-days': {
       const days = runDates(plan);
       return {
@@ -329,5 +341,9 @@ export function gradeReview(
   testCase: WeeklyReviewCase,
   retiredNoteIds: string[] = []
 ): CheckResult[] {
-  return [...universalChecks(analysis), ...testCase.checks.map((check) => caseCheck(check, analysis, testCase, retiredNoteIds))];
+  // Nobody gets a second run that they didn't ask for.
+  const checks: CaseCheck[] = testCase.checks.some(({ id }) => id === 'second-runs')
+    ? testCase.checks
+    : [...testCase.checks, { id: 'second-runs', min: 0, max: 0 }];
+  return [...universalChecks(analysis), ...checks.map((check) => caseCheck(check, analysis, testCase, retiredNoteIds))];
 }

@@ -21,7 +21,7 @@ for (const r of slice) {
     console.log(`[Plan ${r.planStartDate}..${r.planEndDate}] (id=${r.id}) planned by the athlete, without a review`);
     if (full && r.planSummary?.length) {
       console.log(
-        `  Plan: ${r.planSummary.map((w) => `${w.dayOfWeek.slice(0, 3)} ${w.title}(${w.workoutType},${w.targetDurationMinutes}m${w.completed ? ',done' : ''})`).join(' | ')}`
+        `  Plan: ${r.planSummary.map((w) => `${w.dayOfWeek.slice(0, 3)} ${w.title}(${w.workoutType},${w.targetDurationMinutes}m${w.isSecondRun ? ',second run that day' : ''}${w.completed ? ',done' : w.skipped?.includes('main') ? ',skipped by the athlete' : ''})`).join(' | ')}`
       );
     }
     continue;
@@ -45,7 +45,7 @@ for (const r of slice) {
     }
     if (r.planSummary?.length) {
       console.log(
-        `  Plan: ${r.planSummary.map((w) => `${w.dayOfWeek.slice(0, 3)} ${w.title}(${w.workoutType},${w.targetDurationMinutes}m${w.completed ? ',done' : ''})`).join(' | ')}`
+        `  Plan: ${r.planSummary.map((w) => `${w.dayOfWeek.slice(0, 3)} ${w.title}(${w.workoutType},${w.targetDurationMinutes}m${w.isSecondRun ? ',second run that day' : ''}${w.completed ? ',done' : w.skipped?.includes('main') ? ',skipped by the athlete' : ''})`).join(' | ')}`
       );
     }
   }

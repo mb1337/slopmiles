@@ -6,7 +6,8 @@
  * A cut costs nothing where a recording ended, the watch changed step or the athlete pressed the
  * lap button, so those win whenever they make sense. Without them, the cuts fall where pace changes.
  */
-import type { DataSourceMode, HealthSeries, HealthWorkoutUpload, PlannedWorkout, SyncedRun, UnitPreference } from '../../shared/types.js';
+import { allWorkouts } from '../../shared/doubles.js';
+import type { DataSourceMode, HealthSeries, HealthWorkoutUpload, PlannedWorkout, SyncedRun, UnitPreference, WorkoutStructure } from '../../shared/types.js';
 import { formatDuration, formatPace } from '../../shared/format.js';
 import {
   slowestPiece,
@@ -16,6 +17,7 @@ import {
 } from '../../shared/workoutComparison.js';
 import { isTreadmillRun } from '../../shared/runCorrections.js';
 import { getSessionRuns } from '../../shared/workoutSession.js';
+import { isPartSkipped } from '../../shared/workoutUtils.js';
 import {
   flattenStructure,
   formatStepGoal,
@@ -450,7 +452,25 @@ export function compareWorkout(
   const uploads = listHealthWorkouts({ source: healthSource, ids: runs.map((run) => run.id) });
   // Planned on a treadmill, or any of the runs recorded indoors, even on a day planned outside.
   const treadmill = runs.some((run) => isTreadmillRun(run, workout));
-  return compareStructure(workout.structure, runs, new Map(uploads.map((upload) => [upload.id, upload])), { treadmill });
+  const recordings = new Map(uploads.map((upload) => [upload.id, upload]));
+  const { warmup, cooldown, blocks } = workout.structure;
+  const skipsWarmup = isPartSkipped(workout, 'warmup');
+  const structure: WorkoutStructure = {
+    ...(warmup && !skipsWarmup ? { warmup } : {}),
+    blocks,
+    ...(cooldown && !isPartSkipped(workout, 'cooldown') ? { cooldown } : {}),
+  };
+  const comparison = compareStructure(structure, runs, recordings, { treadmill });
+  if (comparison || workout.workoutType !== 'race' || !structure.warmup) return comparison;
+  // A race is often recorded without its warmup, which would otherwise have to be somewhere in the race.
+  const { warmup: missing, ...withoutWarmup } = structure;
+  const found = compareStructure(withoutWarmup, runs, recordings, { treadmill });
+  return (
+    found && {
+      ...found,
+      steps: [{ kind: 'warmup', planned: { repeat: 1, ...missing }, pieces: [], completed: 0 }, ...found.steps],
+    }
+  );
 }
 
 const STEP_NAMES = { warmup: 'Warmup', work: 'Hard part', recovery: 'Recovery', cooldown: 'Cooldown' };
@@ -497,7 +517,7 @@ export function describeStepResults(
     return comparison ? [[workout.id, describeComparison(comparison, units)] as const] : [];
   };
   return new Map([
-    ...workouts.flatMap((workout) => describe(workout)),
+    ...allWorkouts(workouts).flatMap((workout) => describe(workout)),
     ...runs.flatMap((run) => {
       const workout = adHocPlannedWorkout(run, run.startDate.slice(0, 10));
       return workout ? describe(workout, [run]) : [];

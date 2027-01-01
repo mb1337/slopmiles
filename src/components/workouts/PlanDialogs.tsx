@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Plus } from 'lucide-react';
+import { canHaveSecondRun } from '../../../shared/doubles';
 import type { PlanDayChange } from '../../../shared/planEditing';
 import { addDaysIso, buildTrainingWeeks, getDayOfWeekName, type TrainingDay } from '../../../shared/trainingWeeks';
 import type { AppSettings, UnitPreference, WeeklyReportRecord, WorkoutTemplate } from '../../../shared/types';
@@ -62,6 +63,7 @@ export function PickDayDialog({
   intro,
   days,
   confirmFor,
+  secondRunFor,
   onPick,
   onClose,
 }: {
@@ -70,18 +72,20 @@ export function PickDayDialog({
   days: TrainingDay[];
   /** What picking the day would replace, to ask first. */
   confirmFor?: (day: TrainingDay) => string | null;
+  /** Whether the day could have the workout as its second run instead. */
+  secondRunFor?: (day: TrainingDay) => boolean;
   /** Rejects when it couldn't be planned. */
-  onPick: (day: TrainingDay) => Promise<void>;
+  onPick: (day: TrainingDay, asSecondRun?: boolean) => Promise<void>;
   onClose: () => void;
 }) {
   const [confirming, setConfirming] = useState<TrainingDay | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const pick = async (day: TrainingDay) => {
+  const pick = async (day: TrainingDay, asSecondRun = false) => {
     setBusy(true);
     setError(null);
     try {
-      await onPick(day);
+      await onPick(day, asSecondRun);
       onClose();
     } catch (err) {
       setError(errorText(err));
@@ -99,10 +103,20 @@ export function PickDayDialog({
             <span>
               Replace “{confirmFor?.(confirming)}” on {dayLabel(confirming)}?
             </span>
-            <span className="flex gap-2">
+            <span className="flex flex-wrap gap-2">
               <button type="button" onClick={() => setConfirming(null)} className={SECONDARY_BUTTON_CLASS}>
                 Cancel
               </button>
+              {secondRunFor?.(confirming) && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void pick(confirming, true)}
+                  className={SECONDARY_BUTTON_CLASS}
+                >
+                  Add as second run
+                </button>
+              )}
               <button type="button" disabled={busy} onClick={() => void pick(confirming)} className={PRIMARY_BUTTON_CLASS}>
                 Replace
               </button>
@@ -151,7 +165,12 @@ export function AddToDayDialog({
       intro={workout.title}
       days={days}
       confirmFor={(day) => replacedBy(workout, day)}
-      onPick={(day) => onChangePlan([addToDay(workout, day.date)])}
+      secondRunFor={({ workout: planned }) =>
+        workout.workoutType !== 'strength' && planned !== null && canHaveSecondRun(planned) && !planned.secondRun
+      }
+      onPick={(day, asSecondRun) =>
+        onChangePlan([asSecondRun ? { date: day.date, secondRun: workout } : addToDay(workout, day.date)])
+      }
       onClose={onClose}
     />
   );
@@ -196,6 +215,7 @@ export function WorkoutSteps({ workout, units }: { workout: Parameters<typeof wo
 export function PickWorkoutDialog({
   title,
   note,
+  runsOnly = false,
   library,
   units,
   onPick,
@@ -205,6 +225,8 @@ export function PickWorkoutDialog({
   title: string;
   /** What picking one replaces. */
   note?: string;
+  /** For a second run, which can't be strength. */
+  runsOnly?: boolean;
   library: WorkoutLibrary;
   units: UnitPreference;
   /** Rejects when it couldn't be planned. */
@@ -212,6 +234,8 @@ export function PickWorkoutDialog({
   onNew: () => void;
   onClose: () => void;
 }) {
+  const fits = ({ workoutType }: WorkoutTemplate) => !runsOnly || workoutType !== 'strength';
+  const saved = library.workouts?.filter(({ workout }) => fits(workout)) ?? [];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const row = (key: string, workout: WorkoutTemplate, onUsed?: () => void): ReactNode => (
@@ -244,16 +268,16 @@ export function PickWorkoutDialog({
         <Plus aria-hidden="true" className="h-3.5 w-3.5" />
         New workout
       </button>
-      {library.workouts && library.workouts.length > 0 && (
+      {saved.length > 0 && (
         <>
           <h2 className="mt-3 text-xs font-bold text-stone-600 dark:text-stone-400">My workouts</h2>
           <ul className="-mx-3 mt-1">
-            {library.workouts.map((saved) => row(saved.id, saved.workout, () => library.markUsed(saved)))}
+            {saved.map((entry) => row(entry.id, entry.workout, () => library.markUsed(entry)))}
           </ul>
         </>
       )}
       <h2 className="mt-4 text-xs font-bold text-stone-600 dark:text-stone-400">Starters</h2>
-      <ul className="-mx-3 mt-1">{STARTER_WORKOUTS.map((workout) => row(workout.title, workout))}</ul>
+      <ul className="-mx-3 mt-1">{STARTER_WORKOUTS.filter(fits).map((workout) => row(workout.title, workout))}</ul>
     </WorkoutDialog>
   );
 }
@@ -276,7 +300,7 @@ export function ImportDialog({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const days = file.kind === 'week' ? file.days : [{ day: '', workout: file.workout, strength: undefined }];
+  const days = file.kind === 'week' ? file.days : [{ day: '', workout: file.workout, strength: undefined, secondRun: undefined }];
   return (
     <WorkoutDialog
       title={file.kind === 'week' ? 'Import a Week' : 'Import a Workout'}
@@ -304,10 +328,10 @@ export function ImportDialog({
       }
     >
       <ul className="space-y-4">
-        {days.map(({ day, workout, strength }) => (
+        {days.map(({ day, workout, strength, secondRun }) => (
           <li key={day} className="space-y-2">
             {day && <h2 className="text-xs font-bold text-stone-600 dark:text-stone-400">{day}</h2>}
-            {[workout, strength].map(
+            {[workout, strength, secondRun].map(
               (shared, index) =>
                 shared && (
                   <div key={index} className="space-y-1.5">

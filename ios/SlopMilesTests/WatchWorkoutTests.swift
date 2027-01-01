@@ -173,6 +173,101 @@ struct WatchWorkoutTests {
         #expect(Coordinate(text: "41.88, -87.62, extra") == nil)
     }
 
+    /// Either of a day's two runs can be skipped on the watch, and strength stays with the run it's added to.
+    @Test func aDayCanHaveTwoRuns() throws {
+        var day = run("2026-12-16", strengthAddon: "Core", strengthStructure: sampleStrength(title: nil))
+        day.scheduledTime = "07:00"
+        var evening = run("2026-12-16", type: .recovery)
+        (evening.id, evening.skipped) = ("evening", ["main"])
+        day.second = evening.asSecondRun(of: day)
+        let week = TrainingWeekBuilder.build(
+            reports: [WeeklyReport(
+                id: "r", createdAt: "2026-12-13T00:00:00Z", weekStartDate: "2026-12-07", weekEndDate: "2026-12-13",
+                planStartDate: "2026-12-14", planEndDate: "2026-12-20", dataSource: "apple_health",
+                generatorMode: "", modelUsed: "", triggerType: "", runsCount: 0, totalDistanceKm: 0,
+                totalMovingSeconds: 0, totalElevationMeters: 0, analysis: WeeklyReviewAnalysis(reviewMarkdown: "", plan: [day])
+            )],
+            runs: [], races: [], today: "2026-12-16", reviewDayOfWeek: 0, dataSource: "apple_health"
+        )
+        let book = WatchLink.book(
+            weeks: week, today: "2026-12-16", units: .km, defaultTimes: nil, courses: nil, shoes: nil, accent: 0, theme: .tangerine
+        )
+        #expect(book.workouts.map(\.id) == [day.id, StrengthPlan.id(for: day.id), "evening"])
+        #expect(book.plans.map(\.isSkipped) == [false, true] && book.plans.map(\.time) == ["07:00", "17:00"])
+        #expect(book.workouts.last?.skipTarget?.workoutID == "evening")
+        let schedule = WatchWorkoutBuilder.schedule(weeks: week, today: "2026-12-16", units: .km, defaultTimes: nil)
+        #expect(!schedule.upcoming.contains { $0.workoutID == "evening" })
+    }
+
+    @Test func aRaceDayIsRecordedInParts() throws {
+        let race = WorkoutStep(distanceMeters: 5000, minSpeedMps: 4.1, maxSpeedMps: 4.3, purpose: "work")
+        var day = run("2026-12-16", type: .race, structure: WorkoutStructure(
+            warmup: WorkoutStep(durationSeconds: 900), blocks: [.init(repeat: 1, steps: [race])],
+            cooldown: WorkoutStep(durationSeconds: 600)
+        ))
+        day.track = true
+        func parts() -> [RunPlan] { WatchLink.runPlans(for: day, units: .km) }
+        func next() -> RunPlan.RacePart? { WatchLink.nextRacePart(of: day, units: .km)?.racePart }
+
+        let plans = try JSONDecoder().decode([RunPlan].self, from: JSONEncoder().encode(parts()))
+        #expect(plans.map(\.id) == ["\(day.id).warmup", day.id, "\(day.id).cooldown"])
+        #expect(plans.map(\.racePart) == [.warmup, .race, .cooldown])
+        #expect(plans.map(\.minutes) == [15, 0, 10] && plans[1].meters == 5000)
+        #expect(plans.map(\.isTrack) == [false, true, false])
+        // The race starts with the race.
+        #expect(RunEngine(plan: plans[1], units: .km).step.kind == .work)
+        #expect(next() == .warmup)
+
+        // The warm-up alone completes the day, and may be as long as the race.
+        func record(_ runs: [(km: Double, minutes: Double)]) {
+            day.completed = true
+            day.completionSource = runs.isEmpty ? "manual" : "synced_run"
+            day.matchedRuns = runs.enumerated().map { index, run in
+                MatchedSyncedRun(
+                    runId: "r\(index)", name: "Morning Run", sportType: "Run", startDate: "2026-12-16T0\(index + 7):00:00Z",
+                    distanceMeters: run.km * 1000, movingTimeSeconds: run.minutes * 60, averageSpeedMps: 3
+                )
+            }
+            day.matchedRun = day.matchedRuns?.first
+        }
+        record([(5, 30)])
+        #expect(parts().allSatisfy { !$0.isDone } && next() == .race)
+        record([(5, 30), (5, 20)])
+        #expect(parts().allSatisfy { !$0.isDone } && next() == .cooldown)
+        // In three runs, all in one, or checked off by hand.
+        for runs in [[(5, 30), (5, 20), (2, 10)], [(9, 45)], []] as [[(km: Double, minutes: Double)]] {
+            record(runs)
+            #expect(parts().allSatisfy(\.isDone) && next() == nil)
+        }
+
+        // A skipped warm-up isn't waited for, and without the race there's nothing left.
+        day.applySkips([.warmup: true])
+        record([(5, 20)])
+        #expect(next() == .cooldown && parts().map(\.isSkipped) == [true, false, false])
+        record([(5, 20), (2, 10)])
+        #expect(next() == nil && parts().allSatisfy(\.isDone))
+        day.applySkips([.warmup: false])
+        record([(5, 30)])
+        #expect(day.canSkip(.main))
+        day.applySkips([.main: true])
+        #expect(day.sessionRuns.isEmpty && next() == nil && parts().allSatisfy { $0.isSkipped == true && !$0.isDone })
+        let target = try #require(WatchPlan.run(plans[0]).skipTarget)
+        #expect(target.workoutID == day.id && target.part == .warmup)
+        day.applySkips([.main: false])
+
+        // Saving one part also settles those before it, and a short warm-up still counts.
+        #expect(plans.map(\.idsDone.count) == [1, 2, 3])
+        #expect(plans[2].idsDone == plans.map(\.id))
+        #expect(RunEngine(plan: plans[0], units: .km).countsAsDone && !RunEngine(plan: plans[1], units: .km).countsAsDone)
+
+        // Nothing around the race, or not a race: one run.
+        day.structure = WorkoutStructure(blocks: [.init(repeat: 1, steps: [race])])
+        #expect(parts().map(\.id) == [day.id])
+        #expect(WatchLink.runPlans(for: run("2026-12-17", type: .tempo, structure: WorkoutStructure(
+            warmup: WorkoutStep(durationSeconds: 900), blocks: [.init(repeat: 1, steps: [race])]
+        )), units: .km).count == 1)
+    }
+
     @Test func intervalsBecomeACustomWorkout() throws {
         let structure = WorkoutStructure(
             warmup: WorkoutStep(durationSeconds: 900),

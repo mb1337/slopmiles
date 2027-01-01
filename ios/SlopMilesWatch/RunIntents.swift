@@ -25,16 +25,8 @@ struct StartRunIntent: StartWorkoutIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         let run = RunSession.shared
-        if run.phase == .idle {
-            switch PhoneLink.shared.todaysPlans().first(where: { !PhoneLink.shared.isDone($0) }) {
-            case .strength(let plan): await run.prepare(strength: plan)
-            case .run(let plan): await run.prepare(plan: plan, units: PhoneLink.shared.units)
-            case nil: await run.prepare(plan: nil, units: PhoneLink.shared.units)
-            }
-        } else {
-            // Until the run has started, the watch may send the second press here too.
-            await run.pressActionButton()
-        }
+        // Until the run has started, the watch may send the second press here too.
+        await run.pressActionButton()
         guard run.phase == .ready || run.phase == .running else { return .result() }
         return .result(actionButtonIntent: RunButtonIntent())
     }

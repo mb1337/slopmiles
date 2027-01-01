@@ -64,7 +64,7 @@ struct PlanDayList: View {
 
     private func caption(_ day: TrainingDay) -> String {
         guard let workout = day.plannedWorkout else { return String(localized: "Nothing planned") }
-        let title = workout.workoutType == .rest ? workout.normalizedStrengthAddon ?? workout.title : workout.title
+        let title = workout.workoutType == .rest ? workout.normalizedStrengthAddon ?? workout.title : day.primaryTitle
         if day.isPlanDone { return String(localized: "\(title) · Done") }
         guard workout.workoutType != .rest, let strength = workout.normalizedStrengthAddon else { return title }
         return "\(title) + \(strength)"
@@ -118,9 +118,12 @@ struct AddToDaySheet: View {
             isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }),
             titleVisibility: .visible, presenting: replacing
         ) { day in
+            if !workout.isStrength, day.workout?.canHaveSecondRun == true, day.workout?.second == nil {
+                Button("Add as Second Run") { add(to: day, asSecondRun: true) }
+            }
             Button("Replace", role: .destructive) { add(to: day) }
         } message: { day in
-            Text("\(DateFormatting.weekdayMonthDay(day.date)) can have one run, with strength added to it.")
+            Text("It's planned for \(DateFormatting.weekdayMonthDay(day.date)).")
         }
         .errorAlert($error)
     }
@@ -134,10 +137,10 @@ struct AddToDaySheet: View {
         return [.strength, .rest].contains(planned.workoutType) ? nil : planned.title
     }
 
-    private func add(to day: TrainingDay) {
+    private func add(to day: TrainingDay, asSecondRun: Bool = false) {
         Task {
             await $error.capture("Couldn't add the workout") {
-                try await session.plan(workout, on: day.date, savedID: savedID)
+                try await session.plan(workout, on: day.date, savedID: savedID, asSecondRun: asSecondRun)
                 dismiss()
             }
         }
@@ -179,6 +182,7 @@ struct PickWorkoutSheet: View {
     var date: String
     /// To add to the day's run.
     var isStrength = false
+    var isSecondRun = false
 
     @Environment(AppSession.self) private var session
     @Environment(WorkoutLibrary.self) private var library
@@ -221,8 +225,8 @@ struct PickWorkoutSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .navigationDestination(for: WorkoutRoute.self) { route in
                 if case .editor(let workout, _) = route {
-                    WorkoutEditorView(workout: workout, path: $path, finishTitle: String(localized: "Add to \(dayName)"), onFinish: { workout in
-                        try await session.plan(workout, on: date)
+                    WorkoutEditorView(workout: workout, path: $path, finishTitle: String(localized: "Add to \(dayName)"), runsOnly: isSecondRun, onFinish: { workout in
+                        try await session.plan(workout, on: date, asSecondRun: isSecondRun)
                         dismiss()
                     })
                 }
@@ -231,7 +235,7 @@ struct PickWorkoutSheet: View {
         }
     }
 
-    private func fits(_ workout: WorkoutTemplate) -> Bool { !isStrength || workout.isStrength }
+    private func fits(_ workout: WorkoutTemplate) -> Bool { isStrength ? workout.isStrength : !isSecondRun || !workout.isStrength }
 
     private func row(_ workout: WorkoutTemplate, action: @escaping () -> Void) -> some View {
         Button(action: action) { WorkoutRow(workout: workout, symbol: "plus") }.buttonStyle(.plain)
@@ -240,7 +244,7 @@ struct PickWorkoutSheet: View {
     private func add(_ workout: WorkoutTemplate, savedID: String? = nil) {
         Task {
             await $error.capture("Couldn't add the workout") {
-                try await session.plan(workout, on: date, savedID: savedID)
+                try await session.plan(workout, on: date, savedID: savedID, asSecondRun: isSecondRun)
                 dismiss()
             }
         }
@@ -252,6 +256,7 @@ struct EditPlannedWorkoutSheet: View {
     var date: String
     var workout: PlannedWorkout
     var isAddedStrength: Bool
+    var isSecondRun = false
     @Environment(AppSession.self) private var session
     @Environment(\.dismiss) private var dismiss
 
@@ -261,10 +266,11 @@ struct EditPlannedWorkoutSheet: View {
                 // Cancel empties the path of a pushed editor. This one is all the sheet has.
                 WorkoutEditorView(
                     workout: template, path: Binding { [] } set: { _ in }, title: String(localized: "Edit Workout"),
-                    finishTitle: String(localized: "Save"), lockType: isAddedStrength, onCancel: { dismiss() }
+                    finishTitle: String(localized: "Save"), lockType: isAddedStrength, runsOnly: isSecondRun, onCancel: { dismiss() }
                 ) { edited in
                     try await session.changePlan([
-                        isAddedStrength ? PlanDayChange(date: date, strength: .set(edited))
+                        isSecondRun ? PlanDayChange(date: date, secondRun: .set(edited), editing: workout.id)
+                            : isAddedStrength ? PlanDayChange(date: date, strength: .set(edited))
                             : PlanDayChange(date: date, workout: edited, editing: workout.id),
                     ])
                     dismiss()
@@ -393,7 +399,7 @@ struct WeekImportSheet: View {
                             VStack(alignment: .leading, spacing: 0) {
                                 Text(name(of: day)).bodyFont(12, weight: .bold).foregroundStyle(SlopTheme.muted)
                                     .padding(.horizontal, 14).padding(.top, 10)
-                                ForEach([day.workout, day.strength].compactMap(\.self), id: \.self) { WorkoutRow(workout: $0, symbol: nil) }
+                                ForEach([day.workout, day.strength, day.secondRun].compactMap(\.self), id: \.self) { WorkoutRow(workout: $0, symbol: nil) }
                             }
                         }
                     }

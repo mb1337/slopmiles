@@ -11,6 +11,8 @@ struct WorkoutEditorView: View {
     private var finishTitle: String?
     /// Keep the workout type fixed (e.g. when editing an added strength workout).
     private var lockType = false
+    /// For a second run, which can't be strength.
+    private var runsOnly = false
     private var onCancel: (() -> Void)?
     private var onFinish: ((WorkoutTemplate) async throws -> Void)?
     @State private var isFinishing = false
@@ -31,10 +33,11 @@ struct WorkoutEditorView: View {
 
     init(
         workout: WorkoutTemplate, savedID: String? = nil, path: Binding<[WorkoutRoute]>, title: String? = nil,
-        finishTitle: String? = nil, lockType: Bool = false, onCancel: (() -> Void)? = nil,
+        finishTitle: String? = nil, lockType: Bool = false, runsOnly: Bool = false, onCancel: (() -> Void)? = nil,
         onFinish: ((WorkoutTemplate) async throws -> Void)? = nil
     ) {
         let draft = workout.expanded
+        self.runsOnly = runsOnly
         (self.title, self.finishTitle, self.lockType, self.onCancel, self.onFinish) = (title, finishTitle, lockType, onCancel, onFinish)
         (self.savedID, _path, original) = (savedID, path, draft)
         _draft = State(initialValue: draft)
@@ -122,7 +125,7 @@ struct WorkoutEditorView: View {
 
     private var typeChips: some View {
         FlowLayout(spacing: 6, lineSpacing: 6) {
-            ForEach(WorkoutTemplate.types, id: \.self) { type in
+            ForEach(WorkoutTemplate.types.filter { !runsOnly || $0 != .strength }, id: \.self) { type in
                 Chip(type.label, isOn: draft.workoutType == type, hue: type.hue) { choose(type) }
             }
         }

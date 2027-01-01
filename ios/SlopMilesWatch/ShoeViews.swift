@@ -1,13 +1,13 @@
 import ImageIO
 import SwiftUI
 
-/// Asks which shoe the run is in, before anything else. The athlete picks one or says to skip it.
+/// Asks which shoe the run is in, before anything else. The athlete picks one or none, or skips the workout.
 struct ShoeStep: View {
     @Environment(RunSession.self) private var run
 
     var body: some View {
         NavigationStack {
-            ShoePicker(skip: "Skip")
+            ShoePicker(offersSkip: true)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Cancel", systemImage: "xmark") { run.cancel() }
@@ -28,7 +28,7 @@ struct ShoeLink: View {
     var body: some View {
         let shown = ShoePhoto.image(loaded, at: photoURL, maxPixels: ShoePhoto.thumbnailPixels)
         if !phone.shoes.isEmpty || run.shoe != nil {
-            NavigationLink { ShoePicker(skip: "None") } label: {
+            NavigationLink { ShoePicker() } label: {
                 HStack(spacing: 8) {
                     if let shown {
                         // Fills the row's rounded end.
@@ -64,8 +64,8 @@ struct ShoeLink: View {
 
 /// The rotation in its order, each shoe's photo as wide as the screen.
 private struct ShoePicker: View {
-    /// What the button for no shoe says.
-    var skip: LocalizedStringKey
+    /// Below the shoes, a button to skip the whole workout.
+    var offersSkip = false
     @Environment(RunSession.self) private var run
     @Environment(PhoneLink.self) private var phone
     @Environment(\.dismiss) private var dismiss
@@ -79,11 +79,14 @@ private struct ShoePicker: View {
                         .buttonStyle(CardStyle())
                         .accessibilityAddTraits(isWorn ? .isSelected : [])
                 }
+                if offersSkip, run.skippable != nil {
+                    Button("Skip Workout", systemImage: "forward.end.fill") { run.skipWorkout() }
+                }
             }
             .padding(.bottom, WatchSize.bottom)
         }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { Button(skip) { pick(nil) } }
+            ToolbarItem(placement: .topBarTrailing) { Button("None") { pick(nil) } }
         }
     }
 

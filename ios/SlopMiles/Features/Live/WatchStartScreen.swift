@@ -12,7 +12,7 @@ struct WatchStartButton: View {
     /// Nil when it can't be started: no watch with the app, no steps, already done, or a workout is going on.
     static func plan(for workout: PlannedWorkout, isStrength: Bool) -> WatchPlan? {
         guard LiveWorkoutStore.shared.workout == nil,
-              let plan = WatchLink.shared.plan(for: workout.id, isStrength: isStrength), !plan.isDone else { return nil }
+              let plan = WatchLink.shared.plan(for: workout, isStrength: isStrength), !plan.isDone else { return nil }
         return plan
     }
 

@@ -47,14 +47,55 @@ final class PhoneLink: NSObject {
         WCSession.default.activate()
     }
 
-    func isDone(_ plan: WatchPlan) -> Bool { plan.isDone || done.contains(plan.id) }
-    func markDone(_ id: String) { done.insert(id) }
+    /// Skipped or planned again on this watch, by plan, until the iPhone's plan says the same.
+    private var skips = UserDefaults.standard.dictionary(forKey: "skips") as? [String: Bool] ?? [:] {
+        didSet { UserDefaults.standard.set(skips, forKey: "skips") }
+    }
+
+    func isDone(_ plan: WatchPlan) -> Bool { (plan.isDone || done.contains(plan.id)) && !isSkipped(plan) }
+    /// Neither done nor skipped.
+    func isLeft(_ plan: WatchPlan) -> Bool { !isDone(plan) && !isSkipped(plan) }
+
+    func isSkipped(_ plan: WatchPlan) -> Bool {
+        // Without the race there's nothing to warm up for.
+        if let race = race(around: plan), isSkipped(race) { return !done.contains(plan.id) }
+        return skips[plan.id] ?? plan.isSkipped
+    }
+
+    func canSkip(_ plan: WatchPlan) -> Bool {
+        plan.skipTarget != nil && isLeft(plan) && cachedWorkouts.contains { $0.id == plan.id }
+    }
+
+    func setSkipped(_ plan: WatchPlan, _ isSkipped: Bool) {
+        // Skipped along with its race, it's planned again along with it.
+        if !isSkipped, let race = race(around: plan), self.isSkipped(race) { return setSkipped(race, false) }
+        guard let target = plan.skipTarget else { return }
+        skips[plan.id] = isSkipped
+        let skip = WatchSkip(workoutID: target.workoutID, part: target.part, isSkipped: isSkipped)
+        // Gets there when the two next talk, in order.
+        guard WCSession.isSupported(), let data = try? JSONEncoder().encode(skip) else { return }
+        WCSession.default.transferUserInfo([WatchSkip.key: data])
+    }
+
+    /// The race that a warm-up or cooldown belongs to.
+    private func race(around plan: WatchPlan) -> WatchPlan? {
+        guard let target = plan.skipTarget, target.part == .warmup || target.part == .cooldown else { return nil }
+        return cachedWorkouts.first { $0.id == target.workoutID }
+    }
+
+    /// `others` are the earlier parts of a race day, which it's too late for now.
+    func markDone(_ plan: WatchPlan, others: [String] = []) {
+        // Done after all.
+        if skips[plan.id] ?? plan.isSkipped { setSkipped(plan, false) }
+        let skipped = Set(cachedWorkouts.filter(isSkipped).map(\.id))
+        done.formUnion(Set(others).subtracting(skipped).union([plan.id]))
+    }
 
     /// Today's workouts, those still to do first.
     func todaysPlans(now: Date = .now) -> [WatchPlan] {
         let today = Self.day(of: now)
         let plans = cachedWorkouts.filter { $0.date == today }
-        return plans.filter { !isDone($0) } + plans.filter(isDone)
+        return plans.filter(isLeft) + plans.filter { !isLeft($0) }
     }
 
     /// The workouts after today.
@@ -92,6 +133,9 @@ final class PhoneLink: NSObject {
         book.saved = book.saved ?? self.book?.saved
         self.book = book
         done.formIntersection(cachedWorkouts.map(\.id))
+        skips = skips.filter { id, isSkipped in
+            cachedWorkouts.contains { $0.id == id && !$0.isDone && $0.isSkipped != isSkipped }
+        }
         let removedPhotos = photos.subtracting(shoes.compactMap(\.photo))
         let file = self.file
         let bookToSave = book

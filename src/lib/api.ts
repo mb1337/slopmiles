@@ -45,6 +45,7 @@ import type {
   AdHocStrength,
   SavedWorkoutsResponse,
   WorkoutTemplate,
+  WorkoutPart,
 } from '../../shared/types';
 import type { CourseFields } from '../../shared/courses';
 import type { PlanDayChange } from '../../shared/planEditing';
@@ -546,6 +547,7 @@ export const api = {
       strengthCompleted?: boolean;
       athleteNotes?: string;
       scheduledTime?: string | null;
+      skip?: Partial<Record<WorkoutPart, boolean>>;
     }
   ) =>
     apiRequest<{ report: WeeklyReportRecord }>(

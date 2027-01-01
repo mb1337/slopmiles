@@ -17,6 +17,7 @@ struct StartView: View {
                 let later = phone.laterPlans(now: now)
                 ForEach(today) { plan in
                     NavigationLink(value: plan) { PlanRow(plan: plan) }
+                        .swipeActions { SkipButton(plan: plan) }
                 }
                 let saved = phone.saved
                 if today.isEmpty, !later.isEmpty || saved.isEmpty {
@@ -186,6 +187,9 @@ private struct PlanRow: View {
             if phone.isDone(plan) {
                 Spacer()
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("Done")
+            } else if phone.isSkipped(plan) {
+                Spacer()
+                Image(systemName: "forward.end.fill").foregroundStyle(.secondary).accessibilityLabel("Skipped")
             }
         }
     }
@@ -212,6 +216,20 @@ private struct PlanRow: View {
     }
 }
 
+/// Skips a planned workout, or plans it again.
+private struct SkipButton: View {
+    var plan: WatchPlan
+    @Environment(PhoneLink.self) private var phone
+
+    var body: some View {
+        if phone.isSkipped(plan) {
+            Button("Undo Skip", systemImage: "arrow.uturn.backward") { phone.setSkipped(plan, false) }
+        } else if phone.canSkip(plan) {
+            Button("Skip Workout", systemImage: "forward.end.fill") { phone.setSkipped(plan, true) }
+        }
+    }
+}
+
 /// Why this may not be the workout to start now.
 private struct PlanNote: View {
     var plan: WatchPlan
@@ -226,6 +244,7 @@ private struct PlanNote: View {
             if case .run = plan { return String(localized: "You've already done this run") }
             return String(localized: "You've already done this workout")
         }
+        if phone.isSkipped(plan) { return String(localized: "You skipped this workout") }
         guard plan.date > PhoneLink.day(of: .now) else { return nil }
         return String(localized: "Planned: \(PhoneLink.dayName(plan.date))")
     }
@@ -249,6 +268,7 @@ struct StrengthPlanView: View {
                     Text(line).font(.footnote)
                 }
             }
+            SkipButton(plan: .strength(plan))
         }
         .themedTitle(Text(plan.title))
     }
@@ -323,6 +343,7 @@ struct PlanView: View {
             Section("Steps") {
                 ForEach(Array(RunFormat.lines(of: plan, units: phone.units).enumerated()), id: \.offset) { _, line in Text(line).font(.footnote) }
             }
+            SkipButton(plan: .run(plan))
         }
         .themedTitle(Text(plan.title))
     }

@@ -112,6 +112,8 @@ final class AppSession {
         return try await call { try await $0.providerModels(provider) }
     }
 
+    private var isApplyingWatchSkips = false
+
     init(
         client: APIClient,
         library: WorkoutLibrary? = nil,
@@ -134,6 +136,7 @@ final class AppSession {
         self.health.session = self
         push.session = self
         self.library.onChange = { [weak self] in self?.updateWatch() }
+        WatchLink.shared.onSkip = { [weak self] in Task { await self?.applyWatchSkips() } }
         self.sync.onDidApplyRemoteChanges = { [weak self] in
             await self?.reloadFromLocalStore()
         }
@@ -558,7 +561,31 @@ final class AppSession {
     func loadReports() async {
         async let unread: Void = loadUnread()
         await fetchReports()
+        await applyWatchSkips()
         await unread
+    }
+
+    /// Puts what was skipped on the watch in the plan.
+    private func applyWatchSkips() async {
+        guard !isApplyingWatchSkips, !WatchLink.shared.pendingSkips.isEmpty else { return }
+        isApplyingWatchSkips = true
+        defer { isApplyingWatchSkips = false }
+        if !hasLoadedReports { await fetchReports() }
+        guard loadError == nil else { return }
+        while let skip = WatchLink.shared.pendingSkips.first {
+            let report = reports.first { $0.analysis.plan.workout(id: skip.workoutID) != nil }
+            if let report, let workout = report.analysis.plan.workout(id: skip.workoutID) {
+                let part = skip.part == .strength && workout.workoutType == .strength ? .main : skip.part
+                do {
+                    try await updateWorkout(workout, in: report.id, patch: .init(skip: [part: skip.isSkipped]))
+                } catch APIError.server(let status, _) where (400..<500).contains(status) {
+                    // It's done meanwhile, or the server is too old to know skipping.
+                } catch {
+                    return // Tried again with the next load.
+                }
+            }
+            WatchLink.shared.pendingSkips.removeFirst()
+        }
     }
 
     private func fetchReports() async {
@@ -765,26 +792,28 @@ final class AppSession {
     func updateWorkout(_ workout: PlannedWorkout, in reportID: String, patch: APIClient.WorkoutPatch) async throws {
         // Optimistic update so check-offs feel instant; wait for server confirmation before mutating Apple Watch.
         if var report = report(id: reportID),
-           let index = report.analysis.plan.firstIndex(where: { $0.id == workout.id }) {
-            // The server ignores check-offs of strength Apple Health completed.
-            let locked = report.analysis.plan[index].isStrengthLocked
-            if let completed = patch.completed, !locked { report.analysis.plan[index].completed = completed }
-            if let strength = patch.strengthCompleted, !locked { report.analysis.plan[index].strengthCompleted = strength }
-            if let notes = patch.athleteNotes { report.analysis.plan[index].athleteNotes = notes }
-            switch patch.scheduledTime {
-            case .set(let time):
-                report.analysis.plan[index].scheduledTime = time
-                report.analysis.plan[index].scheduledTimeCustomized = true
-            case .reset:
-                report.analysis.plan[index].scheduledTime = nil
-                report.analysis.plan[index].scheduledTimeCustomized = false
-            case nil: break
+           let index = report.analysis.plan.firstIndex(where: { $0.dayWorkouts.contains { $0.id == workout.id } }) {
+            let (firstID, firstTime) = (report.analysis.plan[index].id, report.analysis.plan[index].scheduledTime)
+            report.analysis.plan[index].update(id: workout.id) { planned in
+                // The server ignores check-offs of strength Apple Health completed.
+                let locked = planned.isStrengthLocked
+                if let completed = patch.completed, !locked { planned.completed = completed }
+                if let strength = patch.strengthCompleted, !locked { planned.strengthCompleted = strength }
+                if let notes = patch.athleteNotes { planned.athleteNotes = notes }
+                if let skip = patch.skip { planned.applySkips(skip) }
+                switch patch.scheduledTime {
+                case .set(let time): (planned.scheduledTime, planned.scheduledTimeCustomized) = (time, true)
+                case .reset:
+                    planned.scheduledTime = firstID != workout.id ? PlannedWorkout.secondRunTime(after: firstTime) : nil
+                    planned.scheduledTimeCustomized = false
+                case nil: break
+                }
             }
             replace(report, syncWatch: false)
         }
         do {
             let updated = try await call { try await $0.updateWorkout(reportID: reportID, workoutID: workout.id, patch: patch) }
-            if let settings, let refreshed = updated.analysis.plan.first(where: { $0.id == workout.id }) {
+            if let settings, let refreshed = updated.analysis.plan.workout(id: workout.id) {
                 var reopened: Set<UUID> = []
                 if patch.completed == false,
                    let primary = WatchWorkoutBuilder.watchWorkout(
@@ -819,11 +848,12 @@ final class AppSession {
     }
 
     /// Puts a workout on a day. Strength joins the day's run, and a run joins the day's strength.
-    func plan(_ workout: WorkoutTemplate, on date: String, savedID: String? = nil) async throws {
+    func plan(_ workout: WorkoutTemplate, on date: String, savedID: String? = nil, asSecondRun: Bool = false) async throws {
         let planned = day(date)?.workout
         let joins = workout.isStrength && planned?.workoutType.isRun == true
         try await changePlan([
-            joins ? PlanDayChange(date: date, strength: .set(workout)) : PlanDayChange(date: date, workout: workout),
+            asSecondRun ? PlanDayChange(date: date, secondRun: .set(workout))
+                : joins ? PlanDayChange(date: date, strength: .set(workout)) : PlanDayChange(date: date, workout: workout),
         ])
         library.markStarted(workout, savedID: savedID)
     }

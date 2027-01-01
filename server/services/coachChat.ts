@@ -31,6 +31,7 @@ import type {
   VdotRecord,
 } from '../../shared/types.js';
 import { VDOT_STALE_DAYS, formatVdotSummary, isVdotStale } from '../../shared/vdot.js';
+import { dayWorkouts } from '../../shared/doubles.js';
 import {
   buildRunCorrectionChangeSummary,
   getBaseRunValues,
@@ -48,6 +49,7 @@ import {
   isCompletableWorkout,
   isRunWorkoutType,
   isValidIsoDate,
+  isPartSkipped,
   isWorkoutCompleted,
   normalizeStrengthAddon,
   resolveWorkoutScheduledTime,
@@ -120,6 +122,7 @@ import {
   normalizeRoadmapDraft,
   VALID_MEMORY_CATEGORIES,
   VALID_WORKOUT_TYPES,
+  withSecondRunPatch,
   workoutPatchesDiffer,
   workoutToComparablePatch,
 } from './coachWorkspace.js';
@@ -331,17 +334,21 @@ function buildCoachChatPrompt(params: {
   let planSnapshot = 'No active weekly plan.';
   if (report) {
     const days = report.analysis.plan
-      .map((w) => {
+      .flatMap(dayWorkouts)
+      .map((w, i, all) => {
+        const secondTag = all[i - 1]?.secondRun === w ? ' · second run' : '';
         const sessionRunCount = getSessionRuns(w).length;
         const baseState = isWorkoutCompleted(w)
           ? sessionRunCount > 0
             ? `DONE (${sessionRunCount === 1 ? 'synced run' : `${sessionRunCount} synced runs`})`
             : 'DONE'
-          : w.date < todayIso
-            ? 'PAST'
-            : 'EDITABLE';
+          : isPartSkipped(w, 'main')
+            ? 'SKIPPED by the athlete'
+            : w.date < todayIso
+              ? 'PAST'
+              : 'EDITABLE';
         const strengthTag = hasSeparateStrengthAddon(w)
-          ? ` · strength ${w.strengthCompleted ? 'done' : 'pending'}`
+          ? ` · strength ${w.strengthCompleted ? 'done' : isPartSkipped(w, 'strength') ? 'skipped' : 'pending'}`
           : '';
         const time = resolveWorkoutScheduledTime(w, defaultWorkoutTimes);
         const note = w.athleteNotes?.replace(/\s+/g, ' ').trim() ?? '';
@@ -349,7 +356,7 @@ function buildCoachChatPrompt(params: {
           note.length > MAX_INLINE_WORKOUT_NOTE_CHARS
             ? `${note.slice(0, MAX_INLINE_WORKOUT_NOTE_CHARS)}... [full note in plan/schedule.json]`
             : note;
-        return `- [${w.date} ${w.dayOfWeek.slice(0, 3)}${time ? ` ${time}` : ''} · ${baseState}${strengthTag}] ${w.title} (${w.workoutType}, ${w.targetDurationMinutes}m)${noteText ? ` · athlete note: "${noteText}"` : ''}`;
+        return `- [${w.date} ${w.dayOfWeek.slice(0, 3)}${time ? ` ${time}` : ''} · ${baseState}${secondTag}${strengthTag}] ${w.title} (${w.workoutType}, ${w.targetDurationMinutes}m)${noteText ? ` · athlete note: "${noteText}"` : ''}`;
       })
       .join('\n');
     planSnapshot = `Plan ${report.planStartDate}..${report.planEndDate} | Target ${getPlanTargetMinutes(report)}m\n${days}`;
@@ -1322,6 +1329,8 @@ function stageCoachChatProposal(
         delete nextWorkout.strengthCompleted;
         delete nextWorkout.strengthCompletionSource;
       }
+      // The skip was of what was planned before.
+      if (nextWorkout.title !== existing.title || nextType !== existing.workoutType) delete nextWorkout.skipped;
       // The Health workout stays only while it still completes this day's strength.
       if (!getSyncedStrength(nextWorkout)) {
         delete nextWorkout.matchedStrength;
@@ -1339,7 +1348,13 @@ function stageCoachChatProposal(
         changeSummary: change.changeSummary,
       });
 
-      return nextWorkout;
+      // The athlete may have moved a mark since the coach proposed it.
+      const secondCourse = p.secondRun?.course && getCourseById(p.secondRun.course.id);
+      return withSecondRunPatch(
+        nextWorkout,
+        p.secondRun && { ...p.secondRun, ...(secondCourse ? { course: toWorkoutCourse(secondCourse) } : {}) },
+        existing.secondRun
+      );
     });
 
     if (appliedWorkoutSummaries.length > 0) {

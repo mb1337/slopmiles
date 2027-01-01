@@ -1,3 +1,4 @@
+import { allWorkouts, dayWorkouts } from '../../shared/doubles';
 import { workoutPlaceLabel } from '../../shared/courses';
 import { receivesRuns, sharesHistory } from '../../shared/dataSources';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -13,6 +14,7 @@ import type {
   SyncedRun,
   WeeklyReportRecord,
   AdHocStrength,
+  WorkoutPart,
 } from '../../shared/types';
 import {
   addDaysIso,
@@ -86,6 +88,7 @@ interface TrainingViewProps {
   ) => Promise<boolean>;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
   onToggleStrength: (reportId: string, workoutId: string, strengthCompleted: boolean) => void;
+  onSkipWorkout?: (reportId: string, workoutId: string, part: WorkoutPart, skipped: boolean) => void;
   onUpdateWorkoutTime?: (
     reportId: string,
     workoutId: string,
@@ -131,6 +134,7 @@ export function TrainingView({
   onAnswerFollowUps,
   onToggleWorkout,
   onToggleStrength,
+  onSkipWorkout,
   onUpdateWorkoutTime,
   onSaveRunCorrection,
   onRevertRunCorrection,
@@ -452,13 +456,13 @@ export function TrainingView({
     () => weekDays.filter((d) => d.workout !== null),
     [weekDays]
   );
-  const completableDays = useMemo(
-    () => plannedDays.filter((d) => d.workout !== null && isCompletableWorkout(d.workout)),
+  const completableWorkouts = useMemo(
+    () => plannedDays.flatMap((d) => dayWorkouts(d.workout)).filter(isCompletableWorkout),
     [plannedDays]
   );
   const completedCount = useMemo(
-    () => completableDays.filter((d) => d.workout !== null && isWorkoutCompleted(d.workout)).length,
-    [completableDays]
+    () => completableWorkouts.filter(isWorkoutCompleted).length,
+    [completableWorkouts]
   );
   const unplannedRunDaysCount = useMemo(
     () => weekDays.filter((d) => d.workout === null && d.runs.length > 0).length,
@@ -508,7 +512,7 @@ export function TrainingView({
       `# SlopMiles Weekly Plan (${planReport.planStartDate} to ${planReport.planEndDate})`,
       `> **Target Volume:** ${targetMin} min (${formatMinutes(targetMin)})`,
       '',
-      ...planReport.analysis.plan.map((w: PlannedWorkout) => {
+      ...allWorkouts(planReport.analysis.plan).map((w: PlannedWorkout) => {
         const dur = w.targetDurationMinutes > 0 ? `${w.targetDurationMinutes} min` : 'Rest';
         const dist =
           w.targetDistanceKm > 0 ? ` · ~${formatDistance(w.targetDistanceKm, units)}` : '';
@@ -712,8 +716,8 @@ export function TrainingView({
                 .filter(Boolean)
                 .join('. '),
             },
-            ...(completableDays.length > 0
-              ? [{ label: 'Workouts', value: `${completedCount}/${completableDays.length}` }]
+            ...(completableWorkouts.length > 0
+              ? [{ label: 'Workouts', value: `${completedCount}/${completableWorkouts.length}` }]
               : []),
             ...(strengthProgress.total > 0
               ? [{ label: 'Strength', value: `${strengthProgress.completed}/${strengthProgress.total}` }]
@@ -902,6 +906,7 @@ export function TrainingView({
                 }
                 onToggleWorkout={onToggleWorkout}
                 onToggleStrength={onToggleStrength}
+                onSkipWorkout={isOffline ? undefined : onSkipWorkout}
                 onUpdateWorkoutTime={isOffline ? undefined : onUpdateWorkoutTime}
                 onSaveRunCorrection={isOffline ? undefined : onSaveRunCorrection}
                 onRevertRunCorrection={isOffline ? undefined : onRevertRunCorrection}

@@ -5,13 +5,14 @@ import type {
   WeeklyReportRecord,
 } from '../../shared/types.js';
 import { workoutPlaceLabel } from '../../shared/courses.js';
+import { dayWorkouts } from '../../shared/doubles.js';
 import { formatDistance, formatMinutes } from '../../shared/format.js';
 import { addDaysIso } from '../../shared/trainingWeeks.js';
 import {
   formatScheduledTime12h,
   hasScheduledWorkoutActivity,
   hasSeparateStrengthAddon,
-  isWorkoutFullyComplete,
+  isWorkoutSettled,
   parseScheduledTimeMinutes,
   resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils.js';
@@ -72,15 +73,13 @@ export function computeWorkoutReminderTrigger(params: {
   return { triggerDateIso, triggerMinuteOfDay };
 }
 
-export function findPlannedWorkoutForDate(
-  reports: WeeklyReportRecord[],
-  dateIso: string
-): PlannedWorkout | null {
+/** What is planned on a date: nothing, a workout, or two runs. */
+export function findPlannedWorkoutsForDate(reports: WeeklyReportRecord[], dateIso: string): PlannedWorkout[] {
   for (const report of reports) {
     const match = report.analysis?.plan?.find((w) => w.date === dateIso);
-    if (match) return match;
+    if (match) return dayWorkouts(match);
   }
-  return null;
+  return [];
 }
 
 export function isWorkoutEligibleForReminder(
@@ -91,16 +90,9 @@ export function isWorkoutEligibleForReminder(
   if (!hasScheduledWorkoutActivity(workout)) {
     return false;
   }
-  // On rest days with a strength add-on, strength is the only active task
-  // (rest completion itself only flips after midnight).
-  if (workout.workoutType === 'rest') {
-    return !workout.strengthCompleted;
-  }
-  // Skip workouts that are already fully completed (run + optional strength)
-  if (isWorkoutFullyComplete(workout)) {
-    return false;
-  }
-  return true;
+  // Nothing is left once everything is done or skipped. On rest days with a strength add-on, strength is
+  // the only active task.
+  return !isWorkoutSettled(workout);
 }
 
 export function buildWorkoutReminderNotification(params: {
@@ -111,6 +103,7 @@ export function buildWorkoutReminderNotification(params: {
   todayIso?: string;
   units: UnitPreference;
   now?: Date;
+  isSecondRun?: boolean;
 }): PushNotificationPayload {
   const { workout, dateIso, scheduledTime, leadMinutes, units } = params;
   const isTomorrow = Boolean(params.todayIso && dateIso > params.todayIso);
@@ -155,7 +148,8 @@ export function buildWorkoutReminderNotification(params: {
     title,
     body: parts.join(' · '),
     url: `/?date=${encodeURIComponent(dateIso)}`,
-    tag: `slopmiles-workout-${dateIso}`,
+    // By its own ID for a second run, so it doesn't replace the day's first.
+    tag: `slopmiles-workout-${dateIso}${params.isSecondRun ? `-${workout.id}` : ''}`,
     category: 'workout',
     timestamp: (params.now ?? new Date()).getTime(),
   };
@@ -178,27 +172,29 @@ export function listUpcomingReminders(todayIso: string, days = 14): UpcomingRemi
   const reminders: UpcomingReminder[] = [];
   for (let offset = 0; offset < days; offset++) {
     const dateIso = addDaysIso(todayIso, offset);
-    const workout = findPlannedWorkoutForDate(reports, dateIso);
-    if (!isWorkoutEligibleForReminder(workout)) continue;
-    const scheduledTime = resolveWorkoutScheduledTime(workout, defaultTimes);
-    const leadMinutes = config.workoutLeadMinutes;
-    const trigger =
-      scheduledTime &&
-      computeWorkoutReminderTrigger({ workoutDateIso: dateIso, scheduledTime, leadMinutes });
-    if (!scheduledTime || !trigger) continue;
-    reminders.push({
-      date: trigger.triggerDateIso,
-      minuteOfDay: trigger.triggerMinuteOfDay,
-      notification: buildWorkoutReminderNotification({
-        workout,
-        dateIso,
-        scheduledTime,
-        leadMinutes,
-        // It's read when it shows.
-        todayIso: trigger.triggerDateIso,
-        units,
-      }),
-    });
+    for (const [index, workout] of findPlannedWorkoutsForDate(reports, dateIso).entries()) {
+      if (!isWorkoutEligibleForReminder(workout)) continue;
+      const scheduledTime = resolveWorkoutScheduledTime(workout, defaultTimes);
+      const leadMinutes = config.workoutLeadMinutes;
+      const trigger =
+        scheduledTime &&
+        computeWorkoutReminderTrigger({ workoutDateIso: dateIso, scheduledTime, leadMinutes });
+      if (!scheduledTime || !trigger) continue;
+      reminders.push({
+        date: trigger.triggerDateIso,
+        minuteOfDay: trigger.triggerMinuteOfDay,
+        notification: buildWorkoutReminderNotification({
+          workout,
+          dateIso,
+          scheduledTime,
+          leadMinutes,
+          // It's read when it shows.
+          todayIso: trigger.triggerDateIso,
+          units,
+          isSecondRun: index > 0,
+        }),
+      });
+    }
   }
   return reminders;
 }

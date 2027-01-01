@@ -90,6 +90,51 @@ describe('planning by hand', () => {
     db.saveDataSource('apple_health');
   });
 
+  it('plans a second run beside the first, which changes, moves and goes by itself', async () => {
+    const jog: WorkoutTemplate = { title: 'Jog', workoutType: 'easy', targetDurationMinutes: 25 };
+    const day = (reports: WeeklyReportRecord[], date: string) => reports.flatMap((r) => r.analysis.plan).find((w) => w.date === date);
+    let first = day(await changeDays({ date: mon, workout: easy, strength: lift }, { date: tue, workout: long }), mon)!;
+    first = day(await changeDays({ date: mon, secondRun: jog }), mon)!;
+    assert.deepEqual([first.title, first.strengthAddon, first.secondRun?.title, first.secondRun?.scheduledTime], ['Easy 40', 'Lift', 'Jog', '17:00']);
+    const secondId = first.secondRun!.id;
+
+    // A new version keeps its ID, and a change to the first run leaves it alone.
+    first = day(await changeDays({ date: mon, secondRun: { ...jog, title: 'Jog 2' }, editing: secondId }), mon)!;
+    first = day(await changeDays({ date: mon, workout: { ...easy, title: 'Easy 2' }, editing: first.id }), mon)!;
+    assert.deepEqual([first.title, first.strengthAddon, first.secondRun?.title, first.secondRun?.id], ['Easy 2', 'Lift', 'Jog 2', secondId]);
+
+    // Checked off, timed and skipped by its own ID.
+    const report = db.listWeeklyReports(1)[0];
+    const second = (patch: object) =>
+      db.updateWorkoutCompletion(report.id, secondId, patch)!.analysis.plan.find((w) => w.date === mon)!;
+    assert.deepEqual(second({ skip: { main: true } }).secondRun?.skipped, ['main']);
+    assert.equal(second({ skip: { main: false }, scheduledTime: '18:30' }).skipped, undefined);
+    assert.equal(day(db.listWeeklyReports(1), mon)!.secondRun!.scheduledTime, '18:30');
+
+    // The days trade places with all they have, and a copy starts over.
+    let reports = await changeDays({ date: wed, from: mon }, { date: mon, clear: true });
+    assert.deepEqual([day(reports, mon), day(reports, wed)!.secondRun!.id, day(reports, wed)!.secondRun!.date], [undefined, secondId, wed]);
+    reports = await changeDays({ date: thu, from: wed });
+    assert.equal(day(reports, thu)!.secondRun!.title, 'Jog 2');
+    assert.notEqual(day(reports, thu)!.secondRun!.id, secondId);
+
+    // Without the first run, the second is the day's.
+    first = day(await changeDays({ date: wed, workout: null }), wed)!;
+    assert.deepEqual([first.id, first.strengthAddon, first.secondRun], [secondId, 'Lift', undefined]);
+    assert.equal(day(await changeDays({ date: thu, secondRun: null }), thu)!.secondRun, undefined);
+    await rejects(/must be a run/, { date: thu, secondRun: lift });
+  });
+
+  it('adds a second run once the first is done, and not to one that is done itself', async () => {
+    const reports = await changeDays({ date: mon, workout: easy });
+    const [{ id }] = reports[0].analysis.plan;
+    db.updateWorkoutCompletion(reports[0].id, id, { completed: true });
+    const [{ secondRun, completed }] = (await changeDays({ date: mon, secondRun: easy }))[0].analysis.plan;
+    assert.equal(completed, true);
+    db.updateWorkoutCompletion(reports[0].id, secondRun!.id, { completed: true });
+    await rejects(/already done/, { date: mon, secondRun: null });
+  });
+
   it('builds a week, moves and swaps days, and ends with nothing when it is cleared', async () => {
     let [report, ...others] = await changeDays({ date: mon, workout: easy }, { date: wed, workout: long });
     assert.equal(others.length, 0);

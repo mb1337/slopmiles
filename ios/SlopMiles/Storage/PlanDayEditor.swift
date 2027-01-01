@@ -21,19 +21,70 @@ nonisolated struct PlanDayEditor {
     }
 
     private func workout(after change: PlanDayChange) throws -> PlannedWorkout? {
+        let now = planned[change.date]
+        let second = now?.second
+        if change.clears || change.from != nil {
+            guard second?.completed != true else { throw Self.alreadyDone }
+            return try first(after: change)
+        }
+        var wouldLoseStrength = false
+        if case .set = change.secondRun, let now, !now.canHaveSecondRun {
+            wouldLoseStrength = (now.workoutType != .rest && now.completed == true) || now.strengthCompleted == true
+        }
+        guard change.secondRun == .keep || second?.completed != true, !wouldLoseStrength else { throw Self.alreadyDone }
+        // The rest of the day, which stays as it is when only the second run changes.
+        let first = change.workout == .keep && change.strength == .keep ? now : try first(after: change)
+        return switch change.secondRun {
+        case .keep: with(second, after: first)
+        case .remove: with(nil, after: first)
+        case .set(let template):
+            with(make(template, on: change.date, editing: change.editing != nil && second?.id == change.editing ? second : nil), after: first)
+        }
+    }
+
+    private static var alreadyDone: APIError {
+        .server(status: 400, message: String(localized: "A workout that's already done can't be changed."))
+    }
+
+    /// The day with that second run, or none. Without a run to follow, it's the day's own.
+    private func with(_ second: PlannedWorkout?, after first: PlannedWorkout?) -> PlannedWorkout? {
+        guard var second else {
+            var alone = first
+            alone?.second = nil
+            return alone
+        }
+        guard var day = first else { return second }
+        guard day.canHaveSecondRun else {
+            set(strength(of: day), on: &second)
+            return second
+        }
+        day.second = second.asSecondRun(of: day)
+        return day
+    }
+
+    private func first(after change: PlanDayChange) throws -> PlannedWorkout? {
         let date = change.date
         let now = planned[date]
         let isRun = now.map { $0.workoutType != .strength && $0.workoutType != .rest } ?? false
         let isDone = now.map { $0.workoutType != .rest && $0.completed == true } ?? false
-        guard !(isDone && !(onlyChangesStrength(change) && isRun)), now?.strengthCompleted != true else {
-            throw APIError.server(status: 400, message: String(localized: "A workout that's already done can't be changed."))
-        }
+        guard !(isDone && !(onlyAdds(change) && isRun)), now?.strengthCompleted != true else { throw Self.alreadyDone }
         if change.clears { return nil }
 
         if let from = change.from {
             guard let source = planned[from], source.workoutType != .rest || strength(of: source) != nil else { return nil }
-            let isMove = changes.contains { $0.date == from && !onlyChangesStrength($0) } && changes.count { $0.from == from } == 1
+            let isMove = changes.contains { $0.date == from && !onlyAdds($0) } && changes.count { $0.from == from } == 1
             var workout = on(date, source, timeOf: source)
+            // On another day it's planned again.
+            workout.skipped = nil
+            if var second = workout.second {
+                second.skipped = nil
+                if !isMove {
+                    second.id = UUID().uuidString.lowercased()
+                    (second.completed, second.completionSource, second.matchedRun, second.matchedRuns) = (nil, nil, nil, nil)
+                    (second.athleteNotes, second.rationale) = (nil, nil)
+                }
+                workout.second = second
+            }
             if isMove { return workout }
             workout.id = UUID().uuidString.lowercased()
             (workout.completed, workout.completionSource, workout.matchedRun, workout.matchedRuns) = (nil, nil, nil, nil)
@@ -68,8 +119,9 @@ nonisolated struct PlanDayEditor {
         return make(WorkoutTemplate(title: kept.title, workoutType: .strength, strengthStructure: kept.structure), on: date, editing: nil)
     }
 
-    private func onlyChangesStrength(_ change: PlanDayChange) -> Bool {
-        !change.clears && change.from == nil && change.workout == .keep && change.strength != .keep
+    /// Changes the day's strength or second run, and keeps its workout.
+    private func onlyAdds(_ change: PlanDayChange) -> Bool {
+        !change.clears && change.from == nil && change.workout == .keep
     }
 
     /// The strength of a day, whether it's the day's workout or added to one.
@@ -81,6 +133,7 @@ nonisolated struct PlanDayEditor {
 
     private func set(_ strength: Strength?, on workout: inout PlannedWorkout) {
         (workout.strengthAddon, workout.strengthStructure) = (strength?.title, strength?.structure)
+        workout.applySkips([.strength: false])
         (workout.strengthCompleted, workout.strengthCompletionSource, workout.matchedStrength) = (nil, nil, nil)
     }
 
@@ -93,6 +146,7 @@ nonisolated struct PlanDayEditor {
         } else {
             (workout.scheduledTime, workout.scheduledTimeCustomized) = (defaultTimes[workout.dayOfWeek.lowercased()], nil)
         }
+        workout.second = workout.second?.asSecondRun(of: workout)
         return workout
     }
 

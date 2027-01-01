@@ -1,17 +1,21 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Check, CircleCheck, Clock, Ellipsis, FlagTriangleRight, RotateCcw, Undo2 } from 'lucide-react';
+import { Check, CircleCheck, Clock, Ellipsis, FlagTriangleRight, RotateCcw, SkipForward, Undo2 } from 'lucide-react';
+import { secondRunTime } from '../../shared/doubles';
 import type { TrainingDay } from '../../shared/trainingWeeks';
-import type { DefaultWorkoutTimes, PlannedWorkout } from '../../shared/types';
+import type { DefaultWorkoutTimes, PlannedWorkout, WorkoutPart } from '../../shared/types';
 import {
   canManuallyCompleteWorkout,
+  canSkipPart,
   formatScheduledTime12h,
   getWeekdayKeyFromDateIso,
+  isPartSkipped,
   isStrengthCompletionLocked,
   isStrengthTrainingCompleted,
   isWorkoutScheduleSettled,
   normalizeDefaultWorkoutTimes,
   normalizeScheduledTime,
   resolveWorkoutScheduledTime,
+  skippableParts,
 } from '../../shared/workoutUtils';
 import { supportsAnchorPositionArea } from '../lib/browser';
 import { WORKOUT_STYLES } from '../lib/format';
@@ -39,6 +43,7 @@ export function WorkoutActions({
   onSetDone,
   receivesRuns = true,
   onUpdateTime,
+  onSkip,
   children,
 }: {
   day: TrainingDay;
@@ -51,6 +56,8 @@ export function WorkoutActions({
   /** Both are missing when the workout can't be changed. */
   onSetDone?: (done: boolean) => void;
   onUpdateTime?: (time: string | null) => Promise<void>;
+  /** Skips a part of the day, or plans it again. */
+  onSkip?: (part: WorkoutPart, skipped: boolean) => void;
   children: ReactNode;
 }) {
   const [isChangingTime, setIsChangingTime] = useState(false);
@@ -60,6 +67,9 @@ export function WorkoutActions({
     : workout.workoutType === 'strength'
       ? isStrengthTrainingCompleted(workout)
       : Boolean(workout.completed);
+
+  const mainPart: WorkoutPart = isAddedStrength ? 'strength' : 'main';
+  const isSkipped = isPartSkipped(workout, mainPart);
 
   // Strength that Apple Health or Garmin recorded is checked off by what was recorded.
   const canCheckOff = Boolean(
@@ -75,15 +85,19 @@ export function WorkoutActions({
     onUpdateTime &&
     !day.isPast &&
     !isDone &&
+    !isSkipped &&
     !isWorkoutScheduleSettled(workout) &&
     isAddedStrength === (workout.workoutType === 'rest')
       ? resolveWorkoutScheduledTime(workout, defaultWorkoutTimes)
       : undefined;
-  const defaultTime = normalizeDefaultWorkoutTimes(defaultWorkoutTimes)[getWeekdayKeyFromDateIso(workout.date)];
+  const defaultTime =
+    day.workout?.secondRun?.id === workout.id
+      ? secondRunTime(day.workout.scheduledTime)
+      : normalizeDefaultWorkoutTimes(defaultWorkoutTimes)[getWeekdayKeyFromDateIso(workout.date)];
 
   const showsDone = isDone && canCheckOff;
   // Strength is usually recorded, so checking it off by hand isn't its main action.
-  const showsMarkComplete = !isDone && !isStrength && canCheckOff;
+  const showsMarkComplete = !isDone && !isSkipped && !isStrength && canCheckOff;
   const hasMain = showsDone || showsMarkComplete;
 
   const actions: Action[] = [];
@@ -101,6 +115,20 @@ export function WorkoutActions({
     actions.push({ label: 'Mark Not Complete', Icon: Undo2, run: () => onSetDone?.(false) });
   } else if (canCheckOff && !showsMarkComplete) {
     actions.push({ label: 'Mark Complete', Icon: FlagTriangleRight, run: () => onSetDone?.(true) });
+  }
+  if (onSkip) {
+    // A race day's warmup and cooldown are recorded apart from the race, so each can be skipped.
+    const parts = skippableParts(workout).filter((part) => (part === 'strength') === isAddedStrength);
+    for (const part of parts) {
+      const name =
+        part === 'warmup' ? 'Warm-up' : part === 'cooldown' ? 'Cooldown' : isStrength ? 'Strength' : parts.length > 1 ? 'Race' : 'Workout';
+      if (isPartSkipped(workout, part)) {
+        // First, so it's the button that shows.
+        actions.unshift({ label: `Undo Skip ${name}`, Icon: Undo2, run: () => onSkip(part, false) });
+      } else if (canSkipPart(workout, part)) {
+        actions.push({ label: `Skip ${name}`, Icon: SkipForward, run: () => onSkip(part, true) });
+      }
+    }
   }
 
   const { tint } = WORKOUT_STYLES[isStrength ? 'strength' : workout.workoutType] ?? WORKOUT_STYLES.easy;
@@ -133,6 +161,13 @@ export function WorkoutActions({
             />
           )}
         </div>
+      )}
+
+      {isSkipped && (
+        <p className="flex items-center gap-2 text-base font-bold text-stone-500 dark:text-stone-400">
+          <SkipForward aria-hidden="true" className="h-5 w-5 stroke-[2.5]" />
+          Skipped
+        </p>
       )}
 
       {children}

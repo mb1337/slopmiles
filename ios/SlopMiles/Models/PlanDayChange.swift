@@ -12,6 +12,9 @@ nonisolated struct PlanDayChange: Encodable, Sendable, Hashable {
     var from: String?
     var workout = Part.keep
     var strength = Part.keep
+    /// On a day without a run yet, it becomes the day's workout.
+    var secondRun = Part.keep
+    /// The workout that `workout` or `secondRun` is a new version of, which keeps its time and notes.
     var editing: String?
 
     /// Leaves nothing on the day.
@@ -40,14 +43,18 @@ nonisolated struct PlanDayChange: Encodable, Sendable, Hashable {
         (self.date, self.workout, self.strength) = (date, workout, strength)
     }
 
-    private enum CodingKeys: String, CodingKey { case date, clear, from, workout, strength, editing }
+    init(date: String, secondRun: Part, editing: String? = nil) {
+        (self.date, self.secondRun, self.editing) = (date, secondRun, editing)
+    }
+
+    private enum CodingKeys: String, CodingKey { case date, clear, from, workout, strength, secondRun, editing }
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(date, forKey: .date)
         if clears { return try container.encode(true, forKey: .clear) }
         if let from { return try container.encode(from, forKey: .from) }
-        for (part, key) in [(workout, CodingKeys.workout), (strength, .strength)] {
+        for (part, key) in [(workout, CodingKeys.workout), (strength, .strength), (secondRun, .secondRun)] {
             switch part {
             case .keep: break
             case .remove: try container.encodeNil(forKey: key)

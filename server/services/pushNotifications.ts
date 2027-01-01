@@ -52,7 +52,7 @@ import { sendWebPushMessage, type FetchLike } from './webPush.js';
 import {
   buildWorkoutReminderNotification,
   computeWorkoutReminderTrigger,
-  findPlannedWorkoutForDate,
+  findPlannedWorkoutsForDate,
   isWorkoutEligibleForReminder,
   type PushNotificationPayload,
 } from './workoutReminders.js';
@@ -527,60 +527,62 @@ export async function runScheduledWorkoutReminderCheck(options?: {
   let lastDelivery: PushTestResult | undefined;
 
   for (const candidateDate of candidateDates) {
-    const workout = findPlannedWorkoutForDate(reports, candidateDate);
-    if (!isWorkoutEligibleForReminder(workout)) continue;
+    for (const [index, workout] of findPlannedWorkoutsForDate(reports, candidateDate).entries()) {
+      if (!isWorkoutEligibleForReminder(workout)) continue;
 
-    const scheduledTime = resolveWorkoutScheduledTime(workout, defaultWorkoutTimes);
-    if (!scheduledTime) continue;
+      const scheduledTime = resolveWorkoutScheduledTime(workout, defaultWorkoutTimes);
+      if (!scheduledTime) continue;
 
-    const trigger = computeWorkoutReminderTrigger({
-      workoutDateIso: candidateDate,
-      scheduledTime,
-      leadMinutes: config.workoutLeadMinutes,
-    });
-    if (!trigger) continue;
+      const trigger = computeWorkoutReminderTrigger({
+        workoutDateIso: candidateDate,
+        scheduledTime,
+        leadMinutes: config.workoutLeadMinutes,
+      });
+      if (!trigger) continue;
 
-    const isDue =
-      (options?.force && candidateDate === todayIso) ||
-      isWithinReminderTriggerWindow({
-        nowDateIso: todayIso,
-        nowMinuteOfDay,
-        triggerDateIso: trigger.triggerDateIso,
-        triggerMinuteOfDay: trigger.triggerMinuteOfDay,
+      const isDue =
+        (options?.force && candidateDate === todayIso) ||
+        isWithinReminderTriggerWindow({
+          nowDateIso: todayIso,
+          nowMinuteOfDay,
+          triggerDateIso: trigger.triggerDateIso,
+          triggerMinuteOfDay: trigger.triggerMinuteOfDay,
+        });
+
+      if (!isDue) continue;
+
+      const dedupKey = `${workout.id || candidateDate}@${candidateDate}@${scheduledTime}#${config.workoutLeadMinutes}`;
+      if (!options?.force && hasSentWorkoutPush(dataSource, dedupKey)) {
+        sawAlreadySent = true;
+        continue;
+      }
+
+      const payload = buildWorkoutReminderNotification({
+        workout,
+        dateIso: candidateDate,
+        scheduledTime,
+        leadMinutes: config.workoutLeadMinutes,
+        todayIso,
+        units,
+        now,
+        isSecondRun: index > 0,
       });
 
-    if (!isDue) continue;
+      const delivery = await broadcastPushNotification(payload, {
+        ttlSeconds: Math.max(900, Math.min(12 * 3600, Math.max(config.workoutLeadMinutes, 60) * 60)),
+        urgency: 'normal',
+        topic: `workout-${candidateDate}${index > 0 ? '-2' : ''}`,
+        fetchImpl: options?.fetchImpl,
+        apnsTransport: options?.apnsTransport,
+      });
+      lastDelivery = delivery;
 
-    const dedupKey = `${workout.id || candidateDate}@${candidateDate}@${scheduledTime}#${config.workoutLeadMinutes}`;
-    if (!options?.force && hasSentWorkoutPush(dataSource, dedupKey)) {
-      sawAlreadySent = true;
-      continue;
-    }
-
-    const payload = buildWorkoutReminderNotification({
-      workout,
-      dateIso: candidateDate,
-      scheduledTime,
-      leadMinutes: config.workoutLeadMinutes,
-      todayIso,
-      units,
-      now,
-    });
-
-    const delivery = await broadcastPushNotification(payload, {
-      ttlSeconds: Math.max(900, Math.min(12 * 3600, Math.max(config.workoutLeadMinutes, 60) * 60)),
-      urgency: 'normal',
-      topic: `workout-${candidateDate}`,
-      fetchImpl: options?.fetchImpl,
-      apnsTransport: options?.apnsTransport,
-    });
-    lastDelivery = delivery;
-
-    if (delivery.sent > 0) {
-      markSentWorkoutPush(dataSource, dedupKey, candidateDate);
-      sentDates.push(candidateDate);
-    } else {
-      sawFailure = true;
+      if (delivery.sent > 0) {
+        markSentWorkoutPush(dataSource, dedupKey, candidateDate);
+        sentDates.push(candidateDate);
+      } else {
+        sawFailure = true;
+      }
     }
   }
 

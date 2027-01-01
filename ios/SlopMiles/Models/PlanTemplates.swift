@@ -52,6 +52,8 @@ nonisolated struct WeekFile: Codable, Sendable, Equatable {
         var workout: WorkoutTemplate?
         /// Added to the day's run.
         var strength: WorkoutTemplate?
+        /// A second run that day.
+        var secondRun: WorkoutTemplate?
     }
 
     static let dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
@@ -68,6 +70,8 @@ nonisolated struct WeekFile: Codable, Sendable, Equatable {
             shared.workout = day.workout?.template
             shared.strength = day.workout?.strengthTemplate
             shared.workout?.courseId = nil
+            if shared.workout != nil { shared.secondRun = day.workout?.second?.template }
+            shared.secondRun?.courseId = nil
             return shared.workout == nil && shared.strength == nil ? nil : shared
         }
         if days.isEmpty { return nil }
@@ -83,6 +87,11 @@ nonisolated struct WeekFile: Codable, Sendable, Equatable {
             day.workout = try day.workout?.validated()
             day.strength = try day.strength?.validated()
             day.workout?.courseId = nil
+            day.secondRun = try day.secondRun?.validated()
+            day.secondRun?.courseId = nil
+            if let second = day.secondRun {
+                guard !second.isStrength, day.workout?.isStrength == false else { throw WorkoutFile.Problem.notAWorkout }
+            }
             guard day.workout != nil || day.strength != nil, day.strength?.isStrength != false,
                   day.strength == nil || day.workout?.isStrength != true else { throw WorkoutFile.Problem.notAWorkout }
             return day
@@ -96,9 +105,11 @@ nonisolated struct WeekFile: Codable, Sendable, Equatable {
             guard !target.isPast, !target.isPlanDone,
                   let day = days.first(where: { $0.day == Self.dayNames[target.weekday - 1] })
             else { return nil }
-            return PlanDayChange(
+            var change = PlanDayChange(
                 date: target.date, workout: day.workout.map { .set($0) } ?? .remove, strength: day.strength.map { .set($0) } ?? .remove
             )
+            change.secondRun = day.secondRun.map { .set($0) } ?? .remove
+            return change
         }
     }
 }
@@ -112,6 +123,7 @@ nonisolated enum SharedFile: Sendable, Equatable {
 nonisolated extension TrainingDay {
     /// Its workout was done, so it can't be changed any more.
     var isPlanDone: Bool {
+        if workout?.second?.completed == true { return true }
         guard let workout, workout.workoutType != .rest else { return workout?.strengthCompleted == true }
         return workout.completed == true || workout.strengthCompleted == true
     }

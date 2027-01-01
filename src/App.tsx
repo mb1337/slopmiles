@@ -15,6 +15,7 @@ import type {
   ThemeColorId,
   UnreadResponse,
   WeeklyReportRecord,
+  WorkoutPart,
 } from '../shared/types';
 import { computeShoesWithStats, sortShoesForDisplay } from '../shared/runShoes';
 import type { PlanDayChange } from '../shared/planEditing';
@@ -1234,7 +1235,7 @@ export default function App() {
   const updateWorkoutCompletion = async (
     reportId: string,
     workoutId: string,
-    patch: { completed?: boolean; strengthCompleted?: boolean }
+    patch: { completed?: boolean; strengthCompleted?: boolean; skip?: Partial<Record<WorkoutPart, boolean>> }
   ) => {
     if (isOfflineMode) {
       setErrorBanner('Offline mode is read-only — reconnect to update workout completion.');
@@ -1258,6 +1259,9 @@ export default function App() {
 
   const handleToggleStrength = (reportId: string, workoutId: string, strengthCompleted: boolean) =>
     updateWorkoutCompletion(reportId, workoutId, { strengthCompleted });
+
+  const handleSkipWorkout = (reportId: string, workoutId: string, part: WorkoutPart, skipped: boolean) =>
+    updateWorkoutCompletion(reportId, workoutId, { skip: { [part]: skipped } });
 
   /** Rejects when the plan wasn't changed, so whoever asked can show why. */
   const handleChangePlan = async (days: PlanDayChange[]) => {
@@ -2102,6 +2106,7 @@ export default function App() {
                   onAnswerFollowUps={handleAnswerFollowUps}
                   onToggleWorkout={handleToggleWorkout}
                   onToggleStrength={handleToggleStrength}
+                  onSkipWorkout={handleSkipWorkout}
                   onUpdateWorkoutTime={handleUpdateWorkoutTime}
                   onSaveRunCorrection={handleSaveRunCorrection}
                   onRevertRunCorrection={handleRevertRunCorrection}

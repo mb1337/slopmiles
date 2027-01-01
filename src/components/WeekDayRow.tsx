@@ -3,15 +3,18 @@ import type { ReactNode } from 'react';
 import { workoutPlaceLabel } from '../../shared/courses';
 import { shoeDisplayName } from '../../shared/runShoes';
 import type { TrainingDay } from '../../shared/trainingWeeks';
-import type { DefaultWorkoutTimes, ShoeWithStats, UnitPreference } from '../../shared/types';
+import { dayWorkouts, dayWorkoutsInOrder } from '../../shared/doubles';
+import type { DefaultWorkoutTimes, PlannedWorkout, ShoeWithStats, UnitPreference } from '../../shared/types';
 import {
   describeSyncedStrength,
   formatScheduledTime12h,
   getSyncedStrength,
   hasSeparateStrengthAddon,
+  isPartSkipped,
   isStrengthTrainingCompleted,
   isWorkoutCompleted,
   isWorkoutScheduleSettled,
+  isWorkoutSettled,
   isWorkoutTitleCrossedOff,
   resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils';
@@ -24,12 +27,11 @@ const UNPLANNED_RUN_HEX = '#10B981';
 
 /** A workout started by itself doesn't stand in for the planned one. */
 export function isMissedDay(day: TrainingDay): boolean {
-  const { workout } = day;
+  const workouts = dayWorkouts(day.workout).filter((w) => w.workoutType !== 'rest' && !isPartSkipped(w, 'main'));
   return (
     day.isPast &&
-    workout !== null &&
-    workout.workoutType !== 'rest' &&
-    !workout.completed &&
+    workouts.length > 0 &&
+    workouts.every((w) => !w.completed) &&
     day.runs.every((run) => run.adHocWorkout)
   );
 }
@@ -37,7 +39,8 @@ export function isMissedDay(day: TrainingDay): boolean {
 /** Minutes planned and minutes done, the two lengths a day's bar is drawn from. */
 export function getDayMinutes(day: TrainingDay): { planned: number; done: number } {
   const { workout } = day;
-  const planned = workout?.targetDurationMinutes ?? 0;
+  const workouts = dayWorkouts(workout);
+  const planned = workouts.reduce((sum, w) => sum + (w.targetDurationMinutes || 0), 0);
   if (day.runs.length > 0) return { planned, done: Math.round(day.loggedMovingSeconds / 60) };
   if (!workout) {
     const seconds = day.adHocStrength.reduce((sum, strength) => sum + strength.durationSeconds, 0);
@@ -46,12 +49,12 @@ export function getDayMinutes(day: TrainingDay): { planned: number; done: number
   const strength = workout.workoutType === 'strength' ? getSyncedStrength(workout) : undefined;
   if (strength) return { planned, done: Math.round(strength.durationSeconds / 60) };
   // Checked off by hand: nothing was recorded, so it counts as done to plan.
-  const done = workout.workoutType === 'strength' ? isStrengthTrainingCompleted(workout) : workout.completed;
-  return { planned, done: done ? planned : 0 };
+  const isDone = (w: PlannedWorkout) => (w.workoutType === 'strength' ? isStrengthTrainingCompleted(w) : w.completed);
+  return { planned, done: workouts.reduce((sum, w) => sum + (isDone(w) ? w.targetDurationMinutes || 0 : 0), 0) };
 }
 
 export function getDayTitle(day: TrainingDay): string {
-  if (day.workout) return day.workout.title;
+  if (day.workout) return dayWorkoutsInOrder(day.workout).map(({ title }) => title).join(' + ');
   if (day.runs.length === 1) return day.runs[0].name;
   if (day.runs.length > 1) return `${day.runs[0].name} +${day.runs.length - 1}`;
   if (day.races.length > 0) return day.races[0].name;
@@ -63,7 +66,7 @@ export function getDayTitle(day: TrainingDay): string {
 /** When the day's workout is planned for, until it is done or missed. */
 export function getDayScheduledTime(day: TrainingDay, defaultWorkoutTimes?: DefaultWorkoutTimes): string | null {
   const { workout } = day;
-  if (!workout || day.runs.length > 0 || isMissedDay(day) || isWorkoutScheduleSettled(workout)) return null;
+  if (!workout || day.runs.length > 0 || isMissedDay(day) || dayWorkouts(workout).every(isWorkoutSettled) || isWorkoutScheduleSettled(workout)) return null;
   return formatScheduledTime12h(resolveWorkoutScheduledTime(workout, defaultWorkoutTimes)) || null;
 }
 
@@ -101,8 +104,12 @@ export function WeekDayRow({
   const style = workout ? (WORKOUT_STYLES[workout.workoutType] ?? WORKOUT_STYLES.easy) : null;
   const hasRuns = day.runs.length > 0;
   const isMissed = isMissedDay(day);
+  const workouts = dayWorkouts(workout);
+  const isSkipped = workouts.length > 0 && workouts.every((w) => isPartSkipped(w, 'main'));
+  const isCrossedOff = workouts.length > 0 && workouts.every(isWorkoutTitleCrossedOff);
+  const doneCount = workouts.filter(isWorkoutCompleted).length;
   const isEmpty = !workout && !hasRuns && day.races.length === 0 && day.adHocStrength.length === 0;
-  const isDone = workout ? isWorkoutCompleted(workout) : hasRuns || day.adHocStrength.length > 0;
+  const isDone = workout ? doneCount === workouts.length : hasRuns || day.adHocStrength.length > 0;
   const { planned, done } = getDayMinutes(day);
   // A run on a rest day is extra, not rest, so it takes the unplanned color.
   const barHex = style && workout?.workoutType !== 'rest' ? style.hex : UNPLANNED_RUN_HEX;
@@ -114,6 +121,11 @@ export function WeekDayRow({
 
   const meta: ReactNode[] = [];
   if (isMissed) meta.push(<span className="font-bold text-rose-700 dark:text-rose-400">Missed</span>);
+  if (isSkipped) meta.push(<span className="font-bold">Skipped</span>);
+  else if (workouts.length > 1 && (doneCount > 0 || workouts.some((w) => isPartSkipped(w, 'main')))) {
+    const skippedCount = workouts.filter((w) => isPartSkipped(w, 'main')).length;
+    meta.push(skippedCount > 0 ? '1 skipped' : `${doneCount} of ${workouts.length} done`);
+  }
   if (style) meta.push(<span className={`font-semibold ${style.text}`}>{style.label}</span>);
   if (scheduledTime) meta.push(scheduledTime);
   if (day.runs.length === 1 && day.runs[0].averageSpeedMps > 0) {
@@ -122,12 +134,13 @@ export function WeekDayRow({
   if (syncedStrength) meta.push(describeSyncedStrength(syncedStrength, timezone).summary[0]);
   if (workout && !hasRuns && workoutPlaceLabel(workout)) meta.push(workoutPlaceLabel(workout));
 
+  const targetKm = workouts.reduce((sum, w) => sum + (w.targetDistanceKm || 0), 0);
   // A logged run shows its own time, even when it rounds down to nothing.
   const minutes = hasRuns ? done : done || planned;
   const distance = hasRuns
     ? formatDistanceFromMeters(day.loggedDistanceMeters, units)
-    : workout && workout.targetDistanceKm > 0
-      ? `~${formatDistance(workout.targetDistanceKm, units)}`
+    : targetKm > 0
+      ? `~${formatDistance(targetKm, units)}`
       : null;
 
   return (
@@ -156,10 +169,10 @@ export function WeekDayRow({
             className={`text-sm ${isSelected && !isSplit ? 'min-w-0 break-words' : 'truncate'} ${
               isEmpty
                 ? 'text-stone-500 dark:text-stone-400'
-                : isMissed || (workout && isWorkoutTitleCrossedOff(workout))
+                : isMissed || isSkipped || isCrossedOff
                   ? 'font-bold text-stone-500 dark:text-stone-400'
                   : 'font-bold text-slop-ink'
-            } ${workout && isWorkoutTitleCrossedOff(workout) ? 'line-through' : ''}`}
+            } ${isCrossedOff ? 'line-through' : ''}`}
           >
             {getDayTitle(day)}
           </span>

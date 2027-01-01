@@ -1,3 +1,12 @@
+import {
+  allWorkouts,
+  asSecondRun,
+  canHaveSecondRun,
+  dayWorkouts,
+  findWorkout,
+  mapWorkouts,
+  secondRunTime,
+} from '../shared/doubles.js';
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -52,6 +61,7 @@ import type {
   VdotHistoryEntry,
   VdotRecord,
   WorkoutTemplate,
+  WorkoutPart,
 } from '../shared/types.js';
 import type { ModelChoice } from '../shared/aiModels.js';
 import type { VdotDraft } from '../shared/vdot.js';
@@ -78,6 +88,7 @@ import {
   hasScheduledWorkoutActivity,
   isHealthStrengthActivity,
   isStrengthCompletionLocked,
+  withSkippedParts,
   isValidIsoDate,
   matchHealthStrengthWorkoutsToPlan,
   matchSyncedRunsToPlan,
@@ -906,10 +917,12 @@ function authoredWorkout(workout: PlannedWorkout, todayIso: string): string {
     completionSource,
     strengthCompleted,
     strengthCompletionSource,
+    secondRun,
     ...authored
   } = normalizeStoredWorkout(workout, todayIso);
   const parts = {
     ...authored,
+    ...(secondRun ? { secondRun: authoredWorkout(secondRun, todayIso) } : {}),
     ...(completionSource === 'manual' ? { completed } : {}),
     ...(strengthCompletionSource === 'manual' ? { strengthCompleted } : {}),
   };
@@ -2877,7 +2890,12 @@ function normalizeStoredWorkout(workout: PlannedWorkout, todayIso: string): Plan
     delete normalized.scheduledTime;
     delete normalized.scheduledTimeCustomized;
   }
-  return withRestDayCompletion(normalized, todayIso);
+  return withRestDayCompletion(
+    workout.secondRun && canHaveSecondRun(workout)
+      ? { ...normalized, secondRun: asSecondRun(normalizeStoredWorkout(workout.secondRun, todayIso), normalized) }
+      : normalized,
+    todayIso
+  );
 }
 
 function rowToReport(row: ReportRow, todayIso: string): WeeklyReportRecord {
@@ -3102,6 +3120,8 @@ export interface WorkoutCompletionPatch {
   strengthCompleted?: boolean;
   athleteNotes?: string;
   scheduledTime?: string | null;
+  /** Parts to skip (`true`) or to plan again (`false`). Others stay as they are. */
+  skip?: Partial<Record<WorkoutPart, boolean>>;
 }
 
 export function updateWorkoutCompletion(
@@ -3111,14 +3131,14 @@ export function updateWorkoutCompletion(
 ): WeeklyReportRecord | null {
   const report = getWeeklyReportById(reportId);
   if (!report) return null;
-  if (!report.analysis.plan.some((item) => item.id === workoutId)) return null;
+  if (!findWorkout(report.analysis.plan, workoutId)) return null;
 
   const runsArrive = receivesRuns({
     dataSource: getDataSource(),
     appleHealth: getAppleHealthStatus(),
     garmin: getGarminStatus(),
   });
-  const updatedPlan = report.analysis.plan.map((item) => {
+  const updatedPlan = mapWorkouts(report.analysis.plan, (item) => {
     if (item.id !== workoutId) return item;
 
     const next = { ...item };
@@ -3170,7 +3190,10 @@ export function updateWorkoutCompletion(
 
     if (patch.scheduledTime !== undefined) {
       const defaults = getDefaultWorkoutTimes();
-      const defaultForDay = defaults[getWeekdayKeyFromDateIso(next.date)];
+      const day = report.analysis.plan.find((planned) => planned.secondRun?.id === workoutId);
+      const defaultForDay = day
+        ? secondRunTime(day.scheduledTime)
+        : defaults[getWeekdayKeyFromDateIso(next.date)];
       if (!hasScheduledWorkoutActivity(next)) {
         delete next.scheduledTime;
         delete next.scheduledTimeCustomized;
@@ -3191,7 +3214,12 @@ export function updateWorkoutCompletion(
       }
     }
 
-    return next;
+    // Checking something off takes back its skip.
+    return withSkippedParts(next, {
+      ...(next.completed ? { main: false } : {}),
+      ...(next.strengthCompleted ? { strength: false } : {}),
+      ...patch.skip,
+    });
   });
 
   report.analysis = { ...report.analysis, plan: updatedPlan };
@@ -3842,8 +3870,10 @@ export function saveCourse(course: MeasuredCourse): MeasuredCourse {
       for (const row of rows) {
         const analysis = JSON.parse(row.analysis_json) as WeeklyReportRecord['analysis'];
         let changed = false;
-        for (const workout of analysis.plan) {
-          if (workout.course?.id !== course.id || workout.date < todayIso || workout.completed) continue;
+        const isOnCourse = (workout: PlannedWorkout) =>
+          workout.course?.id === course.id && workout.date >= todayIso && !workout.completed;
+        for (const workout of allWorkouts(analysis.plan)) {
+          if (!isOnCourse(workout)) continue;
           workout.course = toWorkoutCourse(course);
           changed = true;
         }
@@ -3856,7 +3886,7 @@ export function saveCourse(course: MeasuredCourse): MeasuredCourse {
           );
           const origin: 'manual' | 'coach' = row.generator_mode === 'manual' ? 'manual' : 'coach';
           for (const workout of analysis.plan) {
-            if (workout.course?.id !== course.id || workout.date < todayIso || workout.completed) continue;
+            if (!dayWorkouts(workout).some(isOnCourse)) continue;
             writePlannedWorkoutRow(workout, {
               reportId: row.id,
               dataSource: row.data_source,

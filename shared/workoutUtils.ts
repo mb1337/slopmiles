@@ -8,7 +8,9 @@ import type {
   SyncedRun,
   WeekdayKey,
   WorkoutType,
+  WorkoutPart,
 } from './types.js';
+import { allWorkouts, mapWorkouts } from './doubles.js';
 import {
   compareRunStarts,
   getSessionRuns,
@@ -195,6 +197,83 @@ export function isWorkoutFullyComplete(
     return Boolean(workout.completed) && Boolean(workout.strengthCompleted);
   }
   return Boolean(workout.completed);
+}
+
+const WORKOUT_PARTS: readonly WorkoutPart[] = ['main', 'strength', 'warmup', 'cooldown'];
+
+/** What of a planned day can be skipped. Only a race has its warmup and cooldown recorded apart from it. */
+export function skippableParts(
+  workout: Pick<PlannedWorkout, 'workoutType' | 'strengthAddon' | 'structure' | 'treadmill'>
+): WorkoutPart[] {
+  const isRaceDay = workout.workoutType === 'race' && !workout.treadmill;
+  return WORKOUT_PARTS.filter((part) => {
+    if (part === 'main') return isCompletableWorkout(workout);
+    if (part === 'strength') return hasSeparateStrengthAddon(workout);
+    return isRaceDay && Boolean(workout.structure?.[part]);
+  });
+}
+
+/** The athlete called this part off. What is done anyway isn't skipped. */
+export function isPartSkipped(
+  workout: Pick<PlannedWorkout, 'skipped' | 'completed' | 'strengthCompleted'>,
+  part: WorkoutPart
+): boolean {
+  if (!workout.skipped?.includes(part)) return false;
+  return part === 'main' ? !workout.completed : part === 'strength' ? !workout.strengthCompleted : true;
+}
+
+/** A race day whose warmup was recorded by itself and already counts as the day's run, with the race still to come. */
+function hasRaceLeft(workout: PlannedWorkout): boolean {
+  const runs = getSessionRuns(workout);
+  return (
+    skippableParts(workout).includes('warmup') &&
+    !isPartSkipped(workout, 'warmup') &&
+    workout.completionSource === 'synced_run' &&
+    runs.length === 1 &&
+    runs[0].movingTimeSeconds < workout.targetDurationMinutes * 60 * 0.9
+  );
+}
+
+/** Whether the athlete can skip this part now: it's planned, and neither done nor skipped already. */
+export function canSkipPart(workout: PlannedWorkout, part: WorkoutPart): boolean {
+  if (!skippableParts(workout).includes(part) || isPartSkipped(workout, part)) return false;
+  if (part === 'strength') return !workout.strengthCompleted;
+  // Without the race there's nothing to warm up for.
+  return part === 'main' ? !workout.completed || hasRaceLeft(workout) : !isPartSkipped(workout, 'main');
+}
+
+/** Skips parts of a day or takes that back. Throws for a part that's done or that the day doesn't have. */
+export function withSkippedParts(
+  workout: PlannedWorkout,
+  changes: Partial<Record<WorkoutPart, boolean>>
+): PlannedWorkout {
+  const possible = skippableParts(workout);
+  const skipped = new Set((workout.skipped ?? []).filter((part) => possible.includes(part)));
+  for (const part of WORKOUT_PARTS) {
+    if (changes[part] === false) skipped.delete(part);
+    if (!changes[part] || isPartSkipped(workout, part)) continue;
+    if (!possible.includes(part)) throw new Error("This day doesn't have that workout.");
+    if (!canSkipPart(workout, part)) throw new Error("A workout that's already done can't be skipped.");
+    skipped.add(part);
+  }
+  const { skipped: _skipped, ...kept } = workout;
+  const rest = { ...kept };
+  if (changes.main && rest.completed) {
+    // Only the warmup was run, which no longer stands for the race.
+    rest.completed = false;
+    delete rest.completionSource;
+    delete rest.matchedRun;
+    delete rest.matchedRuns;
+  }
+  return skipped.size > 0 ? { ...rest, skipped: WORKOUT_PARTS.filter((part) => skipped.has(part)) } : rest;
+}
+
+/** Nothing is left to do that day: every part is done or skipped. */
+export function isWorkoutSettled(workout: PlannedWorkout): boolean {
+  const mainSettled = workout.workoutType === 'rest' || Boolean(workout.completed) || isPartSkipped(workout, 'main');
+  const strengthSettled =
+    !hasSeparateStrengthAddon(workout) || Boolean(workout.strengthCompleted) || isPartSkipped(workout, 'strength');
+  return mainSettled && strengthSettled;
 }
 
 // Strength on a rest day has its own status, independent of the rest-day title.
@@ -473,6 +552,18 @@ export function matchSyncedRunsToPlan(
   changed: boolean;
   newlyCompletedCount: number;
 } {
+  // A second run gets its share of the day's runs like any other workout.
+  const matched = matchRunsToWorkouts(allWorkouts(plan), runs, options);
+  if (!matched.changed) return { ...matched, plan };
+  const byId = new Map(matched.plan.map((workout) => [workout.id, workout]));
+  return { ...matched, plan: mapWorkouts(plan, (workout) => byId.get(workout.id) ?? workout) };
+}
+
+function matchRunsToWorkouts(
+  plan: PlannedWorkout[],
+  runs: SyncedRun[],
+  options: Parameters<typeof matchSyncedRunsToPlan>[2]
+): ReturnType<typeof matchSyncedRunsToPlan> {
   const sourceRuns = options?.dataSource
     ? runs.filter((r) => r.source === options.dataSource)
     : runs;
@@ -508,7 +599,7 @@ export function matchSyncedRunsToPlan(
 
   const workoutIdxsByDate = new Map<string, number[]>();
   plan.forEach((workout, idx) => {
-    if (!isRunWorkoutType(workout.workoutType)) return;
+    if (!isRunWorkoutType(workout.workoutType) || isPartSkipped(workout, 'main')) return;
     const idxs = workoutIdxsByDate.get(workout.date);
     if (idxs) idxs.push(idx);
     else workoutIdxsByDate.set(workout.date, [idx]);
@@ -778,7 +869,8 @@ export function matchHealthStrengthWorkoutsToPlan(
   let newlyCompletedCount = 0;
 
   const nextPlan = plan.map((workout) => {
-    const match = strengthByDate.get(workout.date);
+    const isSkipped = isPartSkipped(workout, workout.workoutType === 'strength' ? 'main' : 'strength');
+    const match = isSkipped ? undefined : strengthByDate.get(workout.date);
     const shouldReconcileDate = Boolean(
       options?.reconcileMissing ||
         options?.reconcileDates?.has(workout.date) ||

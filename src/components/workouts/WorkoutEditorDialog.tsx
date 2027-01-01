@@ -422,6 +422,7 @@ export function WorkoutEditorDialog({
   courses,
   submitLabel,
   lockType = false,
+  runsOnly = false,
   onSubmit,
   onClose,
 }: {
@@ -433,6 +434,8 @@ export function WorkoutEditorDialog({
   submitLabel: string;
   /** Keep the workout type fixed (e.g. when editing an added strength workout). */
   lockType?: boolean;
+  /** For a second run, which can't be strength. */
+  runsOnly?: boolean;
   /** Rejects when it wasn't saved, which keeps the dialog open. */
   onSubmit: (workout: WorkoutTemplate) => Promise<void>;
   onClose: () => void;
@@ -535,7 +538,7 @@ export function WorkoutEditorDialog({
           <div>
             <p className={LABEL_CLASS}>Type</p>
             <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {TEMPLATE_WORKOUT_TYPES.map((type) => (
+              {TEMPLATE_WORKOUT_TYPES.filter((type) => !runsOnly || type !== 'strength').map((type) => (
                 <ChoiceChip key={type} selected={draft.workoutType === type} onClick={() => chooseType(type)}>
                   {WORKOUT_STYLES[type].label}
                 </ChoiceChip>

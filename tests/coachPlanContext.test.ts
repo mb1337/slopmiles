@@ -139,6 +139,63 @@ describe('athlete plan details for the coach', () => {
     }
   });
 
+  it('shows a second run and a skip, and stages changes to the second run', async () => {
+    const today = getLocalDateIso(new Date(), 'America/New_York');
+    const [mon, tue, wed] = [1, 2, 3].map((n) => addDaysIso(today, n));
+    const second = makeWorkout(mon, { id: 'second', title: 'Easy evening run', targetDurationMinutes: 25, targetDistanceKm: 4, scheduledTime: '18:00', scheduledTimeCustomized: true });
+    const doubles = makeReport([
+      makeWorkout(mon, { skipped: ['main'], secondRun: second }),
+      makeWorkout(tue, { secondRun: { ...second, id: 'done', date: tue, completed: true, completionSource: 'manual' } }),
+      makeWorkout(wed),
+    ]);
+    db.saveDataSource('apple_health');
+    db.saveWeeklyReport(doubles);
+    const ws = createChatWorkspace({
+      todayIso: today,
+      athlete,
+      activeReport: db.getWeeklyReportById('report-1'),
+      defaultWorkoutTimes: TIMES,
+      allReports: [doubles],
+      liveRuns: [],
+      races: [],
+      memories: [],
+    });
+    const file = path.join(ws.dir, 'plan', 'schedule.json');
+    const validate = () => execFileSync(process.execPath, ['tools/validate.mjs'], { cwd: ws.dir, encoding: 'utf8', stdio: 'pipe' });
+    try {
+      const schedule = readJson(ws.dir, 'plan', 'schedule.json');
+      assert.deepEqual([schedule[0].skipped, schedule[0].secondRun.title, schedule[0].secondRun.scheduledTime], [['main'], 'Easy evening run', '18:00']);
+      assert.deepEqual(ws.readChanges().workouts, [], 'nothing changes by itself');
+
+      schedule[0].secondRun.targetDurationMinutes = 35;
+      delete schedule[1].secondRun;
+      schedule[2].secondRun = { title: 'Shakeout', workoutType: 'strength', targetDurationMinutes: 20, targetDistanceKm: 3, details: 'Very easy.' };
+      fs.writeFileSync(file, JSON.stringify(schedule));
+      assert.throws(validate, /secondRun: workoutType must be a run/);
+      schedule[2].secondRun.workoutType = 'recovery';
+      fs.writeFileSync(file, JSON.stringify(schedule));
+      assert.match(validate(), /Running: 5 runs, 190 min/);
+
+      const { workouts } = ws.readChanges();
+      assert.deepEqual(workouts.map(({ date }) => date).sort(), [mon, tue, wed]);
+      assert.match(workouts.find(({ date }) => date === wed)!.changeSummary, /second run added: Shakeout, 20m/);
+
+      const session = db.createCoachChatSession('Doubles');
+      db.appendCoachChatMessage({
+        id: 'doubles', sessionId: session.id, role: 'assistant', content: 'Done', createdAt: new Date().toISOString(),
+        actions: { proposal: { status: 'pending', reportId: 'report-1', workouts } },
+      } as Parameters<typeof db.appendCoachChatMessage>[0]);
+      await applyCoachChatProposal('doubles');
+      const [first, kept, added] = db.getWeeklyReportById('report-1')!.analysis.plan;
+      assert.deepEqual([first.skipped, first.secondRun?.id, first.secondRun?.targetDurationMinutes, first.secondRun?.scheduledTime], [['main'], 'second', 35, '18:00']);
+      assert.equal(kept.secondRun?.completed, true, 'a second run that is done stays');
+      assert.deepEqual([added.secondRun?.title, added.secondRun?.date, added.secondRun?.scheduledTime], ['Shakeout', wed, '17:00']);
+    } finally {
+      ws.cleanup();
+      db.deleteAllUserData();
+    }
+  });
+
   const matched = (runId: string, distanceMeters: number, movingTimeSeconds: number, averageHeartrate: number) => ({
     runId,
     name: runId,

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { beforeEach, describe, it } from 'node:test';
 import type { PlannedWorkout, SyncedRun, WeeklyReportRecord } from '../shared/types.js';
 import { combineRuns, getSessionRuns } from '../shared/workoutSession.js';
-import { matchSyncedRunsToPlan } from '../shared/workoutUtils.js';
+import { matchSyncedRunsToPlan, withSkippedParts } from '../shared/workoutUtils.js';
 
 const db = await import('../server/db.js');
 const { amendWeeklyReviewReport } = await import('../server/services/reviewEngine.js');
@@ -178,6 +178,19 @@ describe('two run workouts on one day', () => {
     ];
     assert.deepEqual(match(plan, [shakeout, race]).plan.map(ids), [['race'], ['shakeout']]);
   });
+
+  it('matches a second run kept in its day, and passes one that is skipped over', () => {
+    const day = { ...am, secondRun: pm };
+    const [both] = match([day], [shakeout, ...DAY]).plan;
+    assert.deepEqual([ids(both), ids(both.secondRun!)], [['shakeout'], ['warmup', 'race', 'cooldown']]);
+    const [one] = match([{ ...day, secondRun: withSkippedParts(pm, { main: true }) }], DAY).plan;
+    assert.deepEqual([ids(one), ids(one.secondRun!)], [['warmup', 'race', 'cooldown'], []]);
+  });
+
+  it('gives a skipped one no run', () => {
+    const plan = [withSkippedParts(am, { main: true }), pm];
+    assert.deepEqual(match(plan, [shakeout]).plan.map(ids), [[], ['shakeout']]);
+  });
 });
 
 describe('saved reports', () => {
@@ -218,6 +231,32 @@ describe('saved reports', () => {
     assert.deepEqual(ids(planned), ['warmup', 'race', 'cooldown']);
     assert.equal(planned.matchedRun?.runId, 'race');
     assert.equal(syncMatchedRunsToReports({ reportLimit: -1, timezone: 'UTC' }).length, 0);
+  });
+
+  it('leave a skipped workout without its run until the skip is taken back', () => {
+    db.upsertSyncedRuns([warmup]);
+    saveReport([workout()]);
+    const skip = (main: boolean) => {
+      db.updateWorkoutCompletion('old', 'race-day', { skip: { main } });
+      syncMatchedRunsToReports({ reportLimit: -1, timezone: 'UTC' });
+      const [planned] = db.getWeeklyReportById('old')!.analysis.plan;
+      return [planned.skipped, planned.completed, ids(planned)];
+    };
+    assert.deepEqual(skip(true), [['main'], false, []]);
+    assert.deepEqual(skip(false), [undefined, true, ['warmup']]);
+    assert.throws(() => skip(true), /already done/);
+  });
+
+  it('let the race be skipped after its own warmup, but not after the race', () => {
+    const day = workout({
+      structure: { warmup: { durationSeconds: 900 }, blocks: [{ repeat: 1, steps: [{ distanceMeters: 5000 }] }] },
+    });
+    const warmedUp = match([day], [warmup]).plan[0];
+    assert.equal(warmedUp.completed, true);
+    const skipped = withSkippedParts(warmedUp, { main: true });
+    assert.deepEqual([skipped.completed, ids(skipped), skipped.skipped], [false, [], ['main']]);
+    assert.deepEqual(match([skipped], [warmup]).plan.map(ids), [[]]);
+    assert.throws(() => withSkippedParts(match([day], DAY).plan[0], { main: true }), /already done/);
   });
 
   it('lose a run that a review finds deleted', async (t) => {

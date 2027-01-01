@@ -16,6 +16,7 @@ const VALID_TYPES = new Set([
   'rest',
 ]);
 const VALID_CATS = new Set(['injury', 'schedule', 'preference', 'goal', 'general']);
+const NON_RUN_TYPES = new Set(['rest', 'strength', 'cross']);
 const VALID_PHASES = new Set(['base', 'build', 'peak', 'taper', 'recovery', 'transition', 'race']);
 const VALID_STRENGTH_ACTIVITIES = new Set(['traditional', 'functional', 'core']);
 const EMPTY_STRENGTH_ADDON_RE =
@@ -154,6 +155,31 @@ const preservedUnmeasured = config.preservedUnmeasured && typeof config.preserve
 /** Days that already had a deleted course keep it only if untouched on that same date. */
 const preservedCourses = config.preservedCourses && typeof config.preservedCourses === 'object' ? config.preservedCourses : {};
 const placeKey = (w) => `${Boolean(w?.treadmill)}|${Boolean(w?.track)}|${findCourse(w)?.id ?? ''}`;
+/** A day's second run, which goes by the key that the server keeps its preserved fields under. */
+const secondRunOf = (w) => (w?.secondRun && typeof w.secondRun === 'object' ? { ...w.secondRun, date: `${w.date}#2` } : null);
+function validateSecondRun(w, label) {
+  if (w?.secondRun === undefined || w?.secondRun === null) return;
+  const run = secondRunOf(w);
+  if (!run || Array.isArray(w.secondRun)) {
+    errors.push(`${label}: secondRun must be an object`);
+    return;
+  }
+  const at = `${label} secondRun`;
+  if (NON_RUN_TYPES.has(w.workoutType) && w.workoutType !== 'cross') {
+    errors.push(`${at}: a ${w.workoutType} day can't have a second run. Make the run the day's own workout`);
+  }
+  if (typeof run.title !== 'string' || !run.title.trim()) errors.push(`${at}: title is required`);
+  if (!VALID_TYPES.has(run.workoutType) || NON_RUN_TYPES.has(run.workoutType)) {
+    errors.push(`${at}: workoutType must be a run, not "${run.workoutType}"`);
+  }
+  if (typeof run.targetDurationMinutes !== 'number' || run.targetDurationMinutes <= 0) {
+    errors.push(`${at}: targetDurationMinutes must be > 0`);
+  }
+  if (run.strengthStructure || run.workoutFile) errors.push(`${at}: put strength and the workout file on the day, not on its second run`);
+  validateTreadmill(run, at);
+  validatePlace(run, at);
+  validateStructure(run, at);
+}
 const isPreservedUnmeasured = (w) => {
   const kept = w?.date ? preservedUnmeasured[w.date] : undefined;
   return Boolean(kept && kept.place === placeKey(w) && JSON.stringify(w.structure ?? null) === JSON.stringify(kept.structure ?? null));
@@ -611,6 +637,7 @@ function validateChatWorkspace() {
             validatePlace(w, `plan/schedule.json[${i}] (${w?.date})`);
             validateStructure(w, `plan/schedule.json[${i}] (${w?.date})`);
             validateStrengthStructure(w, `plan/schedule.json[${i}] (${w?.date})`, mdPath);
+            validateSecondRun(w, `plan/schedule.json[${i}] (${w?.date})`);
           }
           if (!w?.readOnly && w?.workoutFile && !fs.existsSync(path.join(root, 'plan', w.workoutFile))) {
             errors.push(`plan/${w.workoutFile}: file missing`);
@@ -851,6 +878,7 @@ function validateReviewWorkspace() {
           validatePlace(w, `output/schedule.json[${i}] (${w?.date})`);
           validateStructure(w, `output/schedule.json[${i}] (${w?.date})`);
           validateStrengthStructure(w, `output/schedule.json[${i}] (${w?.date})`, mdPath);
+          validateSecondRun(w, `output/schedule.json[${i}] (${w?.date})`);
         }
         if (!fs.existsSync(mdPath)) {
           errors.push(`Missing workout markdown: ${path.relative(root, mdPath)}`);
@@ -870,7 +898,6 @@ if (config.mode === 'chat') {
 }
 
 const HARD_TYPES = new Set(['tempo', 'intervals', 'hills', 'race']);
-const NON_RUN_TYPES = new Set(['rest', 'strength', 'cross']);
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const dayName = (iso) => DAYS[new Date(`${iso}T12:00:00Z`).getUTCDay()];
 const isIso = (v) => typeof v === 'string' && ISO_RE.test(v);
@@ -895,7 +922,10 @@ function printRoadmapTotals(rel) {
 function printPlanTotals(rel, roadmapRel) {
   const plan = readJson(rel);
   if (!Array.isArray(plan) || plan.length === 0 || !plan.every((w) => isIso(w?.date))) return;
-  const runs = plan.filter((w) => !NON_RUN_TYPES.has(w.workoutType));
+  const seconds = plan.filter((w) => !w.readOnly && w.secondRun).map((w) => ({ ...w.secondRun, date: w.date, text: w.secondRun.details }));
+  const runs = [...plan, ...plan.flatMap((w) => (w.readOnly && w.secondRun ? [{ ...w.secondRun, date: w.date, readOnly: true }] : [])), ...seconds].filter(
+    (w) => !NON_RUN_TYPES.has(w.workoutType)
+  );
   const hard = runs.filter((w) => HARD_TYPES.has(w.workoutType));
   const strength = plan.filter((w) => w.workoutType === 'strength');
   const treadmill = runs.filter((w) => w.treadmill);
@@ -931,7 +961,7 @@ function printPlanTotals(rel, roadmapRel) {
   for (const w of runs) {
     if (w.readOnly || w.treadmill || w.track || w.course || w.workoutType === 'race' || isPreservedUnmeasured(w)) continue;
     const file = path.join(path.dirname(path.join(root, rel)), w.workoutFile || `workouts/${w.date}.md`);
-    const text = `${w.title}\n${fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''}`;
+    const text = `${w.title}\n${w.text ?? (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')}`;
     // "10K effort" and "8:30 per mile" are fine: they say how fast to run, not how far.
     const found =
       text.match(/\b\d+(?:\.\d+)?[\s-]?(?:mi|miles?|km|k|m|meters?|kilometers?)\b(?!\s*(?:race\s+)?(?:pace|effort|race))/i) ??

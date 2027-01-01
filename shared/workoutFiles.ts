@@ -65,6 +65,8 @@ export interface WeekFileDay {
   workout?: WorkoutTemplate;
   /** Added to the day's run. */
   strength?: WorkoutTemplate;
+  /** A second run that day. */
+  secondRun?: WorkoutTemplate;
 }
 
 export type SharedFile =
@@ -120,7 +122,16 @@ export function readWorkoutFile(text: string): SharedFile {
     if (strength && (strength.workoutType !== 'strength' || workout?.workoutType === 'strength')) {
       return fail(NOT_A_WORKOUT);
     }
-    return { day: entry.day, ...(workout ? { workout } : {}), ...(strength ? { strength } : {}) };
+    const secondRun = entry.secondRun !== undefined ? parseShared(entry.secondRun) : undefined;
+    if (secondRun && (secondRun.workoutType === 'strength' || !workout || workout.workoutType === 'strength')) {
+      return fail(NOT_A_WORKOUT);
+    }
+    return {
+      day: entry.day,
+      ...(workout ? { workout } : {}),
+      ...(strength ? { strength } : {}),
+      ...(secondRun ? { secondRun } : {}),
+    };
   });
   if (days.length === 0 || new Set(days.map(({ day }) => day)).size !== days.length) return fail(NOT_A_WORKOUT);
   return { kind: 'week', days };
@@ -132,10 +143,11 @@ export function writeWorkoutFile(shared: SharedFile): string {
     shared.kind === 'workout'
       ? { workout: withoutCourse(shared.workout) }
       : {
-          days: shared.days.map(({ day, workout, strength }) => ({
+          days: shared.days.map(({ day, workout, strength, secondRun }) => ({
             day,
             ...(workout ? { workout: withoutCourse(workout) } : {}),
             ...(strength ? { strength: withoutCourse(strength) } : {}),
+            ...(secondRun ? { secondRun: withoutCourse(secondRun) } : {}),
           })),
         };
   return `${JSON.stringify({ format: FORMAT, version: VERSION, kind: shared.kind, ...content }, null, 2)}\n`;
@@ -153,7 +165,15 @@ export function weekToShare(week: Pick<TrainingWeek, 'days'>): SharedFile | null
     const run = plannedWorkoutTemplate(workout);
     const strength = strengthAddonTemplate(workout);
     if (!run && !strength) return [];
-    return [{ day: dayOfWeek, ...(run ? { workout: run } : {}), ...(strength ? { strength } : {}) }];
+    const secondRun = run && workout.secondRun ? plannedWorkoutTemplate(workout.secondRun) : null;
+    return [
+      {
+        day: dayOfWeek,
+        ...(run ? { workout: run } : {}),
+        ...(strength ? { strength } : {}),
+        ...(secondRun ? { secondRun } : {}),
+      },
+    ];
   });
   return days.length > 0 ? { kind: 'week', days } : null;
 }
@@ -161,7 +181,9 @@ export function weekToShare(week: Pick<TrainingWeek, 'days'>): SharedFile | null
 /** Its workout was done, so it can't be changed any more. */
 export function isPlanDone({ workout }: Pick<TrainingDay, 'workout'>): boolean {
   if (!workout) return false;
-  return Boolean(workout.strengthCompleted || (workout.workoutType !== 'rest' && workout.completed));
+  return Boolean(
+    workout.strengthCompleted || (workout.workoutType !== 'rest' && workout.completed) || workout.secondRun?.completed
+  );
 }
 
 /** What a shared week changes in one of the athlete's, from today on. Its other days stay as they are. */
@@ -169,6 +191,13 @@ export function weekFileChanges(days: readonly WeekFileDay[], week: Pick<Trainin
   return week.days.flatMap((target): PlanDayChange[] => {
     const shared = days.find(({ day }) => day === target.dayOfWeek);
     if (!shared || target.isPast || isPlanDone(target)) return [];
-    return [{ date: target.date, workout: shared.workout ?? null, strength: shared.strength ?? null }];
+    return [
+      {
+        date: target.date,
+        workout: shared.workout ?? null,
+        strength: shared.strength ?? null,
+        secondRun: shared.secondRun ?? null,
+      },
+    ];
   });
 }
