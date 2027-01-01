@@ -1,27 +1,19 @@
-import { useRef } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { FileUp } from 'lucide-react';
 import { MAX_WORKOUT_FILE_BYTES, readWorkoutFile, type SharedFile } from '../../../shared/workoutFiles';
 import { errorText, QUIET_BUTTON_CLASS } from './WorkoutDialog';
 
-/** Reads a workout or a week that was shared as a file. */
-export function ImportButton({
-  label = 'Import',
-  className = QUIET_BUTTON_CLASS,
-  onRead,
-  onError,
-}: {
-  label?: string;
-  className?: string;
+interface ImportHandlers {
   onRead: (file: SharedFile) => void;
   onError: (message: string) => void;
-}) {
+}
+
+/** Picks and reads a workout or a week that was shared as a file. `input` has to be on the page. */
+export function useImportFile({ onRead, onError }: ImportHandlers): { pick: () => void; input: ReactNode } {
   const inputRef = useRef<HTMLInputElement | null>(null);
-  return (
-    <>
-      <button type="button" onClick={() => inputRef.current?.click()} className={className}>
-        <FileUp aria-hidden="true" className="h-3.5 w-3.5" />
-        {label}
-      </button>
+  return {
+    pick: () => inputRef.current?.click(),
+    input: (
       <input
         ref={inputRef}
         type="file"
@@ -41,6 +33,23 @@ export function ImportButton({
           }
         }}
       />
+    ),
+  };
+}
+
+export function ImportButton({
+  label = 'Import',
+  className = QUIET_BUTTON_CLASS,
+  ...handlers
+}: ImportHandlers & { label?: string; className?: string }) {
+  const { pick, input } = useImportFile(handlers);
+  return (
+    <>
+      <button type="button" onClick={pick} className={className}>
+        <FileUp aria-hidden="true" className="h-3.5 w-3.5" />
+        {label}
+      </button>
+      {input}
     </>
   );
 }

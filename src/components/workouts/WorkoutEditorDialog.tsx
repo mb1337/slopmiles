@@ -426,6 +426,7 @@ function StepsEditor<Step extends { key: string }>({
 export function WorkoutEditorDialog({
   title,
   workout,
+  newType = 'easy',
   units,
   courses,
   submitLabel,
@@ -438,6 +439,8 @@ export function WorkoutEditorDialog({
   title: string;
   /** Null for a new one. */
   workout: WorkoutTemplate | null;
+  /** What a new one starts as. */
+  newType?: WorkoutType;
   units: UnitPreference;
   courses: readonly MeasuredCourse[];
   submitLabel: string;
@@ -452,7 +455,7 @@ export function WorkoutEditorDialog({
   onClose: () => void;
 }) {
   const nameId = useId();
-  const [original] = useState(() => (workout ? toDraft(workout, units) : newWorkout('easy', units)));
+  const [original] = useState(() => (workout ? toDraft(workout, units) : newWorkout(newType, units)));
   const [draft, setDraft] = useState(original);
   // What the draft was before the athlete touched it, so a change of type can still swap in other steps.
   const [untouched, setUntouched] = useState(original);

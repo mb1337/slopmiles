@@ -143,7 +143,7 @@ export function WeekSelector({
   };
 
   return (
-    <div className="relative flex min-w-0 items-center gap-1">
+    <div className="relative flex min-w-0 items-center sm:gap-1">
       {/* The arrows come first so they stay put while the dates beside them change width */}
       <button
         type="button"
@@ -180,9 +180,10 @@ export function WeekSelector({
         aria-expanded={open}
         aria-controls={popoverId}
         aria-label={`Select training week, ${weekRange}${hasUnread ? ', new review' : ''}`}
-        className="font-display flex min-h-10 min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-xl font-semibold text-slop-ink transition-colors hover:bg-slop-panel sm:text-2xl pointer-coarse:min-h-11"
+        className="font-display flex min-h-10 min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-lg leading-tight font-semibold text-slop-ink transition-colors hover:bg-slop-panel sm:text-2xl pointer-coarse:min-h-11"
       >
-        <span className="truncate">{weekRange}</span>
+        {/* Where it doesn't fit on one line, it only breaks after the dash */}
+        <span className="min-w-0">{weekRange.replaceAll(' ', '\u00a0').replace('–\u00a0', '– ')}</span>
         <ChevronDown
           aria-hidden="true"
           className={`h-4 w-4 shrink-0 text-stone-500 transition-transform duration-150 dark:text-stone-400 ${

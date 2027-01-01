@@ -4,7 +4,7 @@ interface ConfirmDialogProps {
   open: boolean;
   onClose: () => void;
   title: string;
-  children: ReactNode;
+  children?: ReactNode;
   actions: ReactNode;
   maxWidthClass?: string;
 }
@@ -44,7 +44,7 @@ export function ConfirmDialog({
         <h2 id={titleId} className="font-display text-lg font-bold text-slop-ink">
           {title}
         </h2>
-        <div className="mt-2">{children}</div>
+        {children && <div className="mt-2">{children}</div>}
         <div className="mt-5 flex flex-wrap justify-end gap-2">{actions}</div>
       </div>
     </dialog>

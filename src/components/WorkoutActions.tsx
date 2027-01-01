@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Check, CircleCheck, Clock, Ellipsis, FlagTriangleRight, RotateCcw, SkipForward, Undo2 } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
+import { Check, CircleCheck, Clock, FlagTriangleRight, RotateCcw, SkipForward, Undo2 } from 'lucide-react';
 import { secondRunTime } from '../../shared/doubles';
 import type { TrainingDay } from '../../shared/trainingWeeks';
 import type { DefaultWorkoutTimes, PlannedWorkout, WorkoutPart } from '../../shared/types';
@@ -17,15 +17,10 @@ import {
   resolveWorkoutScheduledTime,
   skippableParts,
 } from '../../shared/workoutUtils';
-import { supportsAnchorPositionArea } from '../lib/browser';
 import { WORKOUT_STYLES } from '../lib/format';
+import { ActionMenu, type Action } from './ActionMenu';
 import { ConfirmDialog } from './ConfirmDialog';
-
-interface Action {
-  label: string;
-  Icon: typeof Clock;
-  run: () => void;
-}
+import { usePlannedWorkoutActions, type DayPlanning } from './workouts/DayPlanActions';
 
 const MAIN_SIZE = 'min-h-12 rounded-[0.875rem] px-4 text-base';
 const SMALL_SIZE = 'min-h-9.5 rounded-[0.6875rem] px-3 text-sm pointer-coarse:min-h-11';
@@ -44,6 +39,7 @@ export function WorkoutActions({
   receivesRuns = true,
   onUpdateTime,
   onSkip,
+  planning,
   children,
 }: {
   day: TrainingDay;
@@ -58,6 +54,8 @@ export function WorkoutActions({
   onUpdateTime?: (time: string | null) => Promise<void>;
   /** Skips a part of the day, or plans it again. */
   onSkip?: (part: WorkoutPart, skipped: boolean) => void;
+  /** Missing when the plan can't be changed. */
+  planning?: DayPlanning;
   children: ReactNode;
 }) {
   const [isChangingTime, setIsChangingTime] = useState(false);
@@ -67,6 +65,8 @@ export function WorkoutActions({
     : workout.workoutType === 'strength'
       ? isStrengthTrainingCompleted(workout)
       : Boolean(workout.completed);
+
+  const plan = usePlannedWorkoutActions({ day, workout, isAddedStrength, isDone, planning });
 
   const mainPart: WorkoutPart = isAddedStrength ? 'strength' : 'main';
   const isSkipped = isPartSkipped(workout, mainPart);
@@ -131,6 +131,8 @@ export function WorkoutActions({
     }
   }
 
+  actions.push(...plan.actions);
+
   const { tint } = WORKOUT_STYLES[isStrength ? 'strength' : workout.workoutType] ?? WORKOUT_STYLES.easy;
   const [first, ...others] = actions;
 
@@ -192,111 +194,12 @@ export function WorkoutActions({
         </div>
       )}
 
+      {plan.dialogs}
+
       {onUpdateTime && time && isChangingTime && (
         <TimeDialog time={time} onSave={onUpdateTime} onClose={() => setIsChangingTime(false)} />
       )}
     </div>
-  );
-}
-
-function ActionMenu({ actions, label, className }: { actions: Action[]; label: string; className: string }) {
-  const menuId = useId();
-  const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const menu = menuRef.current;
-    if (!menu) return;
-    const handleToggle = (e: Event) => {
-      const isOpen = (e as ToggleEvent).newState === 'open';
-      setOpen(isOpen);
-      if (!isOpen) return;
-      const trigger = triggerRef.current;
-      if (trigger && !supportsAnchorPositionArea()) {
-        const rect = trigger.getBoundingClientRect();
-        const fitsBelow = window.innerHeight - rect.bottom >= menu.offsetHeight + 14;
-        menu.style.inset = 'auto';
-        menu.style.top = `${fitsBelow ? rect.bottom + 6 : Math.max(8, rect.top - menu.offsetHeight - 6)}px`;
-        menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8))}px`;
-      }
-      menu.querySelector('button')?.focus({ preventScroll: true });
-    };
-    menu.addEventListener('toggle', handleToggle);
-    return () => menu.removeEventListener('toggle', handleToggle);
-  }, []);
-
-  // Without anchor positioning the menu can't follow its button, so it closes instead.
-  useEffect(() => {
-    if (!open || supportsAnchorPositionArea()) return;
-    const close = () => menuRef.current?.hidePopover();
-    window.addEventListener('resize', close);
-    window.addEventListener('scroll', close, true);
-    return () => {
-      window.removeEventListener('resize', close);
-      window.removeEventListener('scroll', close, true);
-    };
-  }, [open]);
-
-  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Tab') {
-      menuRef.current?.hidePopover();
-      return;
-    }
-    const items = [...e.currentTarget.querySelectorAll('button')];
-    const index = items.indexOf(document.activeElement as HTMLButtonElement);
-    const next = {
-      ArrowDown: (index + 1) % items.length,
-      ArrowUp: (index - 1 + items.length) % items.length,
-      Home: 0,
-      End: items.length - 1,
-    }[e.key];
-    if (next === undefined) return;
-    e.preventDefault();
-    items[next].focus();
-  };
-
-  return (
-    <>
-      <button
-        ref={triggerRef}
-        type="button"
-        popoverTarget={menuId}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={label}
-        title={label}
-        className={`slop-btn inline-flex shrink-0 items-center justify-center ${className}`}
-      >
-        <Ellipsis aria-hidden="true" className="h-5 w-5 stroke-[2.5]" />
-      </button>
-      <div
-        ref={menuRef}
-        id={menuId}
-        popover="auto"
-        role="menu"
-        aria-label={label}
-        onKeyDown={handleKeyDown}
-        className="slop-popover min-w-52 rounded-2xl border border-black/[0.1] bg-slop-surface p-1.5 shadow-xl dark:border-white/[0.12]"
-      >
-        {actions.map(({ label: actionLabel, Icon, run }) => (
-          <button
-            key={actionLabel}
-            type="button"
-            role="menuitem"
-            tabIndex={-1}
-            onClick={() => {
-              menuRef.current?.hidePopover();
-              run();
-            }}
-            className="flex min-h-10 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-semibold text-slop-ink transition-colors hover:bg-slop-panel focus-visible:bg-slop-panel pointer-coarse:min-h-11"
-          >
-            <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-stone-500 dark:text-stone-400" />
-            {actionLabel}
-          </button>
-        ))}
-      </div>
-    </>
   );
 }
 

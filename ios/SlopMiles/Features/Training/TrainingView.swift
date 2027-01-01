@@ -61,7 +61,7 @@ struct TrainingView: View {
                             AppleHealthCallout()
                         }
 
-                        weekSchedule(week, in: weeks, proxy: proxy)
+                        weekSchedule(week, in: weeks)
 
                         if let review = week.reviewReport {
                             VStack(spacing: 0) {
@@ -258,7 +258,7 @@ struct TrainingView: View {
         return nil
     }
 
-    private func weekSchedule(_ week: TrainingWeek, in weeks: [TrainingWeek], proxy: ScrollViewProxy) -> some View {
+    private func weekSchedule(_ week: TrainingWeek, in weeks: [TrainingWeek]) -> some View {
         let isOpenDayInWeek = week.days.contains { $0.date == expandedDay }
         let scale = week.days.reduce(45) { max($0, $1.minutes.planned, $1.minutes.done) }
         return VStack(alignment: .leading, spacing: 0) {
@@ -286,11 +286,6 @@ struct TrainingView: View {
                 }
             }
             .id(Self.daysAnchor)
-
-            if !isSplit {
-                weekActions(week, proxy: proxy)
-                    .padding(.top, 12)
-            }
         }
     }
 
@@ -315,35 +310,19 @@ struct TrainingView: View {
 
     private func weekHeader(_ week: TrainingWeek, in weeks: [TrainingWeek], isDefault: Bool, proxy: ScrollViewProxy) -> some View {
         let unplanned = week.days.count { $0.workout == nil && !$0.runs.isEmpty }
-        let selector = WeekSelector(weeks: weeks, selected: week, today: today, isDefault: isDefault, onSelect: select)
         return VStack(alignment: .leading, spacing: 8) {
-            if isSplit {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 16) {
-                        selector
-                        Spacer(minLength: 0)
-                        // Its own width, so the spacer can push it to the edge.
-                        weekActions(week, proxy: proxy).fixedSize()
-                    }
-                    VStack(alignment: .leading, spacing: 0) {
-                        selector
-                        weekActions(week, proxy: proxy)
-                    }
-                }
-            } else {
-                HStack(spacing: 0) {
-                    selector
-                    Spacer(minLength: 0)
-                    // Up here, since the other actions are below a week that can get long.
-                    if session.hasCoach { Button(action: openWorkouts) { Label("Workouts", image: "NavIcon-workouts") }
+            HStack(spacing: 0) {
+                WeekSelector(weeks: weeks, selected: week, today: today, isDefault: isDefault, onSelect: select)
+                Spacer(minLength: 0)
+                if session.hasCoach {
+                    Button(action: openWorkouts) { Label("Workouts", image: "NavIcon-workouts") }
                         .labelStyle(.iconOnly)
                         .buttonStyle(.plain)
                         .foregroundStyle(theme.accent)
                         .frame(width: 44, height: 44)
                         .contentShape(.rect)
-                        .padding(.trailing, -10)
-                    }
                 }
+                weekMenu(week, proxy: proxy).padding(.trailing, -10)
             }
 
             WeekTotals(week: week, strength: strengthProgress(week.days.flatMap(\.workouts)))
@@ -362,63 +341,80 @@ struct TrainingView: View {
         }
     }
 
-    private func weekActions(_ week: TrainingWeek, proxy: ScrollViewProxy) -> some View {
-        FlowLayout(spacing: 0, lineSpacing: 0) {
-            if let origin = originReviewWeek(for: week) {
-                Button {
-                    select(origin.id)
-                    Task {
-                        try? await Task.sleep(for: .milliseconds(350))
-                        withAnimation { proxy.scrollTo(Self.reviewAnchor, anchor: .top) }
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Label("Prior review", systemImage: "arrow.left")
-                        if let review = origin.reviewReport, session.unread.reportIds.contains(review.id) {
-                            UnreadDot()
-                        }
-                    }
+    /// What can be done with the week, at the top since a week can get long.
+    private func weekMenu(_ week: TrainingWeek, proxy: ScrollViewProxy) -> some View {
+        let hasUnread = hasUnreadPriorReview(week)
+        return WeekPlanMenu(week: week) {
+            priorReviewButton(week, proxy: proxy)
+            shoesButton
+            exportButtons(week)
+        } label: {
+            // The menu closes on a tap, so its button is what shows that the plan was copied.
+            Image(systemName: copied ? "checkmark" : "ellipsis")
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 44, height: 44)
+                .overlay(alignment: .topTrailing) {
+                    if hasUnread, !copied { UnreadDot().padding(8) }
                 }
-            }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(theme.accent)
+        .accessibilityLabel(copied ? "Copied" : "Week options")
+        .accessibilityValue(hasUnread ? "New review" : "", isEnabled: hasUnread)
+        .sensoryFeedback(.success, trigger: copied) { !$0 && $1 }
+    }
 
-            if session.canEditPlan { WeekPlanMenu(week: week) }
+    private func hasUnreadPriorReview(_ week: TrainingWeek) -> Bool {
+        originReviewWeek(for: week)?.reviewReport.map { session.unread.reportIds.contains($0.id) } ?? false
+    }
 
-            if isSplit, session.hasCoach {
-                Button(action: openWorkouts) {
-                    Label("Workouts", systemImage: "stopwatch")
-                }
-            }
-
+    @ViewBuilder
+    private func priorReviewButton(_ week: TrainingWeek, proxy: ScrollViewProxy) -> some View {
+        if let origin = originReviewWeek(for: week) {
             Button {
-                session.showShoeSettings = true
+                select(origin.id)
+                Task {
+                    try? await Task.sleep(for: .milliseconds(350))
+                    withAnimation { proxy.scrollTo(Self.reviewAnchor, anchor: .top) }
+                }
             } label: {
-                Label("Shoes", systemImage: "shoe.2.fill")
-            }
-
-            if let report = week.planReport {
-                Button {
-                    UIPasteboard.general.string = planMarkdown(week)
-                    copied = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(2))
-                        copied = false
-                    }
-                } label: {
-                    Label(copied ? "Copied" : "Copy plan", systemImage: copied ? "checkmark" : "doc.on.doc")
-                }
-                .sensoryFeedback(.success, trigger: copied) { !$0 && $1 }
-
-                ShareLink(
-                    item: CalendarExport(client: session.client, reportID: report.id, planStartDate: report.planStartDate),
-                    preview: SharePreview("Training plan \(DateFormatting.weekRange(report.planStartDate, report.planEndDate))")
-                ) {
-                    Label("Add to calendar", systemImage: "calendar.badge.plus")
-                }
+                Label("Prior review", systemImage: "arrow.left")
+                // A menu item can't show the dot.
+                if hasUnreadPriorReview(week) { Text("New review") }
             }
         }
-        .labelStyle(TightLabelStyle())
-        .buttonStyle(GhostButtonStyle(color: SlopTheme.body))
-        .padding(.horizontal, -10)
+    }
+
+    private var shoesButton: some View {
+        Button {
+            session.showShoeSettings = true
+        } label: {
+            Label("Shoes", systemImage: "shoe.2.fill")
+        }
+    }
+
+    @ViewBuilder
+    private func exportButtons(_ week: TrainingWeek) -> some View {
+        if let report = week.planReport {
+            Button {
+                UIPasteboard.general.string = planMarkdown(week)
+                copied = true
+                Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    copied = false
+                }
+            } label: {
+                Label("Copy plan", systemImage: "doc.on.doc")
+            }
+
+            ShareLink(
+                item: CalendarExport(client: session.client, reportID: report.id, planStartDate: report.planStartDate),
+                preview: SharePreview("Training plan \(DateFormatting.weekRange(report.planStartDate, report.planEndDate))")
+            ) {
+                Label("Add to calendar", systemImage: "calendar.badge.plus")
+            }
+        }
     }
 
     private func strengthProgress(_ workouts: [PlannedWorkout]) -> (done: Int, total: Int) {
@@ -482,7 +478,9 @@ private struct WeekSelector: View {
         let index = weeks.firstIndex { $0.id == selected.id } ?? 0
         let range = label(selected)
         PeriodSelector(
-            title: range,
+            // Two lines beside the other buttons if need be, which only break after the dash.
+            title: range.replacing(" ", with: "\u{A0}").replacing("–\u{A0}", with: "– "),
+            titleLines: 2,
             menuLabel: "Choose week, \(range)",
             previousLabel: "Previous week",
             nextLabel: "Next week",

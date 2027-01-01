@@ -285,14 +285,23 @@ struct EditPlannedWorkoutSheet: View {
 
 // MARK: - A whole week
 
-/// What can be done with a week at once. A week never has to be planned, so it stays out of the way.
-struct WeekPlanMenu: View {
+/// A menu of what can be done with a week at once, ending with what changes or shares its plan.
+struct WeekPlanMenu<Label: View, Items: View>: View {
     var week: TrainingWeek
+    /// Other things to do with the week, listed first.
+    private let items: Items
+    private let label: Label
     @Environment(AppSession.self) private var session
     @State private var confirmsCopy = false
     @State private var confirmsClear = false
     @State private var isWorking = false
     @State private var error: ErrorMessage?
+
+    init(week: TrainingWeek, @ViewBuilder items: () -> Items, @ViewBuilder label: () -> Label) {
+        self.week = week
+        self.items = items()
+        self.label = label()
+    }
 
     /// The days that can still change.
     private var openDays: [TrainingDay] { week.days.filter { !$0.isPast && !$0.isPlanDone } }
@@ -307,36 +316,41 @@ struct WeekPlanMenu: View {
     }
 
     var body: some View {
-        let copies = copies
-        let file = WeekFile(week)
-        if !copies.isEmpty || file != nil || isPlanned {
-            Menu {
+        let canEdit = session.canEditPlan
+        let copies = canEdit ? copies : []
+        let file = canEdit ? WeekFile(week) : nil
+        let canClear = canEdit && isPlanned
+        return Menu {
+            items
+            Section {
                 if !copies.isEmpty {
-                    Button("Copy the Week Before", systemImage: "doc.on.doc") {
+                    Button("Copy the Week Before", systemImage: "calendar.badge.clock") {
                         if isPlanned { confirmsCopy = true } else { change(copies) }
                     }
                 }
                 if let file {
-                    ShareLink(item: file, preview: SharePreview(file.title)) { Label("Share This Week", systemImage: "square.and.arrow.up") }
+                    ShareLink(item: file, preview: SharePreview(file.title)) {
+                        SwiftUI.Label("Share This Week", systemImage: "square.and.arrow.up")
+                    }
                 }
-                if isPlanned {
+                if canClear {
                     Button("Clear This Week", systemImage: "trash", role: .destructive) { confirmsClear = true }
                 }
-            } label: {
-                Label("Plan", systemImage: "calendar")
             }
-            .menuStyle(.button)
-            .disabled(isWorking)
-            .confirmationDialog("Copy the week before?", isPresented: $confirmsCopy, titleVisibility: .visible) {
-                Button("Copy and Replace", role: .destructive) { change(copies) }
-            } message: { Text("Workouts already on the same days are replaced.") }
-            .confirmationDialog("Clear this week?", isPresented: $confirmsClear, titleVisibility: .visible) {
-                Button("Clear Week", role: .destructive) {
-                    change(openDays.filter { $0.workout != nil }.map { .clear($0.date) })
-                }
-            } message: { Text("Removes the workouts you haven't done yet. Your runs stay.") }
-            .errorAlert($error)
+        } label: {
+            label
         }
+        .menuStyle(.button)
+        .disabled(isWorking)
+        .confirmationDialog("Copy the week before?", isPresented: $confirmsCopy, titleVisibility: .visible) {
+            Button("Copy and Replace", role: .destructive) { change(copies) }
+        } message: { Text("Workouts already on the same days are replaced.") }
+        .confirmationDialog("Clear this week?", isPresented: $confirmsClear, titleVisibility: .visible) {
+            Button("Clear Week", role: .destructive) {
+                change(openDays.filter { $0.workout != nil }.map { .clear($0.date) })
+            }
+        } message: { Text("Removes the workouts you haven't done yet. Your runs stay.") }
+        .errorAlert($error)
     }
 
     private func change(_ days: [PlanDayChange]) {

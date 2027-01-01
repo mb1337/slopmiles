@@ -1,114 +1,118 @@
 import { useState } from 'react';
-import { CalendarX, CopyPlus, Download, Timer } from 'lucide-react';
+import { CalendarX, CopyPlus, Download, FileUp, Timer } from 'lucide-react';
 import type { PlanDayChange } from '../../../shared/planEditing';
 import type { TrainingWeek } from '../../../shared/trainingWeeks';
 import type { UnitPreference } from '../../../shared/types';
 import { weekFileChanges, weekToShare, writeWorkoutFile, type SharedFile } from '../../../shared/workoutFiles';
 import { addToDay, canPlanDay, clearWeek, copyWeek, downloadText, plannedWorkout } from '../../lib/planDays';
+import { ActionMenu, type Action } from '../ActionMenu';
 import { ConfirmDialog } from '../ConfirmDialog';
-import { ImportButton } from './ImportButton';
+import { useImportFile } from './ImportButton';
 import { ImportDialog } from './PlanDialogs';
 import { errorText, PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from './WorkoutDialog';
 
-/** Plans a whole week by hand: copies the one before it, or shares, imports and clears it. */
+/**
+ * A menu of what can be done with a whole week. It can be planned by hand: copied from the one
+ * before it, shared, imported and cleared.
+ */
 export function WeekPlanActions({
   week,
   previousWeek,
   units,
-  className,
+  canPlan,
+  before,
+  after,
   onChangePlan,
+  onError,
   onOpenWorkouts,
 }: {
   week: TrainingWeek;
   previousWeek: TrainingWeek | null;
   units: UnitPreference;
-  className: string;
+  /** Without it, only `before` and `after` are shown. */
+  canPlan: boolean;
+  /** Other actions around the ones for planning. */
+  before: Action[];
+  after: Action[];
   /** Rejects when the plan wasn't changed. */
   onChangePlan: (days: PlanDayChange[]) => Promise<void>;
+  /** Called with null when an earlier error no longer matters. */
+  onError: (message: string | null) => void;
   /** Left out where the navigation has it. */
   onOpenWorkouts?: () => void;
 }) {
   const [importing, setImporting] = useState<SharedFile | null>(null);
   const [confirming, setConfirming] = useState<{ title: string; text: string; action: string; changes: PlanDayChange[] } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const shared = weekToShare(week);
-  const copied = previousWeek && !week.isPastWeek ? copyWeek(previousWeek, week) : [];
-  const cleared = week.isPastWeek ? [] : clearWeek(week);
-  const clearedDates = new Set(cleared.map(({ date }) => date));
+  const importFile = useImportFile({
+    onRead: (file) => {
+      onError(null);
+      setImporting(file);
+    },
+    onError,
+  });
   const change = (changes: PlanDayChange[]) => {
-    setError(null);
-    onChangePlan(changes).catch((err: unknown) => setError(errorText(err)));
+    onError(null);
+    onChangePlan(changes).catch((err: unknown) => onError(errorText(err)));
   };
+
+  const planning: Action[] = [];
+  if (canPlan) {
+    const shared = weekToShare(week);
+    const copied = previousWeek && !week.isPastWeek ? copyWeek(previousWeek, week) : [];
+    const cleared = week.isPastWeek ? [] : clearWeek(week);
+    const clearedDates = new Set(cleared.map(({ date }) => date));
+    if (onOpenWorkouts) planning.push({ label: 'Workouts', Icon: Timer, run: onOpenWorkouts });
+    if (copied.length > 0) {
+      planning.push({
+        label: 'Copy last week',
+        Icon: CopyPlus,
+        run: () =>
+          copied.some(({ date }) => clearedDates.has(date))
+            ? setConfirming({
+                title: 'Copy last week?',
+                text: 'Its workouts replace the ones planned on the same days.',
+                action: 'Copy',
+                changes: copied,
+              })
+            : change(copied),
+      });
+    }
+    if (!week.isPastWeek) planning.push({ label: 'Import', Icon: FileUp, run: importFile.pick });
+    if (shared) {
+      planning.push({
+        label: 'Save as file',
+        Icon: Download,
+        run: () => downloadText('SlopMiles week.json', writeWorkoutFile(shared)),
+      });
+    }
+    if (cleared.length > 0) {
+      planning.push({
+        label: 'Clear week',
+        Icon: CalendarX,
+        isDestructive: true,
+        run: () =>
+          setConfirming({
+            title: 'Clear this week?',
+            text: 'This removes the workouts planned from today on. What you already did stays.',
+            action: 'Clear',
+            changes: cleared,
+          }),
+      });
+    }
+  }
+  const actions = [...before, ...planning, ...after];
 
   return (
     <>
-      {onOpenWorkouts && (
-        <button type="button" onClick={onOpenWorkouts} className={className}>
-          <Timer aria-hidden="true" className="h-3.5 w-3.5" />
-          Workouts
-        </button>
-      )}
-      {copied.length > 0 && (
-        <button
-          type="button"
-          onClick={() =>
-            copied.some(({ date }) => clearedDates.has(date))
-              ? setConfirming({
-                  title: 'Copy last week?',
-                  text: 'Its workouts replace the ones planned on the same days.',
-                  action: 'Copy',
-                  changes: copied,
-                })
-              : change(copied)
-          }
-          className={className}
-        >
-          <CopyPlus aria-hidden="true" className="h-3.5 w-3.5" />
-          Copy last week
-        </button>
-      )}
-      {!week.isPastWeek && (
-        <ImportButton
-          className={className}
-          onRead={(file) => {
-            setError(null);
-            setImporting(file);
-          }}
-          onError={setError}
+      {actions.length > 0 && (
+        <ActionMenu
+          actions={actions}
+          label="Week options"
+          unreadLabel={actions.find(({ unreadLabel }) => unreadLabel)?.unreadLabel}
+          className="-mr-2.5 h-10 w-10 rounded-lg text-slop-accent hover:bg-slop-panel pointer-coarse:h-11 pointer-coarse:w-11"
         />
       )}
-      {shared && (
-        <button
-          type="button"
-          onClick={() => downloadText('SlopMiles week.json', writeWorkoutFile(shared))}
-          className={className}
-        >
-          <Download aria-hidden="true" className="h-3.5 w-3.5" />
-          Save as file
-        </button>
-      )}
-      {cleared.length > 0 && (
-        <button
-          type="button"
-          onClick={() =>
-            setConfirming({
-              title: 'Clear this week?',
-              text: 'This removes the workouts planned from today on. What you already did stays.',
-              action: 'Clear',
-              changes: cleared,
-            })
-          }
-          className={className}
-        >
-          <CalendarX aria-hidden="true" className="h-3.5 w-3.5" />
-          Clear week
-        </button>
-      )}
-      {error && (
-        <p role="alert" className="w-full px-2.5 text-xs font-semibold text-rose-700 dark:text-rose-400">
-          {error}
-        </p>
-      )}
+      {importFile.input}
       {importing && (
         <ImportDialog
           file={importing}

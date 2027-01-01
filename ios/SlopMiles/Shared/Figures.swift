@@ -111,6 +111,7 @@ struct PlanBar: View {
 /// The dates a page shows, as its title: `‹ › Dec 21 – Dec 27 ⌄  Current`. The dates open a menu.
 struct PeriodSelector<MenuContent: View>: View {
     let title: String
+    var titleLines = 1
     let menuLabel: LocalizedStringKey
     let previousLabel: LocalizedStringKey
     let nextLabel: LocalizedStringKey
@@ -137,7 +138,8 @@ struct PeriodSelector<MenuContent: View>: View {
                     Text(title)
                         .displayFont(20)
                         .foregroundStyle(SlopTheme.ink)
-                        .lineLimit(1)
+                        .lineLimit(titleLines)
+                        .multilineTextAlignment(.leading)
                         .minimumScaleFactor(0.7)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 11, weight: .semibold))

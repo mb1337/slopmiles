@@ -60,6 +60,7 @@ import { TreadmillDistanceEditor } from './TreadmillDistanceEditor';
 import { adHocPlannedWorkout } from '../../shared/workoutTemplates';
 import { getDayScheduledTime, getDayTitle, isMissedDay } from './WeekDayRow';
 import { WorkoutActions } from './WorkoutActions';
+import { AddWorkoutButton, type DayPlanning } from './workouts/DayPlanActions';
 import { WorkoutSteps } from './workouts/PlanDialogs';
 import { WorkoutEffortLine } from './WorkoutEffortLine';
 
@@ -75,8 +76,8 @@ export interface DayDetailContentProps {
   receivesRuns?: boolean;
   /** Whether there's a coach to write notes for. */
   hasCoach?: boolean;
-  /** Buttons that change what is planned. */
-  planActions?: ReactNode;
+  /** Missing when the plan can't be changed. */
+  planning?: DayPlanning;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
   onToggleStrength: (reportId: string, workoutId: string, strengthCompleted: boolean) => void;
   onSkipWorkout?: (reportId: string, workoutId: string, part: WorkoutPart, skipped: boolean) => void;
@@ -482,6 +483,7 @@ function PlannedWorkoutSection({
   onSkipWorkout,
   onUpdateWorkoutTime,
   onSaveWorkoutNotes,
+  planning,
   isOffline = false,
 }: DayDetailContentProps & {
   workout: PlannedWorkout;
@@ -591,6 +593,7 @@ function PlannedWorkoutSection({
             ? (part, skipped) => onSkipWorkout(reportId, workout.id, part, skipped)
             : undefined
         }
+        planning={planning}
       >
         {!workout.details && !comparedSession && (workout.structure || workout.workoutType === 'strength') && (
           <WorkoutSteps
@@ -640,10 +643,11 @@ function PlannedWorkoutSection({
             }
             onUpdateTime={hasSeparateStrength ? updateTime : undefined}
             onSkip={
-          reportId && onSkipWorkout
-            ? (part, skipped) => onSkipWorkout(reportId, workout.id, part, skipped)
-            : undefined
-        }
+              reportId && onSkipWorkout
+                ? (part, skipped) => onSkipWorkout(reportId, workout.id, part, skipped)
+                : undefined
+            }
+            planning={planning}
           >
             {workout.strengthStructure && !strengthContent.includes('\n') && (
               <WorkoutSteps workout={{ strengthStructure: workout.strengthStructure }} units={units} />
@@ -708,7 +712,7 @@ export function DayDetailContent(props: DayDetailContentProps) {
   units,
   timezone,
   hasCoach = true,
-  planActions,
+  planning,
   onSaveRunCorrection,
   onRevertRunCorrection,
   onSaveRunNote,
@@ -820,7 +824,7 @@ export function DayDetailContent(props: DayDetailContentProps) {
         </p>
       )}
 
-      {planActions}
+      {planning && <AddWorkoutButton key={day.date} day={day} planning={planning} />}
     </div>
   );
 }

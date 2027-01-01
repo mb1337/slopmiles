@@ -1,249 +1,223 @@
-import { useState } from 'react';
-import { ArrowLeftRight, Bookmark, CalendarX, Download, Dumbbell, Pencil, Plus, Shuffle } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { ArrowLeftRight, Dumbbell, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { PlanDayChange } from '../../../shared/planEditing';
 import type { TrainingDay } from '../../../shared/trainingWeeks';
-import type { UnitPreference, WorkoutTemplate } from '../../../shared/types';
-import { plannedWorkoutTemplate, strengthAddonTemplate, workoutFileName, writeWorkoutFile } from '../../../shared/workoutFiles';
-import { addToDay, canAddSecondRun, canPlanDay, downloadText, moveDay, plannedWorkout, replacedBy } from '../../lib/planDays';
+import type { PlannedWorkout, UnitPreference, WorkoutTemplate } from '../../../shared/types';
+import { plannedWorkoutTemplate, strengthAddonTemplate } from '../../../shared/workoutFiles';
+import { normalizeStrengthAddon } from '../../../shared/workoutUtils';
+import { formatShortDate } from '../../lib/format';
+import { addToDay, canAddSecondRun, canPlanDay, moveDay, replacedBy } from '../../lib/planDays';
 import { useWorkoutLibrary } from '../../lib/useWorkoutLibrary';
-import { api } from '../../lib/api';
-import { newId } from '../../lib/newId';
+import type { Action } from '../ActionMenu';
+import { ConfirmDialog } from '../ConfirmDialog';
 import { PickDayDialog, PickWorkoutDialog } from './PlanDialogs';
-import { errorText, QUIET_BUTTON_CLASS } from './WorkoutDialog';
+import { errorText, PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from './WorkoutDialog';
 import { WorkoutEditorDialog } from './WorkoutEditorDialog';
 
-type Open =
-  | { kind: 'pick' | 'move' }
-  | {
-      kind: 'edit';
-      workout: WorkoutTemplate | null;
-      editing?: string;
-      isAddedStrength?: boolean;
-      isSecondRun?: boolean;
-    };
-
-/** Plans a day by hand: adds, changes, moves and clears its workout. */
-export function DayPlanActions(props: {
-  day: TrainingDay;
-  /** Where its workout can move. */
+/** What it takes to change a plan by hand. */
+export interface DayPlanning {
+  /** Where a day's workout can move. */
   days: TrainingDay[];
   units: UnitPreference;
   /** Rejects when the plan wasn't changed. */
   onChangePlan: (days: PlanDayChange[]) => Promise<void>;
-}) {
-  const [open, setOpen] = useState<Open | null>(null);
-  const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
-  const { day, onChangePlan } = props;
-  const planned = plannedWorkout(day);
-  const second = planned?.secondRun;
-  // The first may be done already, and the second still to run.
-  const canEditSecond = !day.isPast && second !== undefined && !second.completed;
-  const canPlanFirst = canPlanDay(day);
-  if (!canPlanFirst && !canEditSecond) return null;
-  const workout = planned && plannedWorkoutTemplate(planned);
-  const strength = planned && strengthAddonTemplate(planned);
+}
 
-  const change = (changes: PlanDayChange[]) => {
-    setMessage(null);
-    onChangePlan(changes).catch((err: unknown) => setMessage({ text: errorText(err), isError: true }));
-  };
-  const show = (next: Open) => {
-    setMessage(null);
+/**
+ * Edits, moves and removes a planned workout, or the strength added to one, until it's done. Mirrors
+ * `WorkoutActions` in the iOS app. `dialogs` has to be on the page.
+ */
+export function usePlannedWorkoutActions({
+  day,
+  workout,
+  isAddedStrength,
+  isDone,
+  planning,
+}: {
+  day: TrainingDay;
+  workout: PlannedWorkout;
+  isAddedStrength: boolean;
+  isDone: boolean;
+  /** Missing when the plan can't be changed. */
+  planning?: DayPlanning;
+}): { actions: Action[]; dialogs: ReactNode } {
+  const [open, setOpen] = useState<'edit' | 'move' | 'addStrength' | null>(null);
+  const [confirmsRemoval, setConfirmsRemoval] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!planning) return { actions: [], dialogs: null };
+
+  const { date } = day;
+  const { onChangePlan, units } = planning;
+  const isSecondRun = day.workout?.secondRun?.id === workout.id;
+  const isRest = workout.workoutType === 'rest';
+  const template = isAddedStrength ? strengthAddonTemplate(workout) : plannedWorkoutTemplate(workout);
+  const show = (next: typeof open) => {
+    setError(null);
     setOpen(next);
   };
 
+  const actions: Action[] = [];
+  if (day.workoutReportId && !day.isPast && !isDone && !workout.strengthCompleted) {
+    if (template) actions.push({ label: 'Edit', Icon: Pencil, run: () => show('edit') });
+    if (!isAddedStrength && !isSecondRun && !isRest) {
+      if (canPlanDay(day)) actions.push({ label: 'Move', Icon: ArrowLeftRight, run: () => show('move') });
+      if (workout.workoutType !== 'strength' && !normalizeStrengthAddon(workout.strengthAddon)) {
+        actions.push({ label: 'Add Strength', Icon: Dumbbell, run: () => show('addStrength') });
+      }
+    }
+    if (isAddedStrength || !isRest) {
+      actions.push({
+        label: 'Remove',
+        Icon: Trash2,
+        isDestructive: true,
+        run: () => {
+          setError(null);
+          setConfirmsRemoval(true);
+        },
+      });
+    }
+  }
+
+  const close = () => setOpen(null);
+  const remove = () => {
+    setConfirmsRemoval(false);
+    onChangePlan([
+      isSecondRun ? { date, secondRun: null } : isAddedStrength ? { date, strength: null } : { date, workout: null },
+    ]).catch((err: unknown) => setError(errorText(err)));
+  };
+  const name = isAddedStrength ? normalizeStrengthAddon(workout.strengthAddon) : workout.title;
+
+  return {
+    actions,
+    dialogs: (
+      <>
+        {error && (
+          <p role="alert" className="text-xs font-semibold text-rose-700 dark:text-rose-400">
+            {error}
+          </p>
+        )}
+        {open === 'edit' && template && (
+          <EditDialog
+            workout={template}
+            units={units}
+            lockType={isAddedStrength}
+            runsOnly={isSecondRun}
+            onSubmit={(edited) =>
+              onChangePlan([
+                isSecondRun
+                  ? { date, secondRun: edited, editing: workout.id }
+                  : isAddedStrength
+                    ? { date, strength: edited }
+                    : { date, workout: edited, editing: workout.id },
+              ])
+            }
+            onClose={close}
+          />
+        )}
+        {open === 'move' && (
+          <PickDayDialog
+            title="Move Workout"
+            intro="If the other day has a workout, the two trade places."
+            days={planning.days.filter((other) => other.date !== date)}
+            onPick={(target) => onChangePlan(moveDay(date, target))}
+            onClose={close}
+          />
+        )}
+        {open === 'addStrength' && <AddWorkoutDialogs day={day} planning={planning} isStrength onClose={close} />}
+        <ConfirmDialog
+          open={confirmsRemoval}
+          onClose={() => setConfirmsRemoval(false)}
+          title={`Remove “${name}” from ${day.dayOfWeek}, ${formatShortDate(date)}?`}
+          actions={
+            <>
+              <button type="button" onClick={() => setConfirmsRemoval(false)} className={SECONDARY_BUTTON_CLASS}>
+                Cancel
+              </button>
+              <button type="button" onClick={remove} className={PRIMARY_BUTTON_CLASS}>
+                Remove
+              </button>
+            </>
+          }
+        />
+      </>
+    ),
+  };
+}
+
+/** For a day without a workout. */
+export function AddWorkoutButton({ day, planning }: { day: TrainingDay; planning: DayPlanning }) {
+  const [open, setOpen] = useState(false);
+  if (!canPlanDay(day) || (day.workout && day.workout.workoutType !== 'rest')) return null;
   return (
     <div>
-      <div className="-ml-2.5 flex flex-wrap">
-        {canPlanFirst && (
-          <button type="button" onClick={() => show({ kind: 'pick' })} className={QUIET_BUTTON_CLASS}>
-            {planned ? <Shuffle aria-hidden="true" className="h-3.5 w-3.5" /> : <Plus aria-hidden="true" className="h-3.5 w-3.5" />}
-            {planned ? 'Add or swap' : 'Add workout'}
-          </button>
-        )}
-        {canEditSecond && (
-          <>
-            <button
-              type="button"
-              onClick={() =>
-                show({ kind: 'edit', workout: plannedWorkoutTemplate(second), editing: second.id, isSecondRun: true })
-              }
-              className={QUIET_BUTTON_CLASS}
-            >
-              <Pencil aria-hidden="true" className="h-3.5 w-3.5" />
-              Edit second run
-            </button>
-            <button
-              type="button"
-              onClick={() => change([{ date: day.date, secondRun: null }])}
-              className={QUIET_BUTTON_CLASS}
-            >
-              Remove second run
-            </button>
-          </>
-        )}
-        {canPlanFirst && workout && (
-          <button
-            type="button"
-            onClick={() => show({ kind: 'edit', workout, editing: planned.id })}
-            className={QUIET_BUTTON_CLASS}
-          >
-            <Pencil aria-hidden="true" className="h-3.5 w-3.5" />
-            Edit
-          </button>
-        )}
-        {canPlanFirst && strength && (
-          <>
-            <button
-              type="button"
-              onClick={() => show({ kind: 'edit', workout: strength, isAddedStrength: true })}
-              className={QUIET_BUTTON_CLASS}
-            >
-              <Dumbbell aria-hidden="true" className="h-3.5 w-3.5" />
-              Edit strength
-            </button>
-            {workout && (
-              <button
-                type="button"
-                onClick={() => change([{ date: day.date, strength: null }])}
-                className={QUIET_BUTTON_CLASS}
-              >
-                Remove strength
-              </button>
-            )}
-          </>
-        )}
-        {canPlanFirst && planned && (
-          <>
-            <button type="button" onClick={() => show({ kind: 'move' })} className={QUIET_BUTTON_CLASS}>
-              <ArrowLeftRight aria-hidden="true" className="h-3.5 w-3.5" />
-              Move
-            </button>
-            {workout && (
-              <>
-                <SaveToLibraryButton workout={workout} onMessage={(text, isError) => setMessage({ text, isError })} />
-                <button
-                  type="button"
-                  onClick={() => downloadText(workoutFileName(workout.title), writeWorkoutFile({ kind: 'workout', workout }))}
-                  className={QUIET_BUTTON_CLASS}
-                >
-                  <Download aria-hidden="true" className="h-3.5 w-3.5" />
-                  Save as file
-                </button>
-              </>
-            )}
-            <button type="button" onClick={() => change([{ date: day.date, clear: true }])} className={QUIET_BUTTON_CLASS}>
-              <CalendarX aria-hidden="true" className="h-3.5 w-3.5" />
-              Clear day
-            </button>
-          </>
-        )}
-      </div>
-      {message && (
-        <p
-          role={message.isError ? 'alert' : 'status'}
-          className={`mt-1 text-xs font-semibold ${
-            message.isError ? 'text-rose-700 dark:text-rose-400' : 'text-stone-600 dark:text-stone-400'
-          }`}
-        >
-          {message.text}
-        </p>
-      )}
-      {open && <DayPlanDialogs {...props} open={open} setOpen={setOpen} />}
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="slop-btn inline-flex min-h-9.5 items-center gap-2 rounded-[0.6875rem] bg-slop-panel px-3 text-sm font-bold text-slop-ink pointer-coarse:min-h-11"
+      >
+        <Plus aria-hidden="true" className="h-4 w-4 stroke-[2.4]" />
+        Add a Workout
+      </button>
+      {open && <AddWorkoutDialogs day={day} planning={planning} onClose={() => setOpen(false)} />}
     </div>
   );
 }
 
-function SaveToLibraryButton({
-  workout,
-  onMessage,
-}: {
-  workout: WorkoutTemplate;
-  onMessage: (text: string, isError: boolean) => void;
-}) {
-  const [isSaving, setIsSaving] = useState(false);
-  return (
-    <button
-      type="button"
-      disabled={isSaving}
-      onClick={async () => {
-        setIsSaving(true);
-        try {
-          await api.saveWorkout(newId(), workout);
-          onMessage('Saved to My Workouts.', false);
-        } catch (err) {
-          onMessage(errorText(err), true);
-        } finally {
-          setIsSaving(false);
-        }
-      }}
-      className={QUIET_BUTTON_CLASS}
-    >
-      <Bookmark aria-hidden="true" className="h-3.5 w-3.5" />
-      Save to My Workouts
-    </button>
-  );
+// These are rendered only while open, so the library loads when it's needed.
+
+function EditDialog(
+  props: Pick<
+    Parameters<typeof WorkoutEditorDialog>[0],
+    'workout' | 'units' | 'lockType' | 'runsOnly' | 'onSubmit' | 'onClose'
+  >
+) {
+  const { courses } = useWorkoutLibrary();
+  return <WorkoutEditorDialog {...props} title="Edit Workout" courses={courses} submitLabel="Save" />;
 }
 
-/** Rendered only while one is open, so the library loads when it's needed. */
-function DayPlanDialogs({
+/** Picks a workout for the day, or builds one. */
+function AddWorkoutDialogs({
   day,
-  days,
-  units,
-  onChangePlan,
-  open,
-  setOpen,
-}: Parameters<typeof DayPlanActions>[0] & { open: Open; setOpen: (next: Open | null) => void }) {
+  planning: { units, onChangePlan },
+  isStrength = false,
+  onClose,
+}: {
+  day: TrainingDay;
+  planning: DayPlanning;
+  /** To add to the day's run. */
+  isStrength?: boolean;
+  onClose: () => void;
+}) {
   const library = useWorkoutLibrary();
+  const [isNew, setIsNew] = useState(false);
   const add = (workout: WorkoutTemplate, asSecondRun: boolean) =>
     onChangePlan([asSecondRun ? { date: day.date, secondRun: workout } : addToDay(workout, day.date)]);
-  const close = () => setOpen(null);
-  switch (open.kind) {
-    case 'pick':
-      return (
-        <PickWorkoutDialog
-          title={`Workout for ${day.dayOfWeek}`}
-          day={day}
-          library={library}
-          units={units}
-          onPick={add}
-          onNew={() => setOpen({ kind: 'edit', workout: null })}
-          onClose={close}
-        />
-      );
-    case 'move':
-      return (
-        <PickDayDialog
-          title="Move Workout"
-          intro="A day that has a workout gives it in return."
-          days={days.filter(({ date }) => date !== day.date)}
-          onPick={(target) => onChangePlan(moveDay(day.date, target))}
-          onClose={close}
-        />
-      );
-    case 'edit':
-      return (
-        <WorkoutEditorDialog
-          title={open.workout ? 'Edit Workout' : 'New Workout'}
-          workout={open.workout}
-          units={units}
-          courses={library.courses}
-          submitLabel={open.workout ? 'Save' : `Add to ${day.dayOfWeek}`}
-          lockType={open.isAddedStrength === true}
-          runsOnly={open.isSecondRun}
-          replaces={(workout) => {
-            const title = open.workout ? null : replacedBy(workout, day);
-            return title ? { title, canAddSecondRun: canAddSecondRun(workout, day) } : null;
-          }}
-          onSubmit={(workout, asSecondRun) => {
-            const { date } = day;
-            if (open.isAddedStrength) return onChangePlan([{ date, strength: workout }]);
-            if (!open.editing) return add(workout, asSecondRun);
-            const { editing } = open;
-            return onChangePlan([open.isSecondRun ? { date, secondRun: workout, editing } : { date, workout, editing }]);
-          }}
-          onClose={close}
-        />
-      );
-  }
+  return isNew ? (
+    <WorkoutEditorDialog
+      title="New Workout"
+      workout={null}
+      newType={isStrength ? 'strength' : 'easy'}
+      lockType={isStrength}
+      units={units}
+      courses={library.courses}
+      submitLabel={`Add to ${day.dayOfWeek}`}
+      replaces={(workout) => {
+        const title = replacedBy(workout, day);
+        return title ? { title, canAddSecondRun: canAddSecondRun(workout, day) } : null;
+      }}
+      onSubmit={add}
+      onClose={onClose}
+    />
+  ) : (
+    <PickWorkoutDialog
+      title={`${isStrength ? 'Strength' : 'Workout'} for ${day.dayOfWeek}`}
+      day={day}
+      library={library}
+      units={units}
+      strengthOnly={isStrength}
+      onPick={add}
+      onNew={() => setIsNew(true)}
+      onClose={onClose}
+    />
+  );
 }

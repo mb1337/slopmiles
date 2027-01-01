@@ -204,6 +204,7 @@ export function PickWorkoutDialog({
   day,
   library,
   units,
+  strengthOnly = false,
   onPick,
   onNew,
   onClose,
@@ -212,12 +213,15 @@ export function PickWorkoutDialog({
   day: TrainingDay;
   library: WorkoutLibrary;
   units: UnitPreference;
+  /** To add to the day's run. */
+  strengthOnly?: boolean;
   /** Rejects when it couldn't be planned. */
   onPick: (workout: WorkoutTemplate, asSecondRun: boolean) => Promise<void>;
   onNew: () => void;
   onClose: () => void;
 }) {
-  const saved = library.workouts ?? [];
+  const fits = (workout: WorkoutTemplate) => !strengthOnly || workout.workoutType === 'strength';
+  const saved = (library.workouts ?? []).filter((entry) => fits(entry.workout));
   const [confirming, setConfirming] = useState<{ workout: WorkoutTemplate; onUsed?: () => void } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -275,7 +279,7 @@ export function PickWorkoutDialog({
         </>
       )}
       <h2 className="mt-4 text-xs font-bold text-stone-600 dark:text-stone-400">Starters</h2>
-      <ul className="-mx-3 mt-1">{STARTER_WORKOUTS.map((workout) => row(workout.title, workout))}</ul>
+      <ul className="-mx-3 mt-1">{STARTER_WORKOUTS.filter(fits).map((workout) => row(workout.title, workout))}</ul>
     </WorkoutDialog>
   );
 }

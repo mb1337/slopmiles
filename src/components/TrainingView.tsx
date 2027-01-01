@@ -48,9 +48,10 @@ import {
   formatPace,
 } from '../lib/format';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
+import { DESKTOP_MEDIA_QUERY, useMediaQuery } from '../lib/useMediaQuery';
 import { useSplitLayout } from '../lib/useSplitLayout';
+import type { Action } from './ActionMenu';
 import { CoachReviewSection } from './CoachReviewSection';
-import { UnreadDot } from './UnreadDot';
 import { DayDetailContent, DayDetailHeader } from './DayDetailPanel';
 import { Figures } from './Figures';
 import { MascotImage } from './MascotImage';
@@ -60,7 +61,6 @@ import { RunningShoeSvg } from './ShoeThumbnail';
 import { SplitList } from './SplitList';
 import { getDayMinutes, WeekDayRow } from './WeekDayRow';
 import { WeekSelector } from './WeekSelector';
-import { DayPlanActions } from './workouts/DayPlanActions';
 import { WeekPlanActions } from './workouts/WeekPlanActions';
 import { useUpcomingDays } from './workouts/PlanDialogs';
 
@@ -154,6 +154,7 @@ export function TrainingView({
   const [expandedAccordionDate, setExpandedAccordionDate] = useState<string | null>(null);
   const [shoeDialogOpen, setShoeDialogOpen] = useState(false);
   const [copiedMarkdown, setCopiedMarkdown] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [planError, setPlanError] = useState<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastHandledFocusSignalRef = useRef(0);
   const lastHandledFocusDateSeqRef = useRef(0);
@@ -162,6 +163,8 @@ export function TrainingView({
   const pendingMobileScrollRef = useRef<{ date: string; prevTop: number } | null>(null);
   const revealRafRef = useRef<number | null>(null);
   const [splitRef, isSplit] = useSplitLayout();
+  // The sidebar always has Workouts. The tab bar leaves it out with a coach.
+  const isWorkoutsInNav = useMediaQuery(DESKTOP_MEDIA_QUERY) || !hasCoach;
   const dayDetailId = useId();
 
   useEffect(() => {
@@ -602,73 +605,36 @@ export function TrainingView({
     if (!isClosing) setSelectedDate(day.date);
   };
 
-  const weekActions = (
-    <div className="-mx-2.5 flex flex-wrap items-center">
-      {originReviewWeek && (
-        <button
-          type="button"
-          onClick={() => {
-            selectWeek(originReviewWeek.id);
-            window.setTimeout(() => {
-              document
-                .getElementById('coach-review-section')
-                ?.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
-            }, 100);
-          }}
-          className={ACTION_CLASS}
-        >
-          <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
-          Prior review
-          {unreadReportIds.includes(originReviewWeek.reviewReport?.id ?? '') && (
-            <UnreadDot label="New" />
-          )}
-        </button>
-      )}
-      {!isOffline && (
-        <WeekPlanActions
-          week={selectedWeek}
-          previousWeek={weeks[selectedWeekIndex + 1] ?? null}
-          units={units}
-          className={ACTION_CLASS}
-          onChangePlan={onChangePlan}
-          onOpenWorkouts={hasCoach ? onOpenWorkouts : undefined}
-        />
-      )}
-      {!isOffline && onOpenShoes && (
-        <button type="button" onClick={onOpenShoes} className={ACTION_CLASS}>
-          <RunningShoeSvg className="h-4 w-4" />
-          Shoes
-        </button>
-      )}
-      {planReport && (
-        <>
-          <button type="button" onClick={() => void copyPlanAsMarkdown()} className={ACTION_CLASS}>
-            {copiedMarkdown === 'copied' ? (
-              <Check aria-hidden="true" className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-            ) : (
-              <Copy aria-hidden="true" className="h-3.5 w-3.5" />
-            )}
-            {copiedMarkdown === 'copied' ? 'Copied' : copiedMarkdown === 'failed' ? 'Copy failed' : 'Copy plan'}
-          </button>
-          <span role="status" aria-live="polite" className="sr-only">
-            {copiedMarkdown === 'copied'
-              ? 'Weekly plan copied to clipboard'
-              : copiedMarkdown === 'failed'
-                ? 'Copy failed'
-                : ''}
-          </span>
-          <a
-            href={`/api/reports/${planReport.id}/export.ics`}
-            title="Download this week's workouts as a calendar file (.ics)"
-            className={ACTION_CLASS}
-          >
-            <CalendarPlus aria-hidden="true" className="h-3.5 w-3.5" />
-            Add to calendar
-          </a>
-        </>
-      )}
-    </div>
-  );
+  const actionsBefore: Action[] = [];
+  if (originReviewWeek) {
+    actionsBefore.push({
+      label: 'Prior review',
+      Icon: ArrowLeft,
+      unreadLabel: unreadReportIds.includes(originReviewWeek.reviewReport?.id ?? '') ? 'New review' : undefined,
+      run: () => {
+        selectWeek(originReviewWeek.id);
+        window.setTimeout(() => {
+          document
+            .getElementById('coach-review-section')
+            ?.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
+        }, 100);
+      },
+    });
+  }
+  const actionsAfter: Action[] = [];
+  if (!isOffline && onOpenShoes) actionsAfter.push({ label: 'Shoes', Icon: RunningShoeSvg, run: onOpenShoes });
+  if (planReport) {
+    actionsAfter.push(
+      {
+        id: 'copy-plan',
+        label: copiedMarkdown === 'copied' ? 'Copied' : copiedMarkdown === 'failed' ? 'Copy failed' : 'Copy plan',
+        Icon: copiedMarkdown === 'copied' ? Check : Copy,
+        run: () => void copyPlanAsMarkdown(),
+        keepsMenuOpen: true,
+      },
+      { label: 'Add to calendar', Icon: CalendarPlus, href: `/api/reports/${planReport.id}/export.ics` }
+    );
+  }
 
   const { stats } = selectedWeek;
 
@@ -677,7 +643,7 @@ export function TrainingView({
       <h1 className="sr-only">Training</h1>
 
       <div>
-        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
+        <div className="flex items-center justify-between gap-x-1">
           <WeekSelector
             weeks={weeks}
             unreadReportIds={unreadReportIds}
@@ -689,8 +655,30 @@ export function TrainingView({
             onStepWeek={stepWeek}
             onSelectWeek={(id) => selectWeek(id)}
           />
-          {isSplit && weekActions}
+          <WeekPlanActions
+            week={selectedWeek}
+            previousWeek={weeks[selectedWeekIndex + 1] ?? null}
+            units={units}
+            canPlan={!isOffline}
+            before={actionsBefore}
+            after={actionsAfter}
+            onChangePlan={onChangePlan}
+            onError={setPlanError}
+            onOpenWorkouts={isWorkoutsInNav ? undefined : onOpenWorkouts}
+          />
         </div>
+        {planError && (
+          <p role="alert" className="mt-1 text-xs font-semibold text-rose-700 dark:text-rose-400">
+            {planError}
+          </p>
+        )}
+        <span role="status" aria-live="polite" className="sr-only">
+          {copiedMarkdown === 'copied'
+            ? 'Weekly plan copied to clipboard'
+            : copiedMarkdown === 'failed'
+              ? 'Copy failed'
+              : ''}
+        </span>
 
         <Figures
           className={`mt-3 ${
@@ -893,17 +881,7 @@ export function TrainingView({
                 defaultWorkoutTimes={settings.defaultWorkoutTimes}
                 receivesRuns={receivesRuns(settings)}
                 hasCoach={hasCoach}
-                planActions={
-                  !isOffline && (
-                    <DayPlanActions
-                      key={day.date}
-                      day={day}
-                      days={upcomingDays}
-                      units={units}
-                      onChangePlan={onChangePlan}
-                    />
-                  )
-                }
+                planning={isOffline ? undefined : { days: upcomingDays, units, onChangePlan }}
                 onToggleWorkout={onToggleWorkout}
                 onToggleStrength={onToggleStrength}
                 onSkipWorkout={isOffline ? undefined : onSkipWorkout}
@@ -921,8 +899,6 @@ export function TrainingView({
             </>
           )}
         />
-
-        {!isSplit && <div className="mt-4">{weekActions}</div>}
       </section>
 
       {/* ==================== COACH'S REVIEW (ONLY FOR REVIEWED WEEKS) & TREND ==================== */}

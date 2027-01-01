@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { DESKTOP_MEDIA_QUERY } from './useMediaQuery';
 
 const NON_KEYBOARD_INPUT_TYPES = new Set([
   'button',
@@ -18,7 +19,6 @@ const NON_KEYBOARD_INPUT_TYPES = new Set([
   'week',
 ]);
 
-const DESKTOP_MEDIA_QUERY = '(min-width: 1024px)';
 const TOUCH_PRIMARY_MEDIA_QUERY = '(pointer: coarse) and (hover: none)';
 
 const FOCUS_BLUR_GRACE_MS = 140;
