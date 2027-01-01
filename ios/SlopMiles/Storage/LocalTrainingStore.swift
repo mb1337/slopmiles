@@ -1134,12 +1134,18 @@ actor LocalTrainingStore {
                 fireMins += 1440
                 fireDate = TrainingWeekBuilder.addDays(w.date, -1)
             }
+            let time = DateFormatting.clockTime(hhmm)
+            var body = w.details?.nonEmpty ?? String(localized: "Scheduled at \(time)")
+            if fireDate < w.date {
+                // Shown the day before, when the workout would otherwise seem to be that day's.
+                body = [String(localized: "Tomorrow at \(time)"), w.details?.nonEmpty].compactMap(\.self).joined(separator: " · ")
+            }
             return UpcomingReminder(
                 date: fireDate,
                 minuteOfDay: fireMins,
                 notification: .init(
                     title: w.title,
-                    body: w.details?.nonEmpty ?? String(localized: "Scheduled at \(DateFormatting.clockTime(hhmm))"),
+                    body: body,
                     url: "/?date=\(w.date)",
                     tag: "workout-\(w.id)",
                     category: "workout"
