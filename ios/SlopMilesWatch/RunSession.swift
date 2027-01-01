@@ -909,8 +909,11 @@ final class RunSession: NSObject {
         if strength?.plan != nil || engine.plan?.structure != nil {
             let steps = strength.map { $0.results.map { ($0.start, $0.end) } }
                 ?? engine.results.map { ($0.start.seconds, $0.end.seconds) }
-            for step in steps {
-                let (from, to) = (clock.date(at: step.0), min(end, clock.date(at: step.1)))
+            for (index, step) in steps.enumerated() {
+                // The last one goes on to the end of the workout, past a pause just before it. Apple's
+                // Fitness app shows time after the last step as one more interval, called "Open".
+                let isLast = index == steps.count - 1
+                let (from, to) = (clock.date(at: step.0), isLast ? end : min(end, clock.date(at: step.1)))
                 guard to > from else { continue }
                 do {
                     try await builder.addWorkoutActivity(HKWorkoutActivity(
