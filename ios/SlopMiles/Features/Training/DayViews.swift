@@ -1044,6 +1044,7 @@ struct TextEditorSheet: View {
                                 }
                             }
                         }
+                        .confirmButtonStyle()
                         .disabled(isSaving || (text.nonEmpty == nil && initialText.isEmpty))
                     }
                 }
@@ -1134,6 +1135,7 @@ private struct TreadmillDistanceSheet: View {
                             }
                         }
                     }
+                    .confirmButtonStyle()
                     .disabled(isSaving || parsedMeters == nil)
                 }
             }

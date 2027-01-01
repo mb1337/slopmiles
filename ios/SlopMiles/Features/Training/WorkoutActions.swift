@@ -335,6 +335,7 @@ private struct WorkoutTimeSheet: View {
                                 }
                             }
                         }
+                        .confirmButtonStyle()
                         .disabled(isSaving)
                     }
                 }

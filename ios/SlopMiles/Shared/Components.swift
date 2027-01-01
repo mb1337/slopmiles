@@ -92,6 +92,25 @@ private struct ScreenBackground: ViewModifier {
     }
 }
 
+extension View {
+    /// For a toolbar button with the `.confirm` role. iOS fills those with the app's tint and writes
+    /// in white, which is hard to read on the bright dark-mode `accent`. The tint only takes effect
+    /// with the button style set.
+    func confirmButtonStyle() -> some View {
+        modifier(ConfirmButtonStyle())
+    }
+}
+
+private struct ConfirmButtonStyle: ViewModifier {
+    @Environment(\.slop) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .buttonStyle(.glassProminent)
+            .tint(theme.accentSolid)
+    }
+}
+
 /// A 1pt rule in the web's `border-black/[0.07]` color.
 struct Hairline: View {
     var vertical = false
