@@ -9,6 +9,8 @@ struct WorkoutActions<Content: View>: View {
     let workout: PlannedWorkout
     /// For the strength added to a run, cross-training or rest day, rather than the day's own workout.
     var isAddedStrength = false
+    /// Nil when the workout takes no notes, or shows a button for them itself.
+    var addNotes: (() -> Void)?
     @Binding var error: ErrorMessage?
     @ViewBuilder let content: Content
 
@@ -85,7 +87,7 @@ struct WorkoutActions<Content: View>: View {
 
     private enum Action: Hashable {
         case skip(WorkoutPart), undoSkip(WorkoutPart)
-        case preview, changeTime, resetTime(String), markComplete, markNotComplete, edit, move, addStrength, remove
+        case preview, changeTime, resetTime(String), markComplete, markNotComplete, addNotes, edit, move, addStrength, remove
     }
 
     private func actions(previewPlan: WorkoutPlan?) -> [Action] {
@@ -101,6 +103,7 @@ struct WorkoutActions<Content: View>: View {
         if previewPlan != nil { actions.append(.preview) }
         if canCheckOff { actions.append(isDone ? .markNotComplete : .markComplete) }
         actions += parts.filter(workout.canSkip).map(Action.skip)
+        if addNotes != nil { actions.append(.addNotes) }
         if canEditPlan {
             if (isAddedStrength ? workout.strengthTemplate : workout.template) != nil { actions.append(.edit) }
             if !isAddedStrength, !isSecondRun, workout.workoutType != .rest {
@@ -202,6 +205,7 @@ struct WorkoutActions<Content: View>: View {
         // VoiceOver reads a menu item with a checkmark symbol as selected.
         case .markComplete: Button("Mark Complete", systemImage: "flag.checkered") { setDone(true) }
         case .markNotComplete: Button("Mark Not Complete", systemImage: "arrow.uturn.backward") { setDone(false) }
+        case .addNotes: Button("Add Notes", systemImage: "square.and.pencil") { addNotes?() }
         case .edit: Button("Edit", systemImage: "pencil") { isEditing = true }
         case .move: Button("Move", systemImage: "calendar") { isMoving = true }
         case .addStrength: Button("Add Strength", systemImage: "dumbbell") { isAddingStrength = true }

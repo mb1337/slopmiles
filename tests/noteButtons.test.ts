@@ -59,7 +59,7 @@ function noteButtons(patch: Partial<TrainingDay>, canSave = true): string[] {
       ...(canSave ? { onSaveWorkoutNotes: async () => {}, onSaveRunNote: async () => {} } : {}),
     })
   );
-  return [...html.matchAll(/(Add notes? ?[a-z ]*|Edit notes)<\/button>/g)].map(([, label]) => label);
+  return [...html.matchAll(/(Add Notes|Add notes? ?[a-z ]*|Edit notes)<\/button>/g)].map(([, label]) => label);
 }
 
 describe('note buttons in the day details', () => {
@@ -67,6 +67,13 @@ describe('note buttons in the day details', () => {
     assert.deepEqual(noteButtons({}), ['Add notes for your coach']);
     assert.deepEqual(noteButtons({ runs: [run] }), ['Add note']);
     assert.deepEqual(noteButtons({ workout: undefined, workoutReportId: undefined, runs: [run] }), ['Add note']);
+  });
+
+  it('offers notes in the menu of a workout planned for today until it is done or skipped', () => {
+    const today = { isToday: true, isPast: false };
+    assert.deepEqual(noteButtons(today), ['Add Notes']);
+    assert.deepEqual(noteButtons({ ...today, workout: { ...workout, completed: true } }), ['Add notes for your coach']);
+    assert.deepEqual(noteButtons({ ...today, workout: { ...workout, skipped: ['main'] } }), ['Add notes for your coach']);
   });
 
   it('keeps notes already written on the workout editable after a run syncs', () => {

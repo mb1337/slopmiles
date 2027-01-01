@@ -37,6 +37,7 @@ import {
   getRunLocalTimestamp,
   getSyncedStrength,
   hasSeparateStrengthAddon,
+  isPartSkipped,
   normalizeStrengthAddon,
   resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils';
@@ -502,6 +503,14 @@ function PlannedWorkoutSection({
   // A logged run takes its own notes, so the workout only offers one when there is no run.
   const canAddNotes =
     canEditNotes && !day.isFuture && (title ? sessionRuns.length === 0 : day.runs.length === 0);
+  // Until there's something to say about the workout, adding notes waits in its menu.
+  const addsNotesFromMenu =
+    canAddNotes &&
+    !day.isPast &&
+    !workout.completed &&
+    !workout.strengthCompleted &&
+    !isPartSkipped(workout, 'main') &&
+    !isPartSkipped(workout, 'strength');
   const comparedSession =
     sessionRuns.length > 0 && hasWorkoutTargets(workout)
       ? combineRuns(sessionRuns)
@@ -592,6 +601,9 @@ function PlannedWorkoutSection({
           reportId && onSkipWorkout
             ? (part, skipped) => onSkipWorkout(reportId, workout.id, part, skipped)
             : undefined
+        }
+        onAddNotes={
+          addsNotesFromMenu && !workout.athleteNotes && !editingNotes ? () => setEditingNotes(true) : undefined
         }
         planning={planning}
       >
@@ -692,7 +704,8 @@ function PlannedWorkoutSection({
           )}
         </div>
       ) : (
-        canAddNotes && (
+        canAddNotes &&
+        !addsNotesFromMenu && (
           <div>
             <AddNoteButton onClick={() => setEditingNotes(true)}>
               <SquarePen aria-hidden="true" className="h-3.5 w-3.5" />

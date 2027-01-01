@@ -370,7 +370,11 @@ private struct PlannedWorkoutSection: View {
                 Figures(items: targets)
             }
 
-            WorkoutActions(day: day, workout: workout, error: $error) {
+            WorkoutActions(
+                day: day, workout: workout,
+                addNotes: addsNotesFromMenu && workout.athleteNotes?.nonEmpty == nil ? { editingNotes = true } : nil,
+                error: $error
+            ) {
                 if let details = workout.details?.nonEmpty {
                     MarkdownView(details)
                         .bodyFont(14)
@@ -390,7 +394,7 @@ private struct PlannedWorkoutSection: View {
                 strengthSection(workout, content: strength)
             }
 
-            if workout.athleteNotes?.nonEmpty != nil || canAddNotes {
+            if workout.athleteNotes?.nonEmpty != nil || (canAddNotes && !addsNotesFromMenu) {
                 notes(workout)
             }
         }
@@ -471,6 +475,12 @@ private struct PlannedWorkoutSection: View {
             && (title == nil ? day.runs.isEmpty : workout.sessionRuns.isEmpty)
     }
 
+    /// Until there's something to say about the workout, adding notes waits in its menu.
+    private var addsNotesFromMenu: Bool {
+        canAddNotes && !day.isPast && workout.completed != true && workout.strengthCompleted != true
+            && !workout.isSkipped(.main) && !workout.isSkipped(.strength)
+    }
+
     @ViewBuilder
     private func notes(_ workout: PlannedWorkout) -> some View {
         if let notes = workout.athleteNotes?.nonEmpty {
@@ -484,7 +494,7 @@ private struct PlannedWorkoutSection: View {
                         .padding(.leading, -10)
                 }
             }
-        } else if canAddNotes {
+        } else if canAddNotes, !addsNotesFromMenu {
             Button {
                 editingNotes = true
             } label: {

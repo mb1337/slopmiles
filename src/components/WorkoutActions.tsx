@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react';
-import { Check, CircleCheck, Clock, FlagTriangleRight, RotateCcw, SkipForward, Undo2 } from 'lucide-react';
+import { Check, CircleCheck, Clock, FlagTriangleRight, RotateCcw, SkipForward, SquarePen, Undo2 } from 'lucide-react';
 import { secondRunTime } from '../../shared/doubles';
 import type { TrainingDay } from '../../shared/trainingWeeks';
 import type { DefaultWorkoutTimes, PlannedWorkout, WorkoutPart } from '../../shared/types';
@@ -39,6 +39,7 @@ export function WorkoutActions({
   receivesRuns = true,
   onUpdateTime,
   onSkip,
+  onAddNotes,
   planning,
   children,
 }: {
@@ -54,6 +55,8 @@ export function WorkoutActions({
   onUpdateTime?: (time: string | null) => Promise<void>;
   /** Skips a part of the day, or plans it again. */
   onSkip?: (part: WorkoutPart, skipped: boolean) => void;
+  /** Missing when the workout takes no notes, or shows a button for them itself. */
+  onAddNotes?: () => void;
   /** Missing when the plan can't be changed. */
   planning?: DayPlanning;
   children: ReactNode;
@@ -130,6 +133,8 @@ export function WorkoutActions({
       }
     }
   }
+
+  if (onAddNotes) actions.push({ label: 'Add Notes', Icon: SquarePen, run: onAddNotes });
 
   actions.push(...plan.actions);
 
