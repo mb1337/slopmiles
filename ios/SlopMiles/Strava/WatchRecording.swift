@@ -8,6 +8,8 @@ nonisolated struct WatchRecording: Sendable {
 
     var id: UUID
     var title: String?
+    /// The steps that were done, a line each (`DoneSteps`). Nil without any, or from an older watch app.
+    var doneSteps: String?
     var isRun: Bool
     var isIndoor: Bool
     var start: Date

@@ -45,6 +45,7 @@ struct StrengthEngineTests {
         #expect(engine.isPlanDone && engine.setsDone == 3 && engine.countsAsDone)
         #expect(engine.results.map(\.end) == [80, 200, 230, 250, 260, 280, 320])
         #expect(engine.exercises.map(\.done) == [2, 1])
+        #expect(engine.doneSteps == "2 × Squat · 8\nPlank · 20 sec")
     }
 
     @Test func aPressOrSkipCanBeTakenBack() {
@@ -63,6 +64,7 @@ struct StrengthEngineTests {
         #expect(!engine.canGoBack && engine.setsDone == 1)
         engine.finish(at: 130)
         #expect(!engine.countsAsDone && engine.results.last?.isCutShort == true)
+        #expect(engine.doneSteps == "Plank · 20 sec")
     }
 
     @Test func aWorkoutCarriesOnFromWhatWasSavedAndOnTheiPhone() throws {

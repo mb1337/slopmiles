@@ -81,6 +81,32 @@ struct RunEngineTests {
         #expect(abs(buzz - rep.end.seconds) <= 1.5)
     }
 
+    /// Strava shows these to others.
+    @Test func theStepsDoneAreListedWithoutTargets() {
+        var structure = intervals
+        structure.warmup?.description = "Jog"
+        structure.blocks[0].description = "Stay relaxed"
+        structure.blocks[0].steps[0].cue = "Hard"
+        structure.blocks.append(.init(repeat: 2, steps: [
+            WorkoutStep(durationSeconds: 30, minSpeedMps: 5, maxSpeedMps: 6, purpose: "work"),
+            WorkoutStep(durationSeconds: 20, purpose: "recovery"),
+            WorkoutStep(durationSeconds: 40, purpose: "work"),
+        ]))
+        var runner = Runner(plan(structure))
+        runner.run(60 + 2 * 320, at: 4.1)
+        #expect(runner.engine.doneSteps?.hasPrefix("2 × 800 m · 2 min rest") == true)
+        runner.run(600, at: 4.1)
+        runner.engine.finish(at: runner.seconds)
+        #expect(runner.engine.doneSteps == "2 × 800 m · 2 min rest\n2 × (30 sec · 20 sec rest · 40 sec)")
+
+        // The second rep is broken off.
+        runner = Runner(plan(intervals))
+        runner.run(60 + 400, at: 4.1)
+        runner.engine.finish(at: runner.seconds)
+        #expect(runner.engine.doneSteps == "800 m · 2 min rest")
+        #expect(RunEngine(plan: plan(nil), units: .mi).doneSteps == nil)
+    }
+
     /// It counts on past its end, on the road or the treadmill, until the athlete starts the rep.
     @Test func aWarmupWaitsForTheAthlete() throws {
         let belt = WorkoutStructure(

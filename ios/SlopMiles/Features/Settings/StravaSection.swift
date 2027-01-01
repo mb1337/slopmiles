@@ -14,7 +14,7 @@ struct StravaSection: View {
     var body: some View {
         SettingsSection(
             String(localized: "Strava"),
-            subtitle: String(localized: "Uploads the runs and strength workouts you record with the SlopMiles app on your Apple Watch, with their route, heart rate and steps. Workouts from Apple's Workout app aren't uploaded, since Strava gets those from Apple Health itself.")
+            subtitle: String(localized: "Uploads the runs and strength workouts you record with the SlopMiles app on your Apple Watch, with their route, heart rate, cadence, and a short list of the steps you did, without targets or descriptions. Workouts from Apple's Workout app aren't uploaded, since Strava gets those from Apple Health itself.")
         ) {
             if !StravaUploader.isSupported {
                 note(Text("Workouts are uploaded from the iPhone your Apple Watch is paired with. Connect Strava in SlopMiles there."))

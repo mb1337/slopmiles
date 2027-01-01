@@ -8,14 +8,17 @@ private nonisolated final class StravaStub: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     private nonisolated(unsafe) static var answers: [String: [(Int, String)]] = [:]
     private nonisolated(unsafe) static var sent: [String] = []
+    private nonisolated(unsafe) static var bodies: [String] = []
 
     /// Each route gives its answers in order, and the last one from then on. Status 0 is a lost connection.
     static func script(_ script: [String: [(Int, String)]]) {
-        lock.withLock { (answers, sent) = (script, []) }
+        lock.withLock { (answers, sent, bodies) = (script, [], []) }
     }
 
     /// Routes in the order they were asked, with the token they came with.
     static var requests: [String] { lock.withLock { sent } }
+    /// What was sent along, in the same order.
+    static var requestBodies: [String] { lock.withLock { bodies } }
     static func count(_ route: String) -> Int { requests.count { $0.hasPrefix(route) } }
 
     static var session: URLSession {
@@ -28,10 +31,20 @@ private nonisolated final class StravaStub: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
 
+    private static func text(of stream: InputStream) -> String {
+        stream.open()
+        defer { stream.close() }
+        var (data, buffer) = (Data(), [UInt8](repeating: 0, count: 65_536))
+        while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 { data.append(contentsOf: buffer[..<count]) }
+        return String(decoding: data, as: UTF8.self)
+    }
+
     override func startLoading() {
         let route = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
+        let body = request.httpBodyStream.map(Self.text) ?? ""
         let (status, json) = Self.lock.withLock {
             Self.sent.append([route, request.value(forHTTPHeaderField: "Authorization")].compactMap(\.self).joined(separator: " "))
+            Self.bodies.append(body)
             guard var next = Self.answers[route], let answer = next.first else { return (404, "{}") }
             if next.count > 1 { next.removeFirst() }
             Self.answers[route] = next
@@ -184,11 +197,13 @@ struct StravaUploaderTests {
         let strava = try await phone.connected()
         #expect(StravaStub.count(Self.upload) == 0)
 
-        let run = makeRun(start: .now.addingTimeInterval(1))
+        var run = makeRun(start: .now.addingTimeInterval(1))
+        run.doneSteps = "4 × 1200 m · 3 min rest"
         await phone.health.set([earlier, run])
         await strava.uploadNew()
         #expect(strava.uploads[run.id]?.activityURL?.absoluteString == "https://www.strava.com/activities/9001")
         #expect(strava.uploads[earlier.id] == nil)
+        #expect(StravaStub.requestBodies.contains { $0.contains("name=\"description\"\r\n\r\n4 × 1200 m · 3 min rest\r\n") })
 
         let next = phone.launch()
         next.resume()

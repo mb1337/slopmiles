@@ -149,6 +149,7 @@ nonisolated struct StravaAPI: Sendable {
         ]
         // Without a name Strava makes one from the time of day.
         fields["name"] = recording.title
+        fields["description"] = recording.doneSteps
         if recording.isRun, recording.isIndoor { fields["trainer"] = "1" }
 
         let boundary = "slopmiles-\(UUID().uuidString)"

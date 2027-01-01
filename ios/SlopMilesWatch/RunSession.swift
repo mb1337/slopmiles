@@ -897,10 +897,13 @@ final class RunSession: NSObject {
         if let title { metadata[HKMetadataKeyWorkoutBrandName] = title }
         if strength == nil, let shoe { metadata[WatchShoe.healthKey] = shoe.id }
         try? await builder.addMetadata(metadata)
-        // By itself, so the rest is kept if Health won't take it.
-        if let template = (strength.map { $0.plan?.template } ?? engine.plan?.template)?.healthValue {
-            do { try await builder.addMetadata([WorkoutTemplate.healthKey: template]) } catch {
-                Self.log.error("Couldn't add the workout's steps: \(error)")
+        // Each by itself, so the rest is kept if Health won't take one.
+        let template = (strength.map { $0.plan?.template } ?? engine.plan?.template)?.healthValue
+        let doneSteps = strength.map(\.doneSteps) ?? engine.doneSteps
+        for (key, value) in [(WorkoutTemplate.healthKey, template), (DoneSteps.healthKey, doneSteps)] {
+            guard let value else { continue }
+            do { try await builder.addMetadata([key: value]) } catch {
+                Self.log.error("Couldn't add \(key): \(error)")
             }
         }
 

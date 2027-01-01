@@ -67,6 +67,7 @@ nonisolated extension HealthKitReader: WatchWorkoutReading {
         return WatchRecording(
             id: id,
             title: (workout.metadata?[HKMetadataKeyWorkoutBrandName] as? String)?.nonEmpty,
+            doneSteps: (workout.metadata?[DoneSteps.healthKey] as? String)?.nonEmpty,
             isRun: isRun,
             isIndoor: workout.metadata?[HKMetadataKeyIndoorWorkout] as? Bool ?? false,
             start: workout.startDate,
