@@ -11,9 +11,6 @@ struct StravaSection: View {
 
     private var strava: StravaUploader { .shared }
 
-    /// Strava's orange.
-    private static let orange = Color(red: 252 / 255, green: 82 / 255, blue: 0)
-
     var body: some View {
         SettingsSection(
             String(localized: "Strava"),
@@ -24,7 +21,7 @@ struct StravaSection: View {
             } else if strava.isConnected {
                 connected
             } else {
-                connectButton("Connect with Strava")
+                connectButton
                 note(Text("They go from this iPhone straight to Strava, where your own privacy settings apply. SlopMiles can't read your activities there."))
                 if showsRevokeNote {
                     note(Text("Strava couldn't be told that you disconnected. You can also remove SlopMiles under My Apps in Strava's settings."))
@@ -52,7 +49,7 @@ struct StravaSection: View {
         } else {
             note(status)
         }
-        if strava.needsSignIn { connectButton("Connect Again") }
+        if strava.needsSignIn { connectButton }
         Button("Disconnect") { confirmingDisconnect = true }
             .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
             .padding(.leading, -10)
@@ -86,18 +83,19 @@ struct StravaSection: View {
         text.bodyFont(12).foregroundStyle(SlopTheme.muted)
     }
 
-    private func connectButton(_ title: LocalizedStringKey) -> some View {
-        Button(action: connect) {
-            HStack(spacing: 6) {
-                if isWorking { ProgressView().tint(.white).controlSize(.small) }
-                Text(title)
-            }
+    /// Strava's own button, which its brand guidelines (developers.strava.com/guidelines) don't let apps alter. So it
+    /// keeps its size and doesn't dim, and the spinner goes beside it.
+    private var connectButton: some View {
+        HStack(spacing: 10) {
+            Button(action: connect) { Image(.stravaConnect) }
+                .buttonStyle(UnalteredButtonStyle())
+                .accessibilityLabel("Connect with Strava")
+            if isWorking { ProgressView().controlSize(.small) }
         }
-        .buttonStyle(AccentButtonStyle(fill: Self.orange, fullWidth: false))
-        .disabled(isWorking)
     }
 
     private func connect() {
+        guard !isWorking else { return }
         isWorking = true
         showsRevokeNote = false
         Task {
@@ -115,5 +113,12 @@ struct StravaSection: View {
                 }
             }
         }
+    }
+}
+
+/// Shows the label as it is, pressed or not.
+private struct UnalteredButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.contentShape(.rect)
     }
 }
