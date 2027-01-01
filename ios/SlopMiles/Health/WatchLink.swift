@@ -18,6 +18,8 @@ final class WatchLink: NSObject {
     }
 
     static let shared = WatchLink()
+    /// Whether this device can have a watch at all, which an iPad can't.
+    static var isSupported: Bool { WCSession.isSupported() }
     nonisolated static let contextKey = "runs"
     /// How far ahead the watch knows about.
     nonisolated static let daysAhead = 13

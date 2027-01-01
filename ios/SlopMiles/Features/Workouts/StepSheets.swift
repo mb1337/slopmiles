@@ -1,5 +1,8 @@
 import SwiftUI
 
+/// Numbers stay close to their units on a wide page.
+private let fieldRowWidth: CGFloat = 400
+
 /// How long a step is: a time, a distance, or until the athlete ends it.
 struct StepGoalEditor: View {
     enum Presets { case run, step }
@@ -40,6 +43,7 @@ struct StepGoalEditor: View {
                     number($seconds, .seconds, label: String(localized: "Seconds"))
                     Text("sec").bodyFont(14).foregroundStyle(SlopTheme.muted)
                 }
+                .frame(maxWidth: fieldRowWidth)
                 chips(presets == .run ? [1200, 1800, 2700, 3600, 5400] : [30, 60, 120, 180, 300, 600]) { WorkoutStep(durationSeconds: $0) }
             case .distance:
                 HStack(spacing: 8) {
@@ -51,6 +55,7 @@ struct StepGoalEditor: View {
                     .pickerStyle(.segmented)
                     .fixedSize()
                 }
+                .frame(maxWidth: fieldRowWidth)
                 chips(presets == .run
                     ? units.units == .mi ? [3, 5, 6, 8, 10].map { $0 * 1609.344 } : [5000, 8000, 10000, 12000, 16000]
                     : [200, 400, 800, 1000, 1609.344]) { WorkoutStep(distanceMeters: $0) }
@@ -165,6 +170,7 @@ struct RunStepSheet: View {
     private enum Target: Hashable { case none, pace, heartRate }
 
     @State var step: WorkoutStep
+    var title: String
     var isTreadmill: Bool
     var isPart: Bool
     var onDelete: (() -> Void)?
@@ -224,18 +230,19 @@ struct RunStepSheet: View {
                             onDelete()
                         }
                         .labelStyle(TightLabelStyle())
-                        .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
+                        .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText, minHeight: 44))
+                        .frame(maxWidth: .infinity)
                     }
                 }
                 .padding(16)
             }
             .scrollDismissesKeyboard(.interactively)
             .slopScreenBackground()
-            .navigationTitle("Step")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Done", action: finish).bold() }
+                ToolbarItem(placement: .confirmationAction) { Button("Done", role: .confirm, action: finish).confirmButtonStyle() }
             }
         }
         .onAppear(perform: load)
@@ -262,7 +269,9 @@ struct RunStepSheet: View {
         return zone.isPace ? paceTexts(range) : ("\(Int(range.lowerBound))", "\(Int(range.upperBound))")
     }
 
-    private func zoneChips(_ title: String, _ zones: [TargetZone], percentOf: TargetZone.PercentOf? = nil) -> some View {
+    private func zoneChips(
+        _ title: String, _ zones: [TargetZone], percentOf: TargetZone.PercentOf? = nil, hint: LocalizedStringKey?
+    ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).bodyFont(13).foregroundStyle(SlopTheme.muted)
             FlowLayout(spacing: 6, lineSpacing: 6) {
@@ -295,7 +304,9 @@ struct RunStepSheet: View {
                     Text(percentOf == .vo2max ? String(localized: "% of VO2max") : String(localized: "% of max"))
                         .bodyFont(14).foregroundStyle(SlopTheme.muted)
                 }
+                .frame(maxWidth: fieldRowWidth)
             }
+            if let hint { Text(hint).bodyFont(13).foregroundStyle(SlopTheme.muted) }
         }
     }
 
@@ -320,36 +331,30 @@ struct RunStepSheet: View {
         })
     }
 
-    private func zoneHint(_ text: LocalizedStringKey) -> some View {
-        Text(text).bodyFont(13).foregroundStyle(SlopTheme.muted)
-    }
-
     @ViewBuilder private var heartRateZones: some View {
         let athlete = athlete
         zoneChips(
             athlete.maxHeartRate.map { String(localized: "From your max heart rate (\($0) bpm)") } ?? String(localized: "By max heart rate"),
-            TargetZone.trainingHeartRates, percentOf: .hrmax
+            TargetZone.trainingHeartRates, percentOf: .hrmax,
+            hint: athlete.maxHeartRate == nil && session?.fitness != nil
+                ? "Enter your max heart rate in Settings to get heart rates for these." : nil
         )
-        if athlete.maxHeartRate == nil, session?.fitness != nil {
-            zoneHint("Enter your max heart rate in Settings to get heart rates for these.")
-        }
         zoneChips(
             session?.fitness?.health?.zonesSource == "apple_health"
                 ? String(localized: "Your Apple Health zones") : String(localized: "Heart rate zones"),
-            TargetZone.numberedHeartRates
+            TargetZone.numberedHeartRates,
+            hint: athlete.maxHeartRate != nil && athlete.heartRateZones.isEmpty && session?.fitness != nil
+                ? "These get heart rates once your runs have synced." : nil
         )
-        if athlete.maxHeartRate != nil, athlete.heartRateZones.isEmpty, session?.fitness != nil {
-            zoneHint("These get heart rates once your runs have synced.")
-        }
     }
 
     @ViewBuilder private var paceZones: some View {
         let vdot = athlete.vdot
         zoneChips(
             vdot.map { String(localized: "From your VDOT (\($0.formatted(.number.precision(.fractionLength(1)))))") } ?? String(localized: "By VDOT"),
-            TargetZone.paces, percentOf: .vo2max
+            TargetZone.paces, percentOf: .vo2max,
+            hint: vdot == nil && session != nil ? "Set your VDOT in Races to get a pace for these." : nil
         )
-        if vdot == nil, session != nil { zoneHint("Set your VDOT in Races to get a pace for these.") }
     }
 
     private var beltFields: some View {
@@ -359,6 +364,7 @@ struct RunStepSheet: View {
             }
             FieldLabel(String(localized: "Incline (%)")) { field("1", text: $incline, .incline) }
         }
+        .frame(maxWidth: fieldRowWidth)
     }
 
     private var targetFields: some View {
@@ -375,13 +381,18 @@ struct RunStepSheet: View {
             if isTreadmill || target != .none {
                 let isPace = target == .pace && !isTreadmill
                 let isDuration = isPace && goesByDistance
-                HStack(spacing: 8) {
-                    field(isDuration ? "3:10" : isPace ? "8:00" : "140", text: typed(\.low, $low), .low)
-                    Text("to").bodyFont(14).foregroundStyle(SlopTheme.muted)
-                    field(isDuration ? "3:15" : isPace ? "8:15" : "150", text: typed(\.high, $high), .high)
-                    Text(isDuration ? String(localized: "total") : isPace ? "/\(units.unitLabel)" : "bpm").bodyFont(14).foregroundStyle(SlopTheme.muted)
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 8) {
+                        field(isDuration ? "3:10" : isPace ? "8:00" : "140", text: typed(\.low, $low), .low)
+                        Text("to").bodyFont(14).foregroundStyle(SlopTheme.muted)
+                        field(isDuration ? "3:15" : isPace ? "8:15" : "150", text: typed(\.high, $high), .high)
+                        Text(isDuration ? String(localized: "total") : isPace ? "/\(units.unitLabel)" : "bpm")
+                            .bodyFont(14).foregroundStyle(SlopTheme.muted)
+                    }
+                    .frame(maxWidth: fieldRowWidth)
+                    if isPace { paceZones } else { heartRateZones }
                 }
-                if isPace { paceZones } else { heartRateZones }
+                .padding(.top, isTreadmill ? 0 : 4)
             }
         }
     }
@@ -521,6 +532,7 @@ struct RunStepSheet: View {
 /// An exercise or a rest.
 struct StrengthStepSheet: View {
     @State var step: StrengthStep
+    var title: String
     var isPart: Bool
     var onDelete: (() -> Void)?
     var onDone: (StrengthStep) -> Void
@@ -572,6 +584,7 @@ struct StrengthStepSheet: View {
                                     .monoFont(16, weight: .semibold)
                                 Text("sec").bodyFont(14).foregroundStyle(SlopTheme.muted)
                             }
+                            .frame(maxWidth: fieldRowWidth / 2)
                         } else {
                             TextField("10/leg", text: $reps)
                                 .focused($focus, equals: .reps)
@@ -593,18 +606,19 @@ struct StrengthStepSheet: View {
                             onDelete()
                         }
                         .labelStyle(TightLabelStyle())
-                        .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
+                        .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText, minHeight: 44))
+                        .frame(maxWidth: .infinity)
                     }
                 }
                 .padding(16)
             }
             .scrollDismissesKeyboard(.interactively)
             .slopScreenBackground()
-            .navigationTitle("Step")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Done", action: finish).bold() }
+                ToolbarItem(placement: .confirmationAction) { Button("Done", role: .confirm, action: finish).confirmButtonStyle() }
             }
         }
         .onAppear {

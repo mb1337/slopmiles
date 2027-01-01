@@ -29,6 +29,11 @@ struct WorkoutEditorView: View {
     @State private var confirmsLeaving = false
     @State private var error: ErrorMessage?
     @FocusState private var isNaming: Bool
+    /// With room, what the workout is sits beside its steps.
+    @State private var isSplit: Bool
+    @ScaledMetric(relativeTo: .body) private var setupWidth: CGFloat = 300
+    private static let columnSpacing: CGFloat = 32
+    @Environment(\.slop) private var theme
     private let original: WorkoutTemplate
 
     init(
@@ -43,6 +48,8 @@ struct WorkoutEditorView: View {
         _draft = State(initialValue: draft)
         _untouched = State(initialValue: draft)
         _isStructured = State(initialValue: !Self.isSingleRunStep(draft))
+        // A guess until it's measured. What finishes elsewhere is in a sheet, which is narrow.
+        _isSplit = State(initialValue: onFinish == nil && UIDevice.current.userInterfaceIdiom == .pad)
     }
 
     private static func isSingleRunStep(_ workout: WorkoutTemplate) -> Bool {
@@ -54,41 +61,29 @@ struct WorkoutEditorView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                if !lockType { FieldLabel(String(localized: "Type")) { typeChips } }
-                if !draft.isStrength { FieldLabel(String(localized: "Where")) { placeChips } }
-                if !isStructured, let step = onlyStep {
-                    FieldLabel(String(localized: "Length")) {
-                        StepGoalEditor(step: step, isTreadmill: draft.isTreadmill, presets: .run)
-                        Button { editing = .step(block: 0, index: 0) } label: {
-                            Label(targetText(step.wrappedValue) ?? String(localized: "Add a target"), systemImage: "scope")
-                        }
-                        .buttonStyle(OutlineButtonStyle())
-                    }
-                    Button("Add Warmup, Repeats or Cooldown", systemImage: "plus") {
-                        withAnimation {
-                            isStructured = true
-                            draft.structure?.warmup = WorkoutStep(durationSeconds: 600)
-                        }
-                    }
-                    .labelStyle(TightLabelStyle())
-                    .buttonStyle(OutlineButtonStyle())
-                } else {
-                    steps
+            let columns = isSplit
+                ? AnyLayout(HStackLayout(alignment: .top, spacing: Self.columnSpacing))
+                : AnyLayout(VStackLayout(alignment: .leading, spacing: 24))
+            columns {
+                VStack(alignment: .leading, spacing: 24) {
+                    if !lockType { FieldLabel(String(localized: "Type")) { typeChips } }
+                    if !draft.isStrength { FieldLabel(String(localized: "Where")) { placeChips } }
+                    if isSplit { nameField }
                 }
-                FieldLabel(String(localized: "Name")) {
-                    TextField(draft.automaticTitle(units: units.units), text: $draft.title)
-                        .textInputAutocapitalization(.words)
-                        .focused($isNaming)
-                        .slopField(focused: isNaming)
+                .frame(width: isSplit ? setupWidth : nil, alignment: .leading)
+                VStack(alignment: .leading, spacing: 24) {
+                    if !isStructured, let step = onlyStep { steadyRun(step) } else { steps }
+                    if !isSplit { nameField }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .readableWidth(640)
-            .padding(16)
+            .padding(.vertical, 16)
+            .modifier(pageWidth)
         }
         .scrollDismissesKeyboard(.interactively)
         .slopScreenBackground()
-        .safeAreaInset(edge: .bottom) { buttons }
+        .safeAreaInset(edge: .bottom, spacing: 0) { buttons }
+        .measuresSplit($isSplit)
         .navigationTitle(title ?? (savedID == nil ? String(localized: "New Workout") : String(localized: "Edit Workout")))
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden()
@@ -103,10 +98,13 @@ struct WorkoutEditorView: View {
         }
         .sheet(item: $editing) { place in
             if draft.isStrength {
-                StrengthStepSheet(step: strengthStep(at: place), isPart: place.isPart, onDelete: deletion(of: place)) { set($0, at: place) }
+                StrengthStepSheet(
+                    step: strengthStep(at: place), title: place.title, isPart: place.isPart, onDelete: deletion(of: place)
+                ) { set($0, at: place) }
             } else {
                 RunStepSheet(
-                    step: runStep(at: place), isTreadmill: draft.isTreadmill, isPart: place.isPart, onDelete: deletion(of: place)
+                    step: runStep(at: place), title: place.title, isTreadmill: draft.isTreadmill, isPart: place.isPart,
+                    onDelete: deletion(of: place)
                 ) { set($0, at: place) }
             }
         }
@@ -114,6 +112,17 @@ struct WorkoutEditorView: View {
         .onChange(of: draft.structure) {
             // "6 × 800 m" is only right for as long as the steps are, so it's named after them again.
             if draft.title == original.title, original.isNamedAfterSteps { draft.title = "" }
+        }
+    }
+
+    private var pageWidth: PageWidth { PageWidth(isSplit: isSplit, maxWidth: isSplit ? setupWidth + Self.columnSpacing + 640 : 640) }
+
+    private var nameField: some View {
+        FieldLabel(String(localized: "Name")) {
+            TextField(draft.automaticTitle(units: units.units), text: $draft.title)
+                .textInputAutocapitalization(.words)
+                .focused($isNaming)
+                .slopField(focused: isNaming)
         }
     }
 
@@ -183,15 +192,36 @@ struct WorkoutEditorView: View {
         )
     }
 
-    private func targetText(_ step: WorkoutStep) -> String? {
-        let step = step.resolved(for: session?.athleteZones)
-        return [
-            units.target(of: step, treadmill: draft.isTreadmill), step.zoneRange == nil ? nil : step.zone?.name, step.cue?.nonEmpty,
-        ].compactMap(\.self).joined(separator: " · ").nonEmpty
+    /// How long a run of one step is, and what else it can have.
+    @ViewBuilder private func steadyRun(_ step: Binding<WorkoutStep>) -> some View {
+        FieldLabel(String(localized: "Length")) {
+            StepGoalEditor(step: step, isTreadmill: draft.isTreadmill, presets: .run)
+        }
+        FieldLabel(String(localized: "Target")) {
+            let target = detail(of: step.wrappedValue)
+            StepRow(title: target ?? String(localized: "None"), isQuiet: target == nil) { editing = .step(block: 0, index: 0) }
+                .slopOutlined()
+        }
+        Button("Add Warmup, Repeats or Cooldown", systemImage: "plus") {
+            withAnimation {
+                isStructured = true
+                draft.structure?.warmup = WorkoutStep(durationSeconds: 600)
+            }
+        }
+        .labelStyle(TightLabelStyle())
+        .buttonStyle(OutlineButtonStyle())
     }
 
     private var steps: some View {
-        FieldLabel(String(localized: "Steps")) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Steps").bodyFont(13, weight: .bold).foregroundStyle(SlopTheme.ink)
+                Spacer()
+                // Beside the steps, the bar below has it.
+                if !isSplit, let minutes = session.resolved(draft.simplified).estimatedMinutes {
+                    Text("About \(UnitFormatter.minutes(minutes))").bodyFont(13).foregroundStyle(SlopTheme.muted)
+                }
+            }
             VStack(alignment: .leading, spacing: 12) {
                 part(.warmup, title: String(localized: "Warmup"))
                 if draft.isStrength {
@@ -225,7 +255,7 @@ struct WorkoutEditorView: View {
                     }
                 }
                 .labelStyle(TightLabelStyle())
-                .buttonStyle(OutlineButtonStyle(compact: true))
+                .buttonStyle(OutlineButtonStyle())
                 part(.cooldown, title: String(localized: "Cooldown"))
                 if draft.isStrength { activityPicker }
             }
@@ -233,15 +263,22 @@ struct WorkoutEditorView: View {
     }
 
     private var activityPicker: some View {
-        Picker("Saved in Health as", selection: Binding(
-            get: { draft.strengthStructure?.activity ?? .traditional }, set: { draft.strengthStructure?.activity = $0 }
-        )) {
-            Text("Functional Strength").tag(StrengthActivityType.functional)
-            Text("Traditional Strength").tag(StrengthActivityType.traditional)
-            Text("Core Training").tag(StrengthActivityType.core)
+        HStack(spacing: 4) {
+            Text("Saved in Health as").bodyFont(15, weight: .bold)
+            Spacer(minLength: 0)
+            Picker("Saved in Health as", selection: Binding(
+                get: { draft.strengthStructure?.activity ?? .traditional }, set: { draft.strengthStructure?.activity = $0 }
+            )) {
+                Text("Functional").tag(StrengthActivityType.functional)
+                Text("Traditional").tag(StrengthActivityType.traditional)
+                Text("Core").tag(StrengthActivityType.core)
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
         }
-        .pickerStyle(.navigationLink)
-        .bodyFont(14)
+        .padding(.leading, 14).padding(.trailing, 2)
+        .frame(minHeight: 48)
+        .slopOutlined()
     }
 
     /// The warm-up or cooldown, which can be left out.
@@ -261,7 +298,7 @@ struct WorkoutEditorView: View {
             Toggle(title, isOn: isOn).bodyFont(15, weight: .bold).padding(.horizontal, 14).padding(.vertical, 8)
             if isOn.wrappedValue {
                 Hairline()
-                StepRow(text: draft.isStrength ? text(of: strengthStep(at: place)) : text(of: runStep(at: place))) { editing = place }
+                if draft.isStrength { row(strengthStep(at: place), at: place) } else { row(runStep(at: place), at: place) }
             }
         }
         .slopOutlined()
@@ -279,7 +316,7 @@ struct WorkoutEditorView: View {
             .padding(.horizontal, 14).padding(.vertical, 8)
             ForEach(Array(steps.wrappedValue.enumerated()), id: \.offset) { position, step in
                 Hairline()
-                StepRow(text: text(of: step), isRecovery: step.purpose == "recovery") { editing = .step(block: index, index: position) }
+                row(step, at: .step(block: index, index: position))
                     .contextMenu {
                         Button("Duplicate", systemImage: "plus.square.on.square") { steps.wrappedValue.insert(step, at: position) }
                         if position > 0 {
@@ -305,8 +342,8 @@ struct WorkoutEditorView: View {
             }
             Hairline()
             HStack(spacing: 0) {
-                Button(Step.addWork, systemImage: "plus") { steps.wrappedValue.append(.newWork) }
-                Button(Step.addRest, systemImage: "plus") { steps.wrappedValue.append(.newRest) }
+                Button(Step.addWork, systemImage: "plus") { withAnimation { steps.wrappedValue.append(.newWork) } }
+                Button(Step.addRest, systemImage: "plus") { withAnimation { steps.wrappedValue.append(.newRest) } }
                 Spacer(minLength: 0)
                 if blockCount > 1 {
                     Button("Delete Part", systemImage: "trash") {
@@ -319,15 +356,25 @@ struct WorkoutEditorView: View {
                 }
             }
             .labelStyle(TightLabelStyle())
-            .buttonStyle(GhostButtonStyle())
-            .padding(.horizontal, 4).padding(.vertical, 4)
+            .buttonStyle(GhostButtonStyle(minHeight: 44))
+            .padding(.horizontal, 4)
         }
         .slopOutlined()
     }
 
-    private func text(of step: some EditableStep) -> String {
-        guard let run = step as? WorkoutStep else { return step.summary(units: units, isTreadmill: draft.isTreadmill) }
-        return run.resolved(for: session?.athleteZones).summary(units: units, isTreadmill: draft.isTreadmill)
+    /// Colored when it's what the workout is for, and gray when it's easy.
+    private func row<Step: EditableStep>(_ step: Step, at place: StepPlace) -> some View {
+        let isRest = !place.isPart && step.purpose == "recovery"
+        return StepRow(
+            title: step.title(units: units), detail: detail(of: step), kind: isRest ? Step.addRest : nil,
+            tint: place.isPart || isRest ? SlopTheme.faint : draft.workoutType.tint, isQuiet: isRest
+        ) { editing = place }
+    }
+
+    /// With what the athlete's zones are now.
+    private func detail(of step: some EditableStep) -> String? {
+        guard let run = step as? WorkoutStep else { return step.detail(units: units, isTreadmill: draft.isTreadmill) }
+        return run.resolved(for: session?.athleteZones).detail(units: units, isTreadmill: draft.isTreadmill)
     }
 
     // MARK: Reaching a step
@@ -399,38 +446,49 @@ struct WorkoutEditorView: View {
     // MARK: Done
 
     private var buttons: some View {
-        HStack(alignment: .top, spacing: 8) {
-            if let onFinish, let finishTitle {
-                Button(finishTitle) {
-                    guard let workout = finish() else { return }
-                    isFinishing = true
-                    Task {
-                        defer { isFinishing = false }
-                        await $error.capture("Couldn't change your plan") { try await onFinish(workout) }
-                    }
+        HStack(spacing: Self.columnSpacing) {
+            if isSplit { WorkoutHeadline(workout: named(draft.simplified)).frame(width: setupWidth, alignment: .leading) }
+            finishButtons.frame(maxWidth: .infinity)
+        }
+        .padding(.vertical, 10)
+        .modifier(pageWidth)
+        .background(theme.ground)
+        .overlay(alignment: .top) { Hairline() }
+    }
+
+    @ViewBuilder private var finishButtons: some View {
+        if let onFinish, let finishTitle {
+            Button(finishTitle) {
+                guard let workout = finish() else { return }
+                isFinishing = true
+                Task {
+                    defer { isFinishing = false }
+                    await $error.capture("Couldn't change your plan") { try await onFinish(workout) }
                 }
-                .buttonStyle(AccentButtonStyle())
-                .disabled(isFinishing)
-            } else if savedID == nil {
+            }
+            .buttonStyle(AccentButtonStyle())
+            .disabled(isFinishing)
+        } else if savedID == nil, WatchLink.isSupported {
+            StartWorkoutButton(workout: draft, prepare: finish) {
                 Button("Save", systemImage: "bookmark", action: save)
                     .buttonStyle(WorkoutButtonStyle(hue: draft.workoutType.hue, isSolid: false))
                     .fixedSize()
-                StartWorkoutButton(workout: draft, prepare: finish)
-            } else {
-                Button("Save", action: save).buttonStyle(AccentButtonStyle())
             }
+        } else {
+            Button("Save", action: save).buttonStyle(AccentButtonStyle())
         }
-        .readableWidth(640)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.bar)
+    }
+
+    /// Called what the athlete named it, or else after its steps.
+    private func named(_ workout: WorkoutTemplate) -> WorkoutTemplate {
+        var workout = workout
+        if workout.title.nonEmpty == nil { workout.title = draft.automaticTitle(units: units.units) }
+        return workout
     }
 
     /// The draft as a workout, or nil after saying what's wrong with it.
     private func finish() -> WorkoutTemplate? {
-        var workout = draft.simplified
-        if workout.title.nonEmpty == nil { workout.title = draft.automaticTitle(units: units.units) }
-        do { return try workout.validated() } catch {
+        do { return try named(draft.simplified).validated() } catch {
             self.error = ErrorMessage("This workout isn't finished", error)
             return nil
         }
@@ -456,6 +514,26 @@ enum StepPlace: Identifiable, Hashable {
     var id: Self { self }
     /// The warm-up or cooldown, which is neither work nor rest.
     var isPart: Bool { if case .step = self { false } else { true } }
+    var title: String {
+        switch self {
+        case .warmup: String(localized: "Warmup")
+        case .cooldown: String(localized: "Cooldown")
+        case .step: String(localized: "Step")
+        }
+    }
+}
+
+/// Keeps the page and the bar below it to the same centered column.
+private struct PageWidth: ViewModifier {
+    var isSplit: Bool
+    var maxWidth: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: maxWidth)
+            .padding(.horizontal, isSplit ? 32 : 16)
+            .frame(maxWidth: .infinity)
+    }
 }
 
 /// What both kinds of step need to be listed.
@@ -465,7 +543,9 @@ protocol EditableStep: Hashable {
     static var newRest: Self { get }
     static var addWork: String { get }
     static var addRest: String { get }
-    func summary(units: UnitFormatter, isTreadmill: Bool) -> String
+    func title(units: UnitFormatter) -> String
+    /// What else there is to know. Nil when the title says it all.
+    func detail(units: UnitFormatter, isTreadmill: Bool) -> String?
 }
 
 extension WorkoutStep: EditableStep {
@@ -474,14 +554,12 @@ extension WorkoutStep: EditableStep {
     static var addWork: String { String(localized: "Run") }
     static var addRest: String { String(localized: "Recovery") }
 
-    /// "800 m · 3:12–3:17", "2 min · Easy".
-    func summary(units: UnitFormatter, isTreadmill: Bool) -> String {
-        [
-            units.goal(of: self) ?? String(localized: "Until you end it"),
-            units.target(of: self, treadmill: isTreadmill),
-            zoneRange == nil ? nil : zone?.name,
-            cue?.nonEmpty,
-        ].compactMap(\.self).joined(separator: " · ")
+    func title(units: UnitFormatter) -> String { units.goal(of: self) ?? String(localized: "Until you end it") }
+
+    /// "3:12–3:17 · Hard but controlled".
+    func detail(units: UnitFormatter, isTreadmill: Bool) -> String? {
+        [units.target(of: self, treadmill: isTreadmill), zoneRange == nil ? nil : zone?.name, cue?.nonEmpty]
+            .compactMap(\.self).joined(separator: " · ").nonEmpty
     }
 }
 
@@ -492,33 +570,45 @@ extension StrengthStep: EditableStep {
     static var addWork: String { String(localized: "Exercise") }
     static var addRest: String { String(localized: "Rest") }
 
-    func summary(units: UnitFormatter, isTreadmill: Bool) -> String {
-        let amount = reps?.nonEmpty.map { String(localized: "\($0) reps") }
+    func title(units: UnitFormatter) -> String { name?.nonEmpty ?? amount(units: units) }
+    func detail(units: UnitFormatter, isTreadmill: Bool) -> String? { name?.nonEmpty == nil ? nil : amount(units: units) }
+
+    private func amount(units: UnitFormatter) -> String {
+        reps?.nonEmpty.map { String(localized: "\($0) reps") }
             ?? units.goal(of: WorkoutStep(durationSeconds: durationSeconds)) ?? String(localized: "Until you end it")
-        return [name?.nonEmpty, amount].compactMap(\.self).joined(separator: " · ")
     }
 }
 
 private struct StepRow: View {
-    var text: String
-    var isRecovery = false
+    var title: String
+    var detail: String?
+    /// What it is, when that isn't plain from the workout.
+    var kind: String?
+    var tint: Color?
+    var isQuiet = false
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                if isRecovery {
-                    Text("Rest").bodyFont(12, weight: .bold).foregroundStyle(SlopTheme.muted)
+            HStack(spacing: 12) {
+                if let tint { RoundedRectangle(cornerRadius: 2).fill(tint).frame(width: 4).padding(.vertical, 10) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).bodyFont(15, weight: isQuiet ? .regular : .semibold)
+                        .foregroundStyle(isQuiet ? SlopTheme.secondary : SlopTheme.ink)
+                    if let detail { Text(detail).bodyFont(13).foregroundStyle(SlopTheme.muted) }
                 }
-                Text(text).bodyFont(15).foregroundStyle(isRecovery ? SlopTheme.secondary : SlopTheme.ink)
-                    .multilineTextAlignment(.leading)
+                .multilineTextAlignment(.leading)
+                .padding(.vertical, 8)
                 Spacer(minLength: 0)
+                if let kind { Text(kind).bodyFont(13).foregroundStyle(SlopTheme.muted) }
                 Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(SlopTheme.faint)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 48)
+            .fixedSize(horizontal: false, vertical: true)
             .contentShape(.rect)
+            .pointerHighlight(cornerRadius: 12)
         }
         .buttonStyle(.plain)
         .accessibilityHint("Changes this step")
@@ -538,14 +628,19 @@ struct Chip: View {
     }
 
     var body: some View {
-        Button(title, action: action)
-            .bodyFont(14, weight: .semibold)
-            .foregroundStyle(isOn ? hue?.text ?? theme.accent : SlopTheme.body)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 40)
-            .background(isOn ? hue?.pillBackground ?? theme.softTint : theme.panel, in: .rect(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(isOn ? (hue?.text ?? theme.accent).opacity(0.4) : SlopTheme.borderStrong))
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(isOn ? .isSelected : [])
+        Button(action: action) {
+            // All of it takes taps, not just the words.
+            Text(title)
+                .bodyFont(14, weight: .semibold)
+                .foregroundStyle(isOn ? hue?.text ?? theme.accent : SlopTheme.body)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 40)
+                .background(isOn ? hue?.pillBackground ?? theme.softTint : theme.panel, in: .rect(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(isOn ? (hue?.text ?? theme.accent).opacity(0.4) : SlopTheme.borderStrong))
+                .contentShape(.rect(cornerRadius: 10))
+                .pointerHighlight(cornerRadius: 10)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }

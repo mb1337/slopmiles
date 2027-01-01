@@ -308,6 +308,7 @@ struct AccentButtonStyle: ButtonStyle {
 /// A borderless text button (`text-[11px] font-bold text-stone-600 hover:bg-slop-panel`).
 struct GhostButtonStyle: ButtonStyle {
     var color: Color = SlopTheme.secondary
+    var minHeight: CGFloat = 36
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.slop) private var theme
 
@@ -316,7 +317,7 @@ struct GhostButtonStyle: ButtonStyle {
             .bodyFont(12, weight: .bold)
             .foregroundStyle(color)
             .padding(.horizontal, 10)
-            .frame(minHeight: 36)
+            .frame(minHeight: minHeight)
             .background(configuration.isPressed ? theme.panel : .clear, in: .rect(cornerRadius: 8))
             .contentShape(.rect)
             .pointerHighlight(cornerRadius: 8)

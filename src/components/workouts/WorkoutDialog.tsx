@@ -75,12 +75,15 @@ export function ReplaceConfirmation({
 /** A dialog that is open for as long as it's rendered. `onClose` may refuse, to ask about changes. */
 export function WorkoutDialog({
   title,
+  wide = false,
   error,
   onClose,
   children,
   footer,
 }: {
   title: string;
+  /** For a long form, which then takes fewer lines on a tablet or desktop. */
+  wide?: boolean;
   error?: string | null;
   onClose: () => void;
   children: ReactNode;
@@ -112,7 +115,7 @@ export function WorkoutDialog({
       onClick={(e) => {
         if (e.target === dialogRef.current && pressedBackdropRef.current) onClose();
       }}
-      className="slop-confirm-dialog slop-shoe-dialog rounded-2xl border border-black/[0.08] bg-slop-surface p-0 text-slop-ink shadow-2xl dark:border-white/[0.1]"
+      className={`slop-confirm-dialog ${wide ? 'slop-workout-dialog' : 'slop-shoe-dialog'} rounded-2xl border border-black/[0.08] bg-slop-surface p-0 text-slop-ink shadow-2xl dark:border-white/[0.1]`}
     >
       <div className="flex max-h-[calc(100dvh-2rem)] flex-col">
         <div className="flex items-center justify-between gap-3 px-5 pt-5 sm:px-6 sm:pt-6">

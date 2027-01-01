@@ -124,6 +124,27 @@ struct WorkoutRow: View {
     var workout: WorkoutTemplate
     /// What a tap does. Nil for a row that only shows the workout.
     var symbol: String? = "chevron.right"
+
+    var body: some View {
+        HStack(spacing: 12) {
+            WorkoutHeadline(workout: workout)
+            Spacer(minLength: 0)
+            if let symbol {
+                Image(systemName: symbol).font(.system(size: 12, weight: .bold)).foregroundStyle(SlopTheme.faint)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .contentShape(.rect)
+        .pointerHighlight(cornerRadius: 12)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A workout's name, its type and how much there is to do.
+struct WorkoutHeadline: View {
+    var workout: WorkoutTemplate
     @Environment(\.units) private var units
     @Environment(AppSession.self) private var session: AppSession?
 
@@ -137,17 +158,7 @@ struct WorkoutRow: View {
                 Text("\(Text(workout.workoutType.label).bold().foregroundStyle(workout.workoutType.hue.text)) \(facts.map { "· \($0)" }.joined(separator: " "))")
                     .bodyFont(12).foregroundStyle(SlopTheme.muted)
             }
-            Spacer(minLength: 0)
-            if let symbol {
-                Image(systemName: symbol).font(.system(size: 12, weight: .bold)).foregroundStyle(SlopTheme.faint)
-                    .accessibilityHidden(true)
-            }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .contentShape(.rect)
-        .pointerHighlight(cornerRadius: 12)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -198,7 +209,7 @@ struct WorkoutDetailView: View {
                         Text("\(Text(workout.workoutType.label).bold().foregroundStyle(workout.workoutType.hue.text)) \(facts.map { "· \($0)" }.joined(separator: " "))")
                             .bodyFont(14).foregroundStyle(SlopTheme.muted)
                     }
-                    StartWorkoutButton(workout: workout, savedID: savedID)
+                    if WatchLink.isSupported { StartWorkoutButton(workout: workout, savedID: savedID) { EmptyView() } }
                     WorkoutSteps(workout: workout)
                     actions(workout)
                 }
@@ -293,28 +304,36 @@ struct WorkoutSteps: View {
 }
 
 /// Starts a workout by itself on the watch, or says what's missing to do that.
-struct StartWorkoutButton: View {
+struct StartWorkoutButton<Leading: View>: View {
     var workout: WorkoutTemplate
     var savedID: String?
     /// Checks and finishes the workout first. Nil when it can't be started as it is.
     var prepare: (() -> WorkoutTemplate?)?
+    /// Another button, before it.
+    @ViewBuilder var leading: Leading
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(WorkoutLibrary.self) private var library
     @Environment(AppSession.self) private var session: AppSession?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button {
-                guard let workout = prepare.map({ $0() }) ?? workout else { return }
-                WatchStarter.shared.open(session.resolved(workout).watchPlan(
-                    date: session?.today ?? DateFormatting.today(in: .current), course: session?.course(of: workout)
-                ))
-                library.markStarted(workout, savedID: savedID)
-            } label: {
-                Label("Start on Apple Watch", systemImage: "applewatch")
+            let row = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+            row {
+                leading
+                Button {
+                    guard let workout = prepare.map({ $0() }) ?? workout else { return }
+                    WatchStarter.shared.open(session.resolved(workout).watchPlan(
+                        date: session?.today ?? DateFormatting.today(in: .current), course: session?.course(of: workout)
+                    ))
+                    library.markStarted(workout, savedID: savedID)
+                } label: {
+                    Label("Start on Apple Watch", systemImage: "applewatch")
+                }
+                .buttonStyle(WorkoutButtonStyle(hue: workout.workoutType.hue, isFullWidth: true))
+                .disabled(obstacle != nil)
+                .accessibilityHint("Gets your watch ready. Nothing is recorded until you start.")
             }
-            .buttonStyle(WorkoutButtonStyle(hue: workout.workoutType.hue, isFullWidth: true))
-            .disabled(obstacle != nil)
-            .accessibilityHint("Gets your watch ready. Nothing is recorded until you start.")
             if let obstacle { Text(obstacle).bodyFont(12).foregroundStyle(SlopTheme.muted) }
         }
     }

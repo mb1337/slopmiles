@@ -332,6 +332,10 @@ a.bg-slop-accent:hover {
   .slop-shoe-dialog {
     inline-size: min(calc(100dvw - 2rem), 30rem);
   }
+
+  .slop-workout-dialog {
+    inline-size: min(calc(100dvw - 2rem), 44rem);
+  }
 }
 
 /* Playful tactile buttons */

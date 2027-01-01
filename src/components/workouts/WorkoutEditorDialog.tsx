@@ -44,8 +44,10 @@ import {
   WorkoutDialog,
 } from './WorkoutDialog';
 
-const SMALL_INPUT_CLASS = 'slop-input rounded-lg px-2.5 py-1.5 text-base sm:text-sm';
-const SELECT_CLASS = `${SMALL_INPUT_CLASS} font-semibold`;
+const SMALL_FIELD_CLASS = 'slop-input rounded-lg py-1.5 text-base sm:text-sm';
+const SMALL_INPUT_CLASS = `${SMALL_FIELD_CLASS} px-2.5 font-medium`;
+// The arrow has the right edge to itself.
+const SELECT_CLASS = `${SMALL_FIELD_CLASS} pl-2.5 pr-9 font-semibold`;
 const BOX_CLASS = 'rounded-xl border border-black/[0.08] bg-slop-panel/50 dark:border-white/[0.1]';
 
 const ACTIVITIES: ReadonlyArray<{ id: StrengthActivityType; label: string }> = [
@@ -164,85 +166,93 @@ function RunStepFields({
       className={`${SMALL_INPUT_CLASS} ${key === 'cue' ? 'w-full' : 'font-mono-num w-20'}`}
     />
   );
+  const feel = (
+    <Field label="How it should feel" className="basis-full sm:flex-1 sm:basis-48">
+      {text('cue', 'Hard but controlled', 'How it should feel')}
+    </Field>
+  );
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-end gap-2">
-        <Field label="Length">
-          <select
-            value={step.goal}
-            onChange={(e) => {
-              const goal = e.target.value as RunStepDraft['goal'];
-              onChange({
-                goal,
-                ...(goal === 'time' && !step.time ? { time: '10:00' } : {}),
-                ...(goal === 'distance' && !step.distance ? { distance: '400', distanceUnit: 'm' as const } : {}),
-                // A pace isn't a duration, or the other way round.
-                ...(isPace && (goal === 'distance') !== isDuration ? { low: '', high: '' } : {}),
-              });
-            }}
-            className={SELECT_CLASS}
-          >
-            <option value="time">Time</option>
-            {/* The distance a watch measures on a treadmill is a guess. */}
-            {!treadmill && <option value="distance">Distance</option>}
-            <option value="open">Open</option>
-          </select>
-        </Field>
-        {step.goal === 'time' && (
-          <span className="flex items-center gap-1.5 text-xs text-stone-600 dark:text-stone-400">
-            {text('time', '10:00', 'Minutes and seconds')}min
-          </span>
-        )}
-        {step.goal === 'distance' && (
-          <span className="flex items-center gap-1.5">
-            {text('distance', '800', 'Distance')}
+      <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
+        <div className="flex flex-wrap items-end gap-2">
+          <Field label="Length">
             <select
-              aria-label="Unit"
-              value={step.distanceUnit}
-              onChange={(e) => onChange({ distanceUnit: e.target.value as RunStepDraft['distanceUnit'] })}
+              value={step.goal}
+              onChange={(e) => {
+                const goal = e.target.value as RunStepDraft['goal'];
+                onChange({
+                  goal,
+                  ...(goal === 'time' && !step.time ? { time: '10:00' } : {}),
+                  ...(goal === 'distance' && !step.distance ? { distance: '400', distanceUnit: 'm' as const } : {}),
+                  // A pace isn't a duration, or the other way round.
+                  ...(isPace && (goal === 'distance') !== isDuration ? { low: '', high: '' } : {}),
+                });
+              }}
               className={SELECT_CLASS}
             >
-              <option value="m">m</option>
-              <option value={units}>{units}</option>
-            </select>
-          </span>
-        )}
-        {step.goal === 'open' && (
-          <span className="pb-2 text-xs text-stone-600 dark:text-stone-400">Until you end it on the watch</span>
-        )}
-      </div>
-      <div className="flex flex-wrap items-end gap-2">
-        {treadmill ? (
-          <>
-            <Field label={units === 'mi' ? 'Speed (mph)' : 'Speed (km/h)'}>{text('speed', '6.0', 'Belt speed')}</Field>
-            <Field label="Incline (%)">{text('incline', '1', 'Incline')}</Field>
-          </>
-        ) : (
-          <Field label="Target">
-            <select
-              value={step.target}
-              onChange={(e) => onChange({ target: e.target.value as RunStepDraft['target'], ...NO_TARGET })}
-              className={SELECT_CLASS}
-            >
-              <option value="none">None</option>
-              <option value="pace">{step.goal === 'distance' ? 'Duration' : 'Pace'}</option>
-              <option value="heartRate">Heart rate</option>
+              <option value="time">Time</option>
+              {/* The distance a watch measures on a treadmill is a guess. */}
+              {!treadmill && <option value="distance">Distance</option>}
+              <option value="open">Open</option>
             </select>
           </Field>
-        )}
-        {(treadmill || step.target !== 'none') && (
-          <Field label={isDuration ? 'From, to (min:sec)' : isPace ? `From, to (min/${units})` : 'Heart rate (bpm)'}>
-            <span className="flex items-center gap-1.5">
-              {isDuration
-                ? text('low', '3:10', 'Shortest duration')
-                : text('low', isPace ? '8:00' : '140', isPace ? 'Fastest pace' : 'Lowest heart rate')}
-              –
-              {isDuration
-                ? text('high', '3:15', 'Longest duration')
-                : text('high', isPace ? '8:15' : '150', isPace ? 'Slowest pace' : 'Highest heart rate')}
+          {step.goal === 'time' && (
+            <span className="flex items-center gap-1.5 text-xs text-stone-600 dark:text-stone-400">
+              {text('time', '10:00', 'Minutes and seconds')}min
             </span>
-          </Field>
-        )}
+          )}
+          {step.goal === 'distance' && (
+            <span className="flex items-center gap-1.5">
+              {text('distance', '800', 'Distance')}
+              <select
+                aria-label="Unit"
+                value={step.distanceUnit}
+                onChange={(e) => onChange({ distanceUnit: e.target.value as RunStepDraft['distanceUnit'] })}
+                className={SELECT_CLASS}
+              >
+                <option value="m">m</option>
+                <option value={units}>{units}</option>
+              </select>
+            </span>
+          )}
+          {step.goal === 'open' && (
+            <span className="pb-3 text-xs text-stone-600 dark:text-stone-400">Until you end it on the watch</span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-end gap-2">
+          {treadmill ? (
+            <>
+              <Field label={units === 'mi' ? 'Speed (mph)' : 'Speed (km/h)'}>{text('speed', '6.0', 'Belt speed')}</Field>
+              <Field label="Incline (%)">{text('incline', '1', 'Incline')}</Field>
+            </>
+          ) : (
+            <Field label="Target">
+              <select
+                value={step.target}
+                onChange={(e) => onChange({ target: e.target.value as RunStepDraft['target'], ...NO_TARGET })}
+                className={SELECT_CLASS}
+              >
+                <option value="none">None</option>
+                <option value="pace">{step.goal === 'distance' ? 'Duration' : 'Pace'}</option>
+                <option value="heartRate">Heart rate</option>
+              </select>
+            </Field>
+          )}
+          {(treadmill || step.target !== 'none') && (
+            <Field label={isDuration ? 'From, to (min:sec)' : isPace ? `From, to (min/${units})` : 'Heart rate (bpm)'}>
+              <span className="flex items-center gap-1.5">
+                {isDuration
+                  ? text('low', '3:10', 'Shortest duration')
+                  : text('low', isPace ? '8:00' : '140', isPace ? 'Fastest pace' : 'Lowest heart rate')}
+                –
+                {isDuration
+                  ? text('high', '3:15', 'Longest duration')
+                  : text('high', isPace ? '8:15' : '150', isPace ? 'Slowest pace' : 'Highest heart rate')}
+              </span>
+            </Field>
+          )}
+        </div>
+        {!isPace && !isHeartRate && feel}
       </div>
       {isPace && (
         <>
@@ -283,7 +293,7 @@ function RunStepFields({
           )}
         </>
       )}
-      <Field label="How it should feel">{text('cue', 'Hard but controlled', 'How it should feel')}</Field>
+      {(isPace || isHeartRate) && feel}
     </div>
   );
 }
@@ -316,40 +326,42 @@ function StrengthStepFields({
   if (step.isRest) return <Field label="Length">{seconds}</Field>;
   return (
     <div className="space-y-3">
-      <Field label="Name">
-        <input
-          type="text"
-          value={step.name}
-          placeholder={isPart ? 'Hip mobility' : 'Bulgarian split squat'}
-          maxLength={TEMPLATE_LIMITS.exercise}
-          onChange={(e) => onChange({ name: e.target.value })}
-          className={`${SMALL_INPUT_CLASS} w-full`}
-        />
-      </Field>
-      <div className="flex flex-wrap items-end gap-2">
-        <Field label="How much">
-          <select
-            value={step.goesByTime ? 'time' : 'reps'}
-            onChange={(e) => onChange({ goesByTime: e.target.value === 'time' })}
-            className={SELECT_CLASS}
-          >
-            <option value="reps">Reps</option>
-            <option value="time">Time</option>
-          </select>
-        </Field>
-        {step.goesByTime ? (
-          seconds
-        ) : (
+      <div className="flex flex-wrap items-end gap-x-5 gap-y-3">
+        <Field label="Name" className="basis-full sm:flex-1 sm:basis-56">
           <input
             type="text"
-            aria-label="Reps"
-            value={step.reps}
-            placeholder="10/leg"
-            maxLength={TEMPLATE_LIMITS.reps}
-            onChange={(e) => onChange({ reps: e.target.value })}
-            className={`${SMALL_INPUT_CLASS} font-mono-num w-24`}
+            value={step.name}
+            placeholder={isPart ? 'Hip mobility' : 'Bulgarian split squat'}
+            maxLength={TEMPLATE_LIMITS.exercise}
+            onChange={(e) => onChange({ name: e.target.value })}
+            className={`${SMALL_INPUT_CLASS} w-full`}
           />
-        )}
+        </Field>
+        <div className="flex items-end gap-2">
+          <Field label="How much">
+            <select
+              value={step.goesByTime ? 'time' : 'reps'}
+              onChange={(e) => onChange({ goesByTime: e.target.value === 'time' })}
+              className={SELECT_CLASS}
+            >
+              <option value="reps">Reps</option>
+              <option value="time">Time</option>
+            </select>
+          </Field>
+          {step.goesByTime ? (
+            seconds
+          ) : (
+            <input
+              type="text"
+              aria-label="Reps"
+              value={step.reps}
+              placeholder="10/leg"
+              maxLength={TEMPLATE_LIMITS.reps}
+              onChange={(e) => onChange({ reps: e.target.value })}
+              className={`${SMALL_INPUT_CLASS} font-mono-num w-24`}
+            />
+          )}
+        </div>
       </div>
       <Field label="How to do it">
         <textarea
@@ -667,6 +679,7 @@ export function WorkoutEditorDialog({
   return (
     <WorkoutDialog
       title={title}
+      wide
       error={error}
       onClose={close}
       footer={
