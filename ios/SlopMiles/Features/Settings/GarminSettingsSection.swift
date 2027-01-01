@@ -1,10 +1,8 @@
 import SwiftUI
 
-/// Server-side Garmin Connect integration (Settings → Connection and Onboarding).
+/// Server-side Garmin Connect integration (Settings → Connection). Onboarding leaves it out: Garmin is mainly for
+/// using the web app without this one.
 struct GarminSection: View {
-    var showsRule = true
-    var compact = false
-
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
 
@@ -23,15 +21,14 @@ struct GarminSection: View {
     var body: some View {
         SettingsSection(
             String(localized: "Garmin Connect"),
-            subtitle: String(localized: "Sync runs, running dynamics, strength workouts, sleep, HRV, Body Battery and VO2max with Garmin's official Personal API. It is read-only, so planned workouts can't be sent to a Garmin watch."),
-            showsRule: showsRule
+            subtitle: String(localized: "Sync runs, running dynamics, strength workouts, sleep, HRV, Body Battery and VO2max with Garmin's official Personal API. It is read-only, so planned workouts can't be sent to a Garmin watch.")
         ) {
             if isConnected, let garmin {
                 connectedView(garmin)
             } else {
                 connectView
             }
-            if !compact, let garmin, garmin.hasData {
+            if let garmin, garmin.hasData {
                 deleteDataButton
             }
 
@@ -153,22 +150,20 @@ struct GarminSection: View {
             .buttonStyle(OutlineButtonStyle())
             .disabled(isWorking)
 
-            if !compact {
-                Button("Disconnect") { confirmingDisconnect = true }
-                    .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
-                    .disabled(isWorking)
-                    .confirmationDialog("Disconnect Garmin Connect?", isPresented: $confirmingDisconnect, titleVisibility: .visible) {
-                        Button("Disconnect", role: .destructive) {
-                            run("Couldn't disconnect Garmin") {
-                                _ = try await session.call { try await $0.garminDisconnect() }
-                                await session.loadSettings()
-                                statusMessage = String(localized: "Disconnected from Garmin Connect.")
-                            }
+            Button("Disconnect") { confirmingDisconnect = true }
+                .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
+                .disabled(isWorking)
+                .confirmationDialog("Disconnect Garmin Connect?", isPresented: $confirmingDisconnect, titleVisibility: .visible) {
+                    Button("Disconnect", role: .destructive) {
+                        run("Couldn't disconnect Garmin") {
+                            _ = try await session.call { try await $0.garminDisconnect() }
+                            await session.loadSettings()
+                            statusMessage = String(localized: "Disconnected from Garmin Connect.")
                         }
-                    } message: {
-                        Text("SlopMiles forgets your API key. Already synced history stays on your server unless you delete it. To revoke the key itself, delete it on Garmin Connect.")
                     }
-            }
+                } message: {
+                    Text("SlopMiles forgets your API key. Already synced history stays on your server unless you delete it. To revoke the key itself, delete it on Garmin Connect.")
+                }
         }
     }
 

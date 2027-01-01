@@ -435,7 +435,6 @@ struct OnboardingView: View {
             )
             if let settings {
                 appleHealthCard(settings)
-                garminCard(settings)
                 if settings.demoDataAvailable == true {
                     sourceCard(
                         title: String(localized: "Demo runs"),
@@ -491,22 +490,6 @@ struct OnboardingView: View {
                     .disabled(isBusy)
                 }
             }
-        }
-    }
-
-    private func garminCard(_ settings: AppSettings) -> some View {
-        let garmin = settings.garmin
-        let active = settings.dataSource == "garmin" && (garmin?.connected == true || garmin?.hasData == true)
-        return sourceCard(
-            title: String(localized: "Garmin"),
-            detail: garmin?.connected == true
-                ? (garmin?.accountName.map { String(localized: "Connected as \($0). Syncs runs and health metrics.") }
-                    ?? String(localized: "Connected to Garmin Connect."))
-                : String(localized: "Connect with an API key to sync runs and health metrics."),
-            systemImage: "applewatch.radiowaves.left.and.right",
-            active: active
-        ) {
-            GarminSection(showsRule: false, compact: true)
         }
     }
 
@@ -917,8 +900,8 @@ struct OnboardingView: View {
         guard let settings, session.hasCoach else { return nil }
         if !hasRunSource {
             return session.needsInitialAssessment
-                ? String(localized: "Turn on Apple Health or connect Garmin first for a useful assessment.")
-                : String(localized: "Turn on Apple Health or connect Garmin so your coach can review your weeks.")
+                ? String(localized: "Turn on Apple Health first for a useful assessment.")
+                : String(localized: "Turn on Apple Health so your coach can review your weeks.")
         }
         let provider = AIProvider(settingsValue: settings.aiProvider)
         if !AIProviderSection.isAvailable(provider, settings) {
