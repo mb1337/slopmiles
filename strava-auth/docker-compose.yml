@@ -11,8 +11,7 @@ services:
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
-    security_opt:
-      - no-new-privileges:true
+    # No no-new-privileges here: Docker from Ubuntu's Snap store can't start a container with it.
     ports:
       # Only for a reverse proxy on this machine, which adds HTTPS.
       - "127.0.0.1:${STRAVA_AUTH_PORT:-8787}:8787"
