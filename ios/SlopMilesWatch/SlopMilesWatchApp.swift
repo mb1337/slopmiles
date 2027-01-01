@@ -54,7 +54,7 @@ struct RootView: View {
         switch run.phase {
         case .idle: StartView()
         case .starting: ProgressView("Starting…")
-        case .ready: if run.needsShoe { ShoeStep() } else { ReadyView() }
+        case .ready: if run.needsShoe { ShoeStep() } else if let belt = run.beltToSet { BeltStep(belt: belt) } else { ReadyView() }
         case .running: RunView()
         case .saving: ProgressView("Saving…")
         case .summary: SummaryView()

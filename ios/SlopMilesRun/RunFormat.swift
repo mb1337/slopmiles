@@ -23,6 +23,14 @@ nonisolated enum RunFormat {
     static func result(_ seconds: Double, of step: RunStep) -> String {
         step.isShortRep ? tenths(seconds) : clock(seconds)
     }
+    /// How a hard part went: its average pace when it went by time, since how long it took is no news,
+    /// and else how long it took. On a treadmill the belt sets the pace, so that's its time too.
+    static func result(_ result: RunStepResult, of engine: RunEngine) -> String {
+        if !engine.isTreadmill, case .time = result.step.goal, result.speed > 0 {
+            return UnitFormatter(units: engine.units).pace(speedMps: result.speed)
+        }
+        return self.result(result.seconds, of: result.step)
+    }
     /// How long a split took: to the tenth on the track, but not every mile or km.
     static func split(_ split: RepSplit, of step: RunStep) -> String {
         step.isRepByDistance ? tenths(split.seconds) : clock(split.seconds)
@@ -149,6 +157,13 @@ nonisolated enum RunFormat {
             guard let target else { return goal }
             return !isTreadmill && step.target.targetTotal != nil ? String(localized: "\(goal) in \(target)") : "\(goal) · \(target)"
         }
+    }
+
+    /// A step to set the belt for: "Warm up · 10 min", "Run · 3 min · Hard but controlled".
+    static func beltName(of step: RunStep, units: UnitPreference) -> String {
+        let isHard = step.kind == .work
+        return [isHard ? String(localized: "Run") : name(of: step), UnitFormatter(units: units).goal(of: step.target), isHard ? step.target.cue : nil]
+            .compactMap(\.self).joined(separator: " · ")
     }
 
     static func name(of step: RunStep) -> String {

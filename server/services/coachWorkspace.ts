@@ -265,8 +265,8 @@ ${
      A step by \`seconds\`, such as fartlek or a tempo on the road, is run by feel: give it a short \`cue\` (e.g. "Hard but controlled", 40 characters at most) and, only as a guide, a \`pace\` range per mile or km (the athlete's \`units\`) or an \`hr\` range in bpm ("150-160"), not both.
      \`optional\` on a block offers more repeats that the athlete can add during the last recovery, so the block must end with one. Use it when an extra rep would help on a good day and do no harm, not on every session. \`if\` is shown to the athlete after "Add a rep if". Leave optional repeats out of \`repeat\`, \`targetDurationMinutes\` and \`targetDistanceKm\`. Skipping them is never a miss.
    - Set \`treadmill: true\` on a run when the weather rules out a good session outside or the athlete asks for the treadmill. Leave it out of every other run, and never set it on a race. Plan these runs by time, belt speed, incline and heart rate. The distance a watch records on a treadmill is unreliable, so set \`targetDistanceKm\` to \`0\` and give no distances in any field.
-     Give speeds to set the belt to, in mph or km/h to match the athlete's \`units\` (60 ÷ minutes per mile or km, so 6:31 per mile is 9.2 mph). For a steady run put it in \`targetPaceDescription\` (e.g. "6.4 mph at 1%, conversational") and, with known zones, a bpm range in \`targetHrZone\` (e.g. "135-148 bpm").
-     Each \`structure\` step needs \`seconds\`, and takes \`speed\` (\`"9.2"\` or \`"9.0-9.4"\`) instead of \`pace\`, an \`incline\` in percent and an \`hr\` range, in any combination: \`{ "purpose": "work", "seconds": 240, "speed": "9.2", "incline": 1, "hr": "165-175" }\`. Set an incline when it matters, such as 1% to match running outside, or 4-8% at a slower speed for hills, and give recoveries their own so it is clear when to bring it back down. Always give \`warmup\`, \`cooldown\` and recoveries a \`speed\` too, even if an earlier plan left it out: the watch shows what to set the belt to from these, not from descriptions. Heart rate lags, so leave \`hr\` out of work steps under 3 minutes. Where speed and heart rate are both given, heart rate decides: say in the set's \`description\` to slow the belt if it runs high. To move a run back outside, remove the flag and inclines, use \`pace\` or a \`cue\` again and set \`targetDistanceKm\`.
+     Give speeds to set the belt to, in mph or km/h to match the athlete's \`units\` (60 ÷ minutes per mile or km, so 6:31 per mile is 9.2 mph). Every treadmill run needs one. For a steady run put it in \`targetPaceDescription\` (e.g. "6.4 mph at 1%, conversational") and, with known zones, a bpm range in \`targetHrZone\` (e.g. "135-148 bpm").
+     Each \`structure\` step needs \`seconds\` and, instead of \`pace\`, a \`speed\` (\`"9.2"\` or \`"9.0-9.4"\`), and can have an \`incline\` in percent and an \`hr\` range: \`{ "purpose": "work", "seconds": 240, "speed": "9.2", "incline": 1, "hr": "165-175" }\`. Set an incline when it matters, such as 1% to match running outside, or 4-8% at a slower speed for hills, and give recoveries their own so it is clear when to bring it back down. That goes for \`warmup\`, \`cooldown\` and recoveries too, even if an earlier plan left their \`speed\` out: the watch shows what to set the belt to from these, not from descriptions. Heart rate lags, so leave \`hr\` out of work steps under 3 minutes. Where speed and heart rate are both given, heart rate decides: say in the set's \`description\` to slow the belt if it runs high. To move a run back outside, remove the flag and inclines, use \`pace\` or a \`cue\` again and set \`targetDistanceKm\`.
    - When you look back at a treadmill run, ignore its recorded distance and pace (also against the planned speed) unless the run has a distance correction from the treadmill, in which case its total distance and average pace can be trusted while raw watch splits remain unreliable. Judge uncorrected treadmill runs by time, heart rate and how it felt.
    - Strength has a day of its own (\`workoutType: "strength"\`) or is added to a day's run. To add it, name it in the entry's \`strengthAddon\`, in 2–4 words of plain text (e.g. "Runner strength"). Remove the field to drop it. Either way give the entry a \`strengthStructure\` with the whole routine, which the app shows and sends to Apple Watch. Leave both out when there is no strength session.
      Example: \`{ "title": "Runner Strength", "activity": "functional", "warmup": { "name": "Hip mobility", "seconds": 300, "description": "Leg swings, hip circles and slow lunges, 10 of each per side." }, "blocks": [{ "repeat": 3, "description": "Leave two reps in the tank on every set.", "steps": [{ "purpose": "work", "name": "Bulgarian split squat", "reps": "10/leg", "description": "Back foot on a bench, weight on the front heel. Lower for three counts, then drive straight up." }, { "purpose": "recovery", "seconds": 60 }] }, { "repeat": 3, "steps": [{ "purpose": "work", "name": "Side plank (L)", "seconds": 45, "description": "Elbow under your shoulder, hips high, body in one line." }, { "purpose": "work", "name": "Side plank (R)", "seconds": 45, "description": "Elbow under your shoulder, hips high, body in one line." }, { "purpose": "recovery", "seconds": 30 }] }], "cooldown": { "name": "Stretch", "seconds": 180, "description": "Calves, hip flexors and glutes, 30 seconds each side." } }\`
@@ -1074,8 +1074,8 @@ function writeCommonTools(
   options?: {
     initialCorrectionRunIds?: string[];
     initialRunNoteRunIds?: string[];
-    /** Days that can keep unchanged steps by distance away from a track or course: see `hasUnmeasuredSteps`. */
-    preservedUnmeasured?: Record<string, { place: string; structure: CoachStructure }>;
+    /** Days that can keep unchanged steps from before today's rules: see `hasUnmeasuredSteps` and `lacksBeltSpeed`. */
+    preservedRuns?: Record<string, PreservedRun>;
     /** Days that already had a removed course and may keep it untouched. */
     preservedCourses?: Record<string, string>;
     expectedPlanDays?: number;
@@ -1111,7 +1111,7 @@ function writeCommonTools(
         requireReviewMarkdown,
         initialCorrectionRunIds,
         initialRunNoteRunIds,
-        preservedUnmeasured: options?.preservedUnmeasured ?? {},
+        preservedRuns: options?.preservedRuns ?? {},
         preservedCourses: options?.preservedCourses ?? {},
         maxFollowUpQuestions: MAX_FOLLOW_UP_QUESTIONS,
         maxFollowUpQuestionLength: MAX_FOLLOW_UP_QUESTION_LENGTH,
@@ -1344,16 +1344,23 @@ type KnownCourse = MeasuredCourse | (WorkoutCourse & { notes?: undefined; remove
 const hasActiveCourses = (courses: KnownCourse[]): boolean =>
   courses.some((course) => !('removed' in course));
 
+/** A run as the coach's schedule files had it, to tell whether it was left alone. */
+interface PreservedRun {
+  place: string;
+  pace: string;
+  structure: CoachStructure | null;
+}
+
 function buildPreservedValidation(
   workouts: Iterable<PlannedWorkout>,
   units: UnitPreference,
   courses: KnownCourse[]
 ): {
-  preservedUnmeasured: Record<string, { place: string; structure: CoachStructure }>;
+  preservedRuns: Record<string, PreservedRun>;
   preservedCourses: Record<string, string>;
 } {
   const removedIds = new Set(courses.filter((c) => 'removed' in c).map((c) => c.id));
-  const preservedUnmeasured: Record<string, { place: string; structure: CoachStructure }> = {};
+  const preservedRuns: Record<string, PreservedRun> = {};
   const preservedCourses: Record<string, string> = {};
   const keyed = [...workouts].flatMap((day) => [
     { key: day.date, workout: day },
@@ -1363,14 +1370,15 @@ function buildPreservedValidation(
     if (workout.course && removedIds.has(workout.course.id)) {
       preservedCourses[key] = workout.course.id;
     }
-    if (workout.structure && hasUnmeasuredSteps(workout)) {
-      preservedUnmeasured[key] = {
+    if (hasUnmeasuredSteps(workout) || lacksBeltSpeed(workout)) {
+      preservedRuns[key] = {
         place: `${Boolean(workout.treadmill)}|${Boolean(workout.track)}|${workout.course?.id ?? ''}`,
-        structure: toCoachStructure(workout.structure, units, workout),
+        pace: workout.targetPaceDescription ?? '',
+        structure: workout.structure ? toCoachStructure(workout.structure, units, workout) : null,
       };
     }
   }
-  return { preservedUnmeasured, preservedCourses };
+  return { preservedRuns, preservedCourses };
 }
 
 function collectCourses(
@@ -1432,6 +1440,13 @@ const hasUnmeasuredSteps = (workout: PlannedWorkout): boolean =>
   flattenStructure(workout.structure!, { withOptional: true }).some(
     (step) => step.distanceMeters && !allowsStepMeters(workout, step.distanceMeters, step.kind)
   );
+
+/** Planned on a treadmill by the athlete, or before the coach had to say what to set the belt to in every step, or the text of a steady run. */
+const lacksBeltSpeed = (workout: PlannedWorkout): boolean =>
+  Boolean(workout.treadmill) &&
+  (workout.structure
+    ? flattenStructure(workout.structure, { withOptional: true }).some((step) => !step.minSpeedMps)
+    : !/\d\s*(mph|km\/h|kph)/i.test(workout.targetPaceDescription ?? ''));
 
 /** A run's steps and place, as they are in the coach's schedule files. */
 const runFields = (

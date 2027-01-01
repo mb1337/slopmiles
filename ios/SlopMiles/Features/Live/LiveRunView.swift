@@ -67,6 +67,9 @@ struct LiveRunView: View {
             if engine.goesByBelt, let planned = engine.step.targetSpeed, let speed = beltSpeed, abs(speed - planned) > 0.02 {
                 Text("Plan \(RunFormat.speed(planned, units: engine.units))").bodyFont(17, weight: .medium).foregroundStyle(.orange)
             }
+            if engine.step.targetSpeed == nil, engine.step.target.inclinePercent == nil, let cue = engine.cue {
+                Text(cue).displayFont(22, weight: .semibold).lineLimit(2).minimumScaleFactor(0.6)
+            }
         } else if let cue = engine.isTreadmill || engine.step.kind == .work ? engine.cue : nil {
             Text(cue).displayFont(28, weight: .semibold).lineLimit(3).minimumScaleFactor(0.6)
         }
@@ -100,7 +103,7 @@ struct LiveRunView: View {
                     result(String(localized: "Last \(RunFormat.splitName(last.meters, units: engine.units))"), RunFormat.split(last, of: engine.step), (last.seconds, last.target))
                 }
             } else if engine.step.kind == .recovery, let last = engine.lastRep {
-                result(RunFormat.name(of: last.step), RunFormat.result(last.seconds, of: last.step), last.versusTarget)
+                result(RunFormat.name(of: last.step), RunFormat.result(last, of: engine), last.versusTarget)
             }
         }
     }
@@ -189,7 +192,7 @@ struct LiveRunView: View {
         LiveControl(title: title, image: image, color: color, action: action, step: engine.index)
     }
 
-    /// For when the belt isn't at the planned speed, so distance still adds up. Holding one repeats it.
+    /// For when the belt isn't at the planned speed, or none is planned, so distance still adds up. Holding one repeats it.
     private var beltButtons: some View {
         HStack(spacing: 10) {
             beltButton("Slower", image: "minus", by: -0.1)
@@ -208,18 +211,14 @@ struct LiveRunView: View {
 
     /// Sent once the tapping stops.
     private func changeBelt(by change: Double) {
-        let unit = UnitFormatter(units: engine.units).speedUnitMps
-        guard let speed = beltSpeed else { return }
-        // The same range as the watch's crown.
-        let range = engine.units == .mi ? 1.0...20 : 1.5...32
-        let shown = min(max(((speed / unit + change) * 10).rounded() / 10, range.lowerBound), range.upperBound)
-        draftSpeed = shown * unit
+        guard let speed = beltSpeed.map({ UnitFormatter(units: engine.units).belt($0, changedBy: change) }) else { return }
+        draftSpeed = speed
         let step = engine.index
         beltTask?.cancel()
         beltTask = Task {
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled else { return }
-            await live.send(.setBeltSpeed(shown * unit), step: step)
+            await live.send(.setBeltSpeed(speed), step: step)
             if !Task.isCancelled { draftSpeed = nil }
         }
     }
@@ -320,7 +319,7 @@ private struct LiveRepRows: View {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(RunFormat.name(of: rep.step)).bodyFont(17).foregroundStyle(.secondary)
                     Spacer(minLength: 8)
-                    Text(RunFormat.result(rep.seconds, of: rep.step)).displayFont(22, weight: .semibold)
+                    Text(RunFormat.result(rep, of: engine)).displayFont(22, weight: .semibold)
                     if let verdict { Text(verdict.text).displayFont(17, weight: .medium).foregroundStyle(verdict.verdict.tint) }
                 }
             }

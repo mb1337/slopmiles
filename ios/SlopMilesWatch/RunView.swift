@@ -57,9 +57,7 @@ struct StepView: View {
     @ViewBuilder
     private func stepBody(for engine: RunEngine) -> some View {
         if engine.isTreadmill {
-            if let next = engine.beltChange { BeltChangeView(next: next) }
-            else if engine.hasBeltTarget { TreadmillView() }
-            else if engine.step.kind == .warmup { WarmupView() } else { EasyView() }
+            if let next = engine.beltChange { BeltChangeView(next: next) } else { TreadmillView() }
         } else {
             switch engine.step.kind {
             case .recovery: RestView()
@@ -132,7 +130,9 @@ struct NextStepView: View {
     /// On the treadmill only what to set the belt to, or it wouldn't fit on a line.
     private var next: RunStep? {
         guard var next = engine.nextStep else { return nil }
-        if engine.isTreadmill, next.targetSpeed != nil {
+        if engine.goesByBelt {
+            // Also where the plan doesn't say and the athlete does.
+            if next.targetSpeed == nil { (next.target.minSpeedMps, next.target.maxSpeedMps) = (engine.beltSpeed(for: next), engine.beltSpeed(for: next)) }
             next.target.minHeartrate = nil
             next.target.maxHeartrate = nil
         }
@@ -308,8 +308,9 @@ struct OfferView: View {
     }
 }
 
-/// How a rep went: its time against the target.
+/// How a rep went: its time against the target, or its average pace when it went by time.
 struct RepTime: View {
+    @Environment(RunSession.self) private var run
     var label: String?
     var result: RunStepResult
 
@@ -320,14 +321,14 @@ struct RepTime: View {
         let verdict = RunFormat.verdict((result.seconds, total))
         ResultRow(
             label: label ?? RunFormat.name(of: result.step),
-            value: RunFormat.result(result.seconds, of: result.step),
+            value: RunFormat.result(result, of: run.engine),
             note: result.isCutShort ? String(localized: "Cut short") : verdict?.text,
             noteColor: verdict?.verdict.color ?? .secondary
         )
     }
 }
 
-/// A rep's time with its heart rate.
+/// A rep's time or pace with its heart rate.
 struct RepResultView: View {
     var result: RunStepResult
 

@@ -21,6 +21,8 @@ nonisolated struct StartCommand: Codable, Sendable {
     /// `WatchPlan.id`
     var plan: String
     var action: Action
+    /// With `.start`, the speeds the iPhone showed for the `belts` of `StartAnswer.Readiness`, by row.
+    var belts: [String: Double]?
 
     func encoded() throws -> Data { try DeviceMessage.encode(self) }
     init?(encoded data: Data) {
@@ -28,7 +30,19 @@ nonisolated struct StartCommand: Codable, Sendable {
         self = command
     }
 
-    init(plan: String, action: Action) { (self.plan, self.action) = (plan, action) }
+    init(plan: String, action: Action, belts: [String: Double]? = nil) { (self.plan, self.action, self.belts) = (plan, action, belts) }
+}
+
+/// A step that doesn't say what to set the belt to, which the athlete has to before the run starts.
+nonisolated struct BeltChoice: Codable, Sendable, Equatable, Identifiable {
+    /// `RunStep.row`
+    var row: String
+    /// "Warm up · 10 min"
+    var name: String
+    /// In meters per second: what was chosen, or until then what it was last time.
+    var speed: Double
+
+    var id: String { row }
 }
 
 /// Where the watch is with the workout the iPhone asked about.
@@ -48,6 +62,8 @@ nonisolated enum StartAnswer: Codable, Sendable {
         var takesShoe: Bool?
         /// The one picked on either device.
         var shoe: WatchShoe?
+        /// Nil when the plan gives every speed, off a treadmill, and from a watch app that doesn't ask.
+        var belts: [BeltChoice]?
     }
 
     /// Setting up, or waiting for the athlete to allow Health access.

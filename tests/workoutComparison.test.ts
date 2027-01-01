@@ -658,7 +658,23 @@ describe('structure in the coach files', () => {
       assert.match(validate(), /"incline" must be a percentage/);
       work.incline = 1;
       save();
+      assert.match(validate(), /structure\.warmup needs the belt "speed" in mph on a treadmill run/);
+      const { warmup, blocks, cooldown } = day.structure;
+      for (const step of [warmup, ...blocks.flatMap((block: any) => block.steps), cooldown]) {
+        if (step) step.speed ??= '5.5';
+      }
+      save();
       assert.doesNotMatch(validate(), /treadmill run|must be 0/);
+      const steps = day.structure;
+      delete day.structure;
+      day.targetPaceDescription = 'Conversational';
+      save();
+      assert.match(validate(), /needs the belt speed in targetPaceDescription/);
+      day.targetPaceDescription = '6.4 mph at 1%, conversational';
+      save();
+      assert.doesNotMatch(validate(), /treadmill run/);
+      day.structure = steps;
+      save();
       const [change] = ws.readChanges().workouts;
       assert.equal(change.patch.treadmill, true);
       const step = change.patch.structure?.blocks[0].steps[0];

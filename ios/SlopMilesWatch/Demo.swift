@@ -97,6 +97,7 @@ enum Demo {
         case "offer": run.show(at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (297, 4.1), (180, 1.5), (298, 4.1), (60, 1)], heart: 129))
         case "marathon": run.show(at(marathon, [(1200, 2.9), (1250, 3.5)], heart: 158))
         case "fartlek": run.show(at(fartlek, [(600, 2.9), (20, 4.5)], heart: 166))
+        case "fartlekrest": run.show(at(fartlek, [(600, 2.9), (60, 4.35), (60, 2.4), (60, 4.5), (20, 2.4)], heart: 158))
         case "treadmill": run.show(at(treadmill, [(700, 3)], heart: 162))
         case "belt": run.show(at(treadmill, [(832, 3)], heart: 169))
         case "cooldown": run.show(at(intervals, [(1100, 2.9), (290, 4.1), (180, 1.5), (297, 4.1), (180, 1.5), (298, 4.1), (300, 2.4)], heart: 136))
@@ -110,6 +111,13 @@ enum Demo {
             run.show(engine, phase: .summary, isSaved: false)
         case "stopped": run.show(at(nil, [(1934, 2.9)], heart: 141), hasStopped: true)
         case "belteasy": run.show(at(nil, [(1934, 2.9)], heart: 141, isTreadmill: true))
+        case "beltstart": run.showReady(nil, heartRate: 92, on: .treadmill)
+        case "beltsteps", "beltsset":
+            // None of the steps says what to set the belt to.
+            var plan = treadmill
+            plan.structure?.changeSteps { ($0.minSpeedMps, $0.maxSpeedMps) = (nil, nil) }
+            run.showReady(plan, heartRate: 92)
+            if name == "beltsset" { while run.beltToSet != nil { run.confirmBelt() } }
         case "strengthstart": run.showReady(nil, strength: strength, heartRate: 78)
         case "strengthwarmup": run.show(at(strength, 200))
         case "strengthready": run.show(at(strength, 312))
@@ -140,9 +148,12 @@ enum Demo {
         case "saved": Task { await printSavedRun() }
         case "auto":
             // A whole recording without a finger on the watch: `-demo auto -seconds 40`, on the
-            // road, or with `-treadmill YES` or `-track YES`.
+            // road, or with `-treadmill YES`, `-track YES` or `-easybelt YES`.
             Task {
                 let isTreadmill = UserDefaults.standard.bool(forKey: "treadmill")
+                // Easy Treadmill, with the belt set before the start and changed halfway.
+                let isEasy = UserDefaults.standard.bool(forKey: "easybelt")
+                let seconds = max(10, UserDefaults.standard.integer(forKey: "seconds"))
                 var plan = isTreadmill ? treadmill : live
                 plan.date = today
                 // `-adhoc YES` as one of the athlete's own, with as many steps as one can have, to see that Health keeps them.
@@ -153,19 +164,27 @@ enum Demo {
                     ))
                     if case .run(let own) = template.watchPlan(date: today) { plan = own }
                 }
-                await run.prepare(plan: plan, units: .mi)
+                if isEasy { await run.prepare(plan: nil, units: .mi, on: .treadmill) } else { await run.prepare(plan: plan, units: .mi) }
                 run.wear(shoes[0])
                 try? await Task.sleep(for: .seconds(10))
+                if isEasy {
+                    await run.start()
+                    print("SAVED waits for the belt", run.phase == .ready)
+                    run.setBeltSpeed(3)
+                    await run.pressActionButton()
+                }
                 print("SAVED ready", run.phase, run.readyHeartRate ?? 0, LocationFeed.shared.isReady, run.upcoming?.surface as Any)
                 await run.pressActionButton()
-                for _ in 0..<max(10, UserDefaults.standard.integer(forKey: "seconds")) {
+                for second in 0..<seconds {
                     try? await Task.sleep(for: .seconds(1))
+                    if isEasy, second == seconds / 2 { run.setBeltSpeed(4) }
                     if run.engine.isWarmupOver { run.pressSplit() }
                 }
                 for result in run.engine.results {
                     print("SAVED engine", result.step.kind, result.start.seconds, result.end.seconds, result.meters, result.splits.map(\.seconds))
                 }
                 await run.end()
+                print("SAVED total", run.engine.now.seconds, run.engine.now.meters)
                 print("SAVED on track", run.engine.isOnTrack)
                 print("SAVED ok", run.isSaved, run.error ?? "")
                 await printSavedRun()

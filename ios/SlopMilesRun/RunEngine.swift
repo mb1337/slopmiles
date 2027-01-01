@@ -101,7 +101,7 @@ nonisolated struct RunEngine: Codable, Sendable {
     let plan: RunPlan?
     let units: UnitPreference
     let isTreadmill: Bool
-    /// Distance comes from the belt's speed, which every step has, instead of the watch's guess.
+    /// Distance comes from the belt's speed instead of the watch's guess.
     let goesByBelt: Bool
 
     private(set) var steps: [RunStep]
@@ -149,7 +149,8 @@ nonisolated struct RunEngine: Codable, Sendable {
         isTreadmill: Bool? = nil,
         track: (track: Track, lane: Int)? = nil,
         course: Course? = nil,
-        nearLine: Int? = nil
+        nearLine: Int? = nil,
+        beltSpeeds: [String: Double] = [:]
     ) {
         self.plan = plan
         self.units = units
@@ -160,7 +161,8 @@ nonisolated struct RunEngine: Codable, Sendable {
         steps[0] = Self.withSplits(steps[0], at: lines?.course, from: nearLine)
         self.steps = steps
         self.lines = lines
-        goesByBelt = self.isTreadmill && steps.allSatisfy { $0.targetSpeed != nil }
+        goesByBelt = self.isTreadmill
+        self.beltSpeeds = beltSpeeds
         self.nearLine = nearLine
         if let nearLine, steps[0].kind == .work, lines != nil { anchor = Anchor(meters: 0, line: nearLine) }
     }
@@ -252,16 +254,33 @@ nonisolated struct RunEngine: Codable, Sendable {
 
     /// What the belt is set to now, by the plan or by hand.
     var beltSpeed: Double? { beltSpeed(for: step) }
-    func beltSpeed(for step: RunStep) -> Double? { beltSpeeds[step.row] ?? step.targetSpeed }
+    /// Whatever has neither, such as running on after the plan, leaves the belt as it was.
+    func beltSpeed(for step: RunStep) -> Double? {
+        guard goesByBelt else { return beltSpeeds[step.row] ?? step.targetSpeed }
+        let place = steps[index...].firstIndex { $0.row == step.row } ?? index
+        return steps[...place].reversed().lazy.compactMap { beltSpeeds[$0.row] ?? $0.targetSpeed }.first
+            ?? Self.defaultBelt(for: step.kind, units: units)
+    }
+
+    /// In meters per second.
+    static let beltRange = 0.3...9.0
+
+    /// 6 mph or 10 km/h, and 4 mph or 6.5 km/h for a rest, to change before the run.
+    static func defaultBelt(for kind: RunStep.Kind, units: UnitPreference) -> Double {
+        (kind == .recovery ? units == .mi ? 4 : 6.5 : units == .mi ? 6 : 10) * UnitFormatter(units: units).speedUnitMps
+    }
+
+    /// The steps of a treadmill run that don't say what to set the belt to, each once. The athlete does before it starts.
+    static func stepsWithoutBelt(_ plan: RunPlan?, units: UnitPreference) -> [RunStep] {
+        var rows: Set<String> = []
+        return RunStep.steps(for: plan, units: units).filter { $0.targetSpeed == nil && rows.insert($0.row).inserted }
+    }
 
     /// How the step should feel. The plan's own wording is about the hard part (or the whole of a steady
     /// run), so it's never shown for a warm-up, rest or cooldown, where it would give the wrong speed.
     var cue: String? {
         step.target.cue ?? (step.kind == .work || step.kind == .steady ? plan?.paceCue : nil)
     }
-
-    /// There's something to set the belt to, or at least how the step should feel.
-    var hasBeltTarget: Bool { beltSpeed != nil || step.target.inclinePercent != nil || cue != nil }
 
     var canUndoSkip: Bool { !beforeSkip.isEmpty || mirroredCanUndoSkip == true }
 
@@ -826,9 +845,9 @@ nonisolated struct RunEngine: Codable, Sendable {
         }
     }
 
-    /// Sets the belt by hand, for this step and its repeats, when it isn't at the planned speed.
+    /// Sets the belt by hand, for this step and its repeats, when it isn't at the planned speed or there is none.
     mutating func setBeltSpeed(_ speed: Double) {
-        guard goesByBelt, (0.3...9).contains(speed) else { return }
+        guard goesByBelt, Self.beltRange.contains(speed) else { return }
         beltSpeeds[step.row] = speed
     }
 

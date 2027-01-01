@@ -42,10 +42,11 @@ struct ReadyView: View {
             // Beside each other, since the smallest watch has no line to spare.
             HStack(spacing: 8) {
                 HeartRate(value: run.readyHeartRate, size: 42)
+                if !run.belts.isEmpty { BeltLink() }
                 Group {
                     if needsGPS, !location.isDenied {
                         GPSStatus()
-                    } else if run.readyHeartRate == nil {
+                    } else if run.readyHeartRate == nil, run.belts.isEmpty {
                         Text("Finding…").font(.footnote).foregroundStyle(.secondary)
                     }
                 }

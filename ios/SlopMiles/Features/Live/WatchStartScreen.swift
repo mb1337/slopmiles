@@ -29,6 +29,7 @@ struct WatchStartButton: View {
 /// and neither heart rate nor GPS has to be found first.
 struct WatchStartScreen: View {
     @Environment(\.verticalSizeClass) private var height
+    @Environment(\.units) private var units
     /// Nil without a server, where there are no shoes.
     @Environment(AppSession.self) private var session: AppSession?
     private var starter: WatchStarter { .shared }
@@ -43,15 +44,42 @@ struct WatchStartScreen: View {
                     // Sideways there's only room for the shoes beside the heart rate.
                     HStack(spacing: 24) {
                         main(isLost: isLost).frame(maxWidth: .infinity, alignment: .leading)
-                        if height == .compact { shoes(isLost: isLost).frame(maxWidth: .infinity) }
+                        if height == .compact {
+                            VStack(spacing: 12) {
+                                belts(isLost: isLost)
+                                shoes(isLost: isLost)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
                     }
                     Spacer(minLength: 12)
-                    if height != .compact { shoes(isLost: isLost).padding(.bottom, 16) }
+                    if height != .compact {
+                        belts(isLost: isLost).padding(.bottom, 16)
+                        shoes(isLost: isLost).padding(.bottom, 16)
+                    }
                     button(isLost: isLost)
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 16)
             }
+        }
+    }
+
+    /// What to set the belt to where the plan doesn't say. Start goes with these.
+    @ViewBuilder
+    private func belts(isLost: Bool) -> some View {
+        if starter.phase == .ready, !starter.belts.isEmpty {
+            let rows = VStack(spacing: 8) { ForEach(starter.belts) { BeltRow(belt: $0, units: units) } }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Belt Speed").bodyFont(15, weight: .medium).foregroundStyle(.secondary)
+                // A workout can have more steps than there's room for.
+                ViewThatFits(in: .vertical) {
+                    rows
+                    ScrollView { rows }
+                }
+            }
+            .disabled(starter.isStarting || isLost)
+            .opacity(isLost ? 0.5 : 1)
         }
     }
 
@@ -182,5 +210,44 @@ struct WatchStartScreen: View {
         case .outdated: String(localized: "SlopMiles on your watch needs an update. You can still start this workout on the watch.")
         case .watch(let reason): reason
         }
+    }
+}
+
+/// "Warm up · 10 min", with its speed between − and +. Holding one repeats it.
+private struct BeltRow: View {
+    var belt: BeltChoice
+    var units: UnitFormatter
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(belt.name).bodyFont(17).lineLimit(2).minimumScaleFactor(0.8)
+            Spacer(minLength: 4)
+            button("Slower", image: "minus", by: -0.1)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(RunFormat.speed(belt.speed, units: units.units)).displayFont(24, weight: .semibold).monospacedDigit()
+                Text(units.units == .mi ? "mph" : "km/h").bodyFont(13).foregroundStyle(.secondary)
+            }
+            .fixedSize()
+            .frame(minWidth: 84)
+            button("Faster", image: "plus", by: 0.1)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(belt.name)
+    }
+
+    private func button(_ title: LocalizedStringKey, image: String, by change: Double) -> some View {
+        Button { WatchStarter.shared.setBelt(belt, to: units.belt(belt.speed, changedBy: change)) } label: {
+            Label(title, systemImage: image).labelStyle(.iconOnly).font(.body.weight(.bold)).frame(width: 48, height: 44)
+        }
+        .buttonStyle(LiveControlStyle())
+        .buttonRepeatBehavior(.enabled)
+    }
+}
+
+extension UnitFormatter {
+    /// A belt's speed in meters per second, changed in mph or km/h within the same range as the watch's crown.
+    func belt(_ speed: Double, changedBy change: Double) -> Double {
+        let range = units == .mi ? 1.0...20 : 1.5...32
+        return min(max(((speed / speedUnitMps + change) * 10).rounded() / 10, range.lowerBound), range.upperBound) * speedUnitMps
     }
 }

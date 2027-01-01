@@ -63,6 +63,10 @@ final class RunSession: NSObject {
     private(set) var upcoming: Upcoming?
     /// What the sensor reads while the run is ready. Nil until it has found a pulse.
     private(set) var readyHeartRate: Double?
+    /// What the plan doesn't say to set the belt to. The athlete goes through these before the run can start.
+    private(set) var belts: [BeltChoice] = []
+    private var beltIndex = 0
+    @ObservationIgnored private var beltKinds: [String: RunStep.Kind] = [:]
     private(set) var engine = RunEngine(plan: nil, units: .mi)
     /// The strength workout going on. Nil during a run, which is in `engine`.
     private(set) var strength: StrengthEngine?
@@ -71,6 +75,8 @@ final class RunSession: NSObject {
     /// The run that's ready waits for the athlete to pick a shoe or skip it.
     var needsShoe: Bool { phase == .ready && asksForShoe && !PhoneLink.shared.shoes.isEmpty }
     private var asksForShoe = false
+    /// The one to set now. The run can't start before there are none left.
+    var beltToSet: BeltChoice? { phase == .ready && belts.indices.contains(beltIndex) ? belts[beltIndex] : nil }
     private(set) var isPaused = false
     /// The run was saved to Health. False on the summary when that failed.
     private(set) var isSaved = false
@@ -173,6 +179,13 @@ final class RunSession: NSObject {
         case .start where phase == .ready && upcoming?.planID == command.plan:
             // The iPhone shows the shoes beside its Start button, so pressing that skips them.
             if needsShoe { wear(nil) }
+            // And the belt's speeds, which come along.
+            if let speeds = command.belts {
+                for index in belts.indices {
+                    if let speed = speeds[belts[index].row], RunEngine.beltRange.contains(speed) { belts[index].speed = speed }
+                }
+                while beltToSet != nil { confirmBelt() }
+            }
             await start()
             if phase == .idle, let error { return .failed(error) }
         case .cancel where phase == .ready && (isGuess || upcoming?.planID == command.plan): cancel()
@@ -201,7 +214,8 @@ final class RunSession: NSObject {
             isRouteOff: needsGPS && isRouteOff,
             place: upcoming?.place,
             takesShoe: upcoming?.strength == nil,
-            shoe: shoe
+            shoe: shoe,
+            belts: belts.isEmpty ? nil : belts
         )
     }
 
@@ -224,6 +238,7 @@ final class RunSession: NSObject {
             self.session = session
             self.upcoming = upcoming
             session.prepare()
+            askForBelts(of: upcoming)
             if isIndoor { LocationFeed.shared.stop() } else { LocationFeed.shared.start(inBackground: true) }
             readyTasks = [Task { [weak self] in await self?.followReadyHeartRate() }, Task { [weak self] in
                 // Forgotten, or a press by accident: the sensors would drain the battery.
@@ -263,6 +278,7 @@ final class RunSession: NSObject {
         readyTasks.forEach { $0.cancel() }
         readyTasks = []
         readyHeartRate = nil
+        (belts, beltIndex) = ([], 0)
         upcoming = nil
         isGuess = false
     }
@@ -298,9 +314,9 @@ final class RunSession: NSObject {
 
     /// Starts the run that's ready, at this moment. Not before the athlete has said which shoe it's in.
     func start() async {
-        guard phase == .ready, !needsShoe, let session, let upcoming else { return }
+        guard phase == .ready, !needsShoe, beltToSet == nil, let session, let upcoming else { return }
         let start = Date.now
-        let (plan, units, surface) = (upcoming.plan, upcoming.units, upcoming.surface)
+        let (plan, units, surface, beltSpeeds) = (upcoming.plan, upcoming.units, upcoming.surface, Dictionary(uniqueKeysWithValues: belts.map { ($0.row, $0.speed) }))
         looksForTrack = upcoming.strength == nil && upcoming.looksForTrack
         phase = .starting
         endReady()
@@ -315,7 +331,7 @@ final class RunSession: NSObject {
             let isTreadmill = surface == .treadmill
             let watcher = track.map { LineWatcher(track: $0.track) } ?? course.map { LineWatcher(course: $0) }
             let nearLine = LocationFeed.shared.recent.flatMap { watcher?.line(at: $0.point) }
-            engine = RunEngine(plan: plan, units: units, isTreadmill: isTreadmill, track: track, course: course, nearLine: nearLine)
+            engine = RunEngine(plan: plan, units: units, isTreadmill: isTreadmill, track: track, course: course, nearLine: nearLine, beltSpeeds: beltSpeeds)
             self.watcher = watcher
             strength = upcoming.strength.map { StrengthEngine(plan: $0) }
 
@@ -466,9 +482,18 @@ final class RunSession: NSObject {
             looksForTrack = journal.looksForTrack ?? false
             shoe = journal.shoe
         } else {
-            engine = RunEngine(plan: nil, units: PhoneLink.shared.units, isTreadmill: session.workoutConfiguration.locationType == .indoor)
-            strength = session.workoutConfiguration.activityType == .running ? nil : StrengthEngine(plan: nil)
+            let isRun = session.workoutConfiguration.activityType == .running
+            engine = RunEngine(
+                plan: nil, units: PhoneLink.shared.units, isTreadmill: isRun && session.workoutConfiguration.locationType == .indoor,
+                beltSpeeds: ["steady": Self.lastBelt(for: .steady, units: PhoneLink.shared.units)]
+            )
+            strength = isRun ? nil : StrengthEngine(plan: nil)
             clock = RunClock(start: session.startDate ?? .now)
+            if engine.goesByBelt {
+                // Health already has the distance until now.
+                _ = engine.tick(at: seconds)
+                savedBelt = engine.now
+            }
         }
         if session.state == .stopped || session.state == .ended {
             // The athlete had ended it, or another app stopped it, and saving was cut off.
@@ -627,6 +652,8 @@ final class RunSession: NSObject {
             await prepareNext()
         } else if needsShoe {
             Haptics.playNothingToDo()
+        } else if beltToSet != nil {
+            confirmBelt()
         } else if phase == .ready {
             await start()
         } else {
@@ -685,9 +712,44 @@ final class RunSession: NSObject {
         save(flushBeltNow: false)
     }
 
+    /// What the athlete last set the belt to for such a step, in meters per second.
+    private static func lastBelt(for kind: RunStep.Kind, units: UnitPreference) -> Double {
+        UserDefaults.standard.object(forKey: "belt.\(kind.rawValue)") as? Double ?? RunEngine.defaultBelt(for: kind, units: units)
+    }
+
+    private static func keepBelt(_ speed: Double, for kind: RunStep.Kind) { UserDefaults.standard.set(speed, forKey: "belt.\(kind.rawValue)") }
+
+    private func askForBelts(of upcoming: Upcoming) {
+        beltIndex = 0
+        guard upcoming.strength == nil, upcoming.surface == .treadmill else { return belts = [] }
+        let steps = RunEngine.stepsWithoutBelt(upcoming.plan, units: upcoming.units)
+        beltKinds = Dictionary(uniqueKeysWithValues: steps.map { ($0.row, $0.kind) })
+        belts = steps.map {
+            BeltChoice(row: $0.row, name: RunFormat.beltName(of: $0, units: upcoming.units), speed: Self.lastBelt(for: $0.kind, units: upcoming.units))
+        }
+    }
+
+    /// The speed on the screen is right. On to the next one, or to Start.
+    func confirmBelt() {
+        guard let belt = beltToSet else { return }
+        if let kind = beltKinds[belt.row] { Self.keepBelt(belt.speed, for: kind) }
+        beltIndex += 1
+    }
+
+    /// Goes through them again.
+    func changeBelts() {
+        if phase == .ready { beltIndex = 0 }
+    }
+
+    /// By the crown or on the iPhone, before the run or during it.
     func setBeltSpeed(_ speed: Double) {
+        if beltToSet != nil {
+            belts[beltIndex].speed = speed
+            return
+        }
         guard phase == .running, !hasStopped else { return }
         engine.setBeltSpeed(speed)
+        if engine.goesByBelt, engine.step.targetSpeed == nil, let speed = engine.beltSpeed { Self.keepBelt(speed, for: engine.step.kind) }
         // Crown turns produce rapid changes: mirror immediately (throttled in PhoneMirror) and
         // debounce the journal disk write so scrolling stays smooth.
         showOnPhone(hasChanged: true)
@@ -963,8 +1025,10 @@ final class RunSession: NSObject {
 
     #if DEBUG
     /// Shows a workout that's ready to start, for screenshots.
-    func showReady(_ plan: RunPlan?, strength: StrengthPlan? = nil, heartRate: Double?, asksForShoe: Bool = false) {
-        upcoming = Upcoming(plan: plan, strength: strength, units: .mi)
+    func showReady(_ plan: RunPlan?, strength: StrengthPlan? = nil, heartRate: Double?, asksForShoe: Bool = false, on surface: Surface? = nil) {
+        let upcoming = Upcoming(plan: plan, strength: strength, units: .mi, chosen: surface)
+        self.upcoming = upcoming
+        askForBelts(of: upcoming)
         readyHeartRate = heartRate
         self.asksForShoe = asksForShoe
         phase = .ready

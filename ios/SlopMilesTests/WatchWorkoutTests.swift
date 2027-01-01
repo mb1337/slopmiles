@@ -737,6 +737,7 @@ struct WatchStarterTests {
         var answers: [StartAnswer?]
         var asked: [String] = []
         var shown: LiveWorkout?
+        var belts: [String: Double]?
 
         init(_ answers: [StartAnswer?]) { self.answers = answers }
 
@@ -746,6 +747,7 @@ struct WatchStarterTests {
                 // An older watch app takes everything for a button on the live screen.
                 #expect(try LiveCommand(encoded: command.encoded()) == nil)
                 self.asked.append(String(describing: command.action).prefix { $0 != "(" }.description)
+                self.belts = command.belts ?? self.belts
                 let answer = self.answers.count > 1 ? self.answers.removeFirst() : self.answers[0]
                 return try answer.flatMap { StartAnswer(encoded: try $0.encoded()) }
             }, showLive: { self.shown = $0 }, interval: .milliseconds(5), patience: .seconds(5))
@@ -786,6 +788,19 @@ struct WatchStarterTests {
         await starter.wear(shoe)
         #expect(watch.asked.contains("wear"))
         #expect(starter.readiness.shoe == shoe)
+        starter.close()
+    }
+
+    /// The watch doesn't start without them.
+    @Test func theBeltSpeedsOnTheIPhoneGoWithStart() async throws {
+        let belts = [BeltChoice(row: "warmup", name: "Warm up", speed: 2), BeltChoice(row: "0.0", name: "Run", speed: 3)]
+        let watch = Watch([.ready(.init(belts: belts))])
+        let starter = watch.starter()
+        starter.open(plan)
+        try await wait { starter.belts.count == 2 }
+        starter.setBelt(belts[1], to: 3.5)
+        await starter.start()
+        #expect(watch.belts == ["warmup": 2, "0.0": 3.5])
         starter.close()
     }
 

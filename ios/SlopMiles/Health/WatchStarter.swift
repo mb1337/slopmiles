@@ -35,6 +35,8 @@ final class WatchStarter {
     private(set) var isSendingShoe = false
     /// The watch didn't get it.
     private(set) var hasMissedShoe = false
+    /// The belt speeds changed here, by row. They go to the watch with Start.
+    private var beltSpeeds: [String: Double] = [:]
     private(set) var lastHeard = Date.distantPast
 
     @ObservationIgnored private var following: Task<Void, Never>?
@@ -91,7 +93,8 @@ final class WatchStarter {
         guard let plan, phase == .ready, !isStarting else { return }
         (isStarting, hasMissedStart) = (true, false)
         do {
-            let answer = try await send(StartCommand(plan: plan.id, action: .start))
+            let belts = Dictionary(belts.map { ($0.row, $0.speed) }) { $1 }
+            let answer = try await send(StartCommand(plan: plan.id, action: .start, belts: belts.isEmpty ? nil : belts))
             guard self.plan == plan else { return }
             take(answer)
         } catch {
@@ -100,6 +103,13 @@ final class WatchStarter {
         }
         isStarting = false
     }
+
+    /// What the plan doesn't say to set the belt to, with the speeds as they are on the screen.
+    var belts: [BeltChoice] {
+        (readiness.belts ?? []).map { BeltChoice(row: $0.row, name: $0.name, speed: beltSpeeds[$0.row] ?? $0.speed) }
+    }
+
+    func setBelt(_ belt: BeltChoice, to speed: Double) { beltSpeeds[belt.row] = speed }
 
     /// Tells the watch which shoe the run is in, or that it's none. Shown right away.
     func wear(_ shoe: WatchShoe?) async {
@@ -148,6 +158,7 @@ final class WatchStarter {
         (following, timeout, launch) = (nil, nil, nil)
         (phase, readiness, lastHeard) = (.opening, .init(), .distantPast)
         (isStarting, hasMissedStart, hasMissedShoe) = (false, false, false)
+        beltSpeeds = [:]
     }
 
     private func fail(_ failure: Failure) {

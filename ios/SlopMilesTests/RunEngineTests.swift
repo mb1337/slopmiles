@@ -594,6 +594,23 @@ struct RunEngineTests {
         #expect(steady.engine.isPlanDone)
         #expect(abs(steady.engine.now.meters - 90 * 6 * 1609.344 / 3600) < 0.1)
 
+        // Steps without a speed go by what the athlete sets before the run.
+        var easy = RunEngine(plan: nil, units: .mi, isTreadmill: true, beltSpeeds: ["steady": 3])
+        _ = easy.tick(at: 60)
+        easy.setBeltSpeed(2)
+        _ = easy.tick(at: 90)
+        #expect(abs(easy.now.meters - 240) < 0.01)
+        let silent = WorkoutStructure(warmup: WorkoutStep(durationSeconds: 60), blocks: [.init(repeat: 1, steps: [
+            WorkoutStep(durationSeconds: 60, minSpeedMps: 4, maxSpeedMps: 4, purpose: "work"),
+            WorkoutStep(durationSeconds: 60, purpose: "recovery"),
+        ])])
+        let own = plan(silent, treadmill: true)
+        #expect(RunEngine.stepsWithoutBelt(own, units: .mi).map(\.row) == ["warmup", "0.1"])
+        var asked = Runner(own)
+        asked.engine = RunEngine(plan: own, units: .mi, beltSpeeds: ["warmup": 2, "0.1": 1.5])
+        asked.run(180, at: 0)
+        #expect(abs(asked.engine.now.meters - 60 * (2 + 4 + 1.5)) < 0.01)
+
         // The plan's words are about the hard part, so they're not what to warm up or cool down at.
         let tempo = WorkoutStructure(
             warmup: WorkoutStep(durationSeconds: 60),
