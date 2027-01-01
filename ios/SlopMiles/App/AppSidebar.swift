@@ -59,35 +59,53 @@ struct SidebarStatus: View {
     @State private var error: ErrorMessage?
 
     var body: some View {
-        let showsSync = !session.isLocal || session.health.isEnabled
-        VStack(alignment: .leading, spacing: 4) {
-            if let race = session.upcomingRaces.first {
-                nextRace(race)
-                if showsSync { Hairline().padding(.horizontal, 12) }
-            }
-            if showsSync { sync }
+        // The sidebar measures this when it appears and not again as races and runs load, and centers what
+        // outgrows that, past the bottom edge. So it always takes the height of both rows.
+        ZStack(alignment: .bottom) {
+            rows(race: (name: " ", detail: " ", countdown: " "), showsSync: true)
+                .hidden()
+            rows(race: session.upcomingRaces.first.map(raceText), showsSync: !session.isLocal || session.health.isEnabled)
         }
         .padding(.horizontal, 8)
         .padding(.bottom, 20)
         .errorAlert($error)
     }
 
-    private func nextRace(_ race: RaceEvent) -> some View {
+    private typealias RaceText = (name: String, detail: String, countdown: String)
+
+    private func raceText(_ race: RaceEvent) -> RaceText {
         let days = DateFormatting.daysBetween(session.today, race.date) ?? 0
-        let detail = "\(DateFormatting.monthDay(race.date)) · \(race.goalTime?.nonEmpty ?? race.distance)"
-        return Button(action: onOpenRaces) {
+        return (
+            name: race.name,
+            detail: "\(DateFormatting.monthDay(race.date)) · \(race.goalTime?.nonEmpty ?? race.distance)",
+            countdown: days == 0 ? String(localized: "Today") : String(localized: "\(days)d")
+        )
+    }
+
+    private func rows(race: RaceText?, showsSync: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let race {
+                nextRace(race)
+                if showsSync { Hairline().padding(.horizontal, 12) }
+            }
+            if showsSync { sync }
+        }
+    }
+
+    private func nextRace(_ race: RaceText) -> some View {
+        Button(action: onOpenRaces) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     EyebrowText(String(localized: "Next Race"), color: theme.accent)
                     Spacer(minLength: 8)
-                    Text(days == 0 ? String(localized: "Today") : String(localized: "\(days)d"))
+                    Text(race.countdown)
                         .monoFont(11)
                         .foregroundStyle(theme.accent)
                 }
                 Text(race.name)
                     .displayFont(15)
                     .foregroundStyle(SlopTheme.ink)
-                Text(detail)
+                Text(race.detail)
                     .bodyFont(12)
                     .foregroundStyle(SlopTheme.secondary)
             }

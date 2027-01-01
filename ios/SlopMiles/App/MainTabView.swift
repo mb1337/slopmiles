@@ -62,7 +62,11 @@ struct MainTabView: View {
         .tabViewSidebarHeader { SidebarBrand() }
         // Follows the last tab, Settings, so its pages read as that row expanding.
         .tabViewSidebarFooter {
-            if selection == .settings { SidebarSettingsPages(page: $settingsPage) }
+            // Hidden, not left out, on other tabs: the sidebar doesn't make room for what shows up later.
+            SidebarSettingsPages(page: $settingsPage)
+                .opacity(selection == .settings ? 1 : 0)
+                .disabled(selection != .settings)
+                .accessibilityHidden(selection != .settings)
         }
         .tabViewSidebarBottomBar { SidebarStatus { selection = .races } }
         .showsLiveWorkout()
