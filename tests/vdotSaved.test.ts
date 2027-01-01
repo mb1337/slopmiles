@@ -421,5 +421,7 @@ describe('race insights and fitness health', () => {
       { todayIso: '2026-11-02', weekStartDow: 1 }
     );
     assert.deepEqual(health.decoupling, []);
+    // Clients fill in heart rate targets from it, so a guess must not pass for the athlete's own.
+    assert.equal(health.maxHeartRate, undefined);
   });
 });

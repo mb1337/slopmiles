@@ -1,5 +1,6 @@
 /** Saving the plans the athlete writes by hand. What a change means is in shared/planEditing.ts. */
 import { applyPlanDayChanges, isHandBuilt, type PlanDayChange } from '../../shared/planEditing.js';
+import type { AthleteZones } from '../../shared/targetZones.js';
 import {
   addDaysIso,
   buildTrainingWeeks,
@@ -20,6 +21,7 @@ import {
   saveWeeklyReport,
   withTransaction,
 } from '../db.js';
+import { getAthleteZones } from './fitness.js';
 import { syncMatchedRunsToReports } from './runSync.js';
 
 /**
@@ -46,10 +48,12 @@ export function changePlanDays(changes: readonly PlanDayChange[], newId: () => s
     const days = new Map(weeks.flatMap((week) => week.days.map((day) => [day.date, day] as const)));
     const planOfWeek = new Map(weeks.map((week) => [week.startDate, week.planReport?.id]));
 
+    let athlete: AthleteZones | undefined;
     const result = applyPlanDayChanges(changes, {
       planned: (date) => days.get(date)?.workout ?? null,
       courses: listCourses(),
       defaultTimes: getDefaultWorkoutTimes(),
+      athlete: () => (athlete ??= getAthleteZones()),
       newId,
     });
 

@@ -64,6 +64,7 @@ import type {
   WorkoutTemplate,
   WorkoutPart,
 } from '../shared/types.js';
+import { MAX_HEART_RATE_RANGE } from '../shared/types.js';
 import type { ModelChoice } from '../shared/aiModels.js';
 import type { VdotDraft } from '../shared/vdot.js';
 import { applyRunCorrections, stripRunCorrection } from '../shared/runCorrections.js';
@@ -1355,7 +1356,7 @@ export function getAthleteProfile(): AthleteProfile {
 }
 
 const ATHLETE_TEXT_LIMITS: Record<
-  Exclude<keyof AthleteProfile, 'runDaysPerWeek' | 'units' | 'strengthDaysPerWeek'>,
+  Exclude<keyof AthleteProfile, 'runDaysPerWeek' | 'units' | 'strengthDaysPerWeek' | 'maxHeartRate'>,
   number
 > = {
   name: 120,
@@ -1394,6 +1395,16 @@ export function sanitizeAthleteProfilePatch(raw: unknown): Partial<AthleteProfil
   const strength = input.strengthDaysPerWeek;
   if (typeof strength === 'number' && Number.isInteger(strength) && strength >= 0 && strength <= 7) {
     patch.strengthDaysPerWeek = strength;
+  }
+  const maxHeartRate = input.maxHeartRate;
+  if (
+    maxHeartRate === null ||
+    (typeof maxHeartRate === 'number' &&
+      Number.isInteger(maxHeartRate) &&
+      maxHeartRate >= MAX_HEART_RATE_RANGE.min &&
+      maxHeartRate <= MAX_HEART_RATE_RANGE.max)
+  ) {
+    patch.maxHeartRate = maxHeartRate;
   }
   return patch;
 }

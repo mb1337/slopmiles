@@ -420,7 +420,7 @@ struct WeekImportSheet: View {
                             }
                         }
                     }
-                    Text("Paces and heart rates are the sender's. Edit a workout after adding it to set your own.")
+                    Text("Zones, such as Easy or Z2, use your own VDOT and heart rate. Other paces and heart rates are the sender's.")
                         .bodyFont(13).foregroundStyle(SlopTheme.secondary)
                 }
                 .readableWidth(640)

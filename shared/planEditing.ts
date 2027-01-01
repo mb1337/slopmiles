@@ -4,6 +4,7 @@
  */
 import { toWorkoutCourse } from './courses.js';
 import { asSecondRun, canHaveSecondRun } from './doubles.js';
+import { resolveZones, type AthleteZones } from './targetZones.js';
 import { addDaysIso, getDayOfWeekName } from './trainingWeeks.js';
 import type {
   DefaultWorkoutTimes,
@@ -165,6 +166,8 @@ export interface PlanEditContext {
   planned(date: string): PlannedWorkout | null;
   courses: readonly MeasuredCourse[];
   defaultTimes: DefaultWorkoutTimes;
+  /** For the paces and heart rates of steps that have only a zone. */
+  athlete(): AthleteZones;
   newId(): string;
 }
 
@@ -211,7 +214,8 @@ export function applyPlanDayChanges(
       ? { ...workout, secondRun: asSecondRun(second, workout) }
       : withStrength(second, strengthOf(workout));
   };
-  const fromTemplate = (date: string, workout: WorkoutTemplate, edited: PlannedWorkout | null) => {
+  const fromTemplate = (date: string, template: WorkoutTemplate, edited: PlannedWorkout | null) => {
+    const workout = resolveZones(template, context.athlete);
     const course = workout.courseId
       ? context.courses.find(({ id, track }) => id === workout.courseId && !track)
       : undefined;
@@ -257,6 +261,9 @@ export function applyPlanDayChanges(
         }
       : run;
   };
+  /** A copy is planned anew, so its zones are what they are now. */
+  const renewed = <Workout extends { structure?: WorkoutStructure }>(workout: Workout): Workout =>
+    resolveZones(workout, context.athlete, { renew: true });
   const isDone = (workout: PlannedWorkout | null) =>
     Boolean(workout && workout.workoutType !== 'rest' && workout.completed);
 
@@ -311,17 +318,18 @@ export function applyPlanDayChanges(
         matchedStrength: _matchedStrength,
         athleteNotes: _notes,
         rationale: _rationale,
-        ...copy
+        ...copied
       } = planned;
+      const copy = renewed(copied);
       if (source.workoutType === 'strength') {
         const { strengthAddon: _addon, ...standalone } = copy;
         return onDay(date, { ...standalone, id: context.newId(), rationale: '' }, source);
       }
-      const copied = withStrength(
+      const run = withStrength(
         onDay(date, { ...copy, id: context.newId(), rationale: '' }, source),
         strengthOf(source)
       );
-      if (!secondRun) return copied;
+      if (!secondRun) return run;
       const {
         completed: _secondCompleted,
         completionSource: _secondSource,
@@ -331,7 +339,7 @@ export function applyPlanDayChanges(
         athleteNotes: _secondNotes,
         ...second
       } = secondRun;
-      return withSecondRun(copied, { ...second, id: context.newId(), rationale: '' });
+      return withSecondRun(run, { ...renewed(second), id: context.newId(), rationale: '' });
     }
 
     const kept = strengthOf(now);

@@ -133,7 +133,7 @@ struct WorkoutRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(workout.title).bodyFont(15, weight: .bold).foregroundStyle(SlopTheme.ink)
                     .multilineTextAlignment(.leading)
-                let facts = workout.facts(units: units, courseName: session?.courseName(of: workout))
+                let facts = session.resolved(workout).facts(units: units, courseName: session?.courseName(of: workout))
                 Text("\(Text(workout.workoutType.label).bold().foregroundStyle(workout.workoutType.hue.text)) \(facts.map { "· \($0)" }.joined(separator: " "))")
                     .bodyFont(12).foregroundStyle(SlopTheme.muted)
             }
@@ -157,6 +157,13 @@ extension AppSession {
     }
 
     func courseName(of workout: WorkoutTemplate) -> String? { course(of: workout)?.name }
+}
+
+extension AppSession? {
+    /// With what the athlete's zones are now.
+    func resolved(_ workout: WorkoutTemplate) -> WorkoutTemplate {
+        self.map { workout.resolved(for: $0.athleteZones) } ?? workout
+    }
 }
 
 /// One workout and its steps, and the button that starts it.
@@ -187,7 +194,7 @@ struct WorkoutDetailView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(workout.title).displayFont(26).accessibilityAddTraits(.isHeader)
-                        let facts = workout.facts(units: units, courseName: session?.courseName(of: workout))
+                        let facts = session.resolved(workout).facts(units: units, courseName: session?.courseName(of: workout))
                         Text("\(Text(workout.workoutType.label).bold().foregroundStyle(workout.workoutType.hue.text)) \(facts.map { "· \($0)" }.joined(separator: " "))")
                             .bodyFont(14).foregroundStyle(SlopTheme.muted)
                     }
@@ -255,13 +262,14 @@ struct WorkoutDetailView: View {
 /// The steps in the order they're done, and how to do each exercise.
 struct WorkoutSteps: View {
     var workout: WorkoutTemplate
+    @Environment(AppSession.self) private var session: AppSession?
     @Environment(\.units) private var units
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeading(title: String(localized: "Steps"))
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(workout.lines(units: units.units).enumerated()), id: \.offset) { index, line in
+                ForEach(Array(session.resolved(workout).lines(units: units.units).enumerated()), id: \.offset) { index, line in
                     if index > 0 { Hairline() }
                     Text(line).bodyFont(15).foregroundStyle(SlopTheme.body).padding(.vertical, 10)
                 }
@@ -297,7 +305,7 @@ struct StartWorkoutButton: View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
                 guard let workout = prepare.map({ $0() }) ?? workout else { return }
-                WatchStarter.shared.open(workout.watchPlan(
+                WatchStarter.shared.open(session.resolved(workout).watchPlan(
                     date: session?.today ?? DateFormatting.today(in: .current), course: session?.course(of: workout)
                 ))
                 library.markStarted(workout, savedID: savedID)
@@ -325,6 +333,7 @@ struct StartWorkoutButton: View {
 struct WorkoutImportSheet: View {
     var workout: WorkoutTemplate
     @Environment(WorkoutLibrary.self) private var library
+    @Environment(AppSession.self) private var session: AppSession?
     @Environment(\.units) private var units
     @Environment(\.dismiss) private var dismiss
 
@@ -334,12 +343,12 @@ struct WorkoutImportSheet: View {
                 VStack(alignment: .leading, spacing: 24) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(workout.title).displayFont(26)
-                        Text(([workout.workoutType.label] + workout.facts(units: units)).joined(separator: " · "))
+                        Text(([workout.workoutType.label] + session.resolved(workout).facts(units: units)).joined(separator: " · "))
                             .bodyFont(14).foregroundStyle(SlopTheme.muted)
                     }
                     WorkoutSteps(workout: workout)
                     if hasTargets {
-                        Text("Paces and heart rates are the sender's. Edit the workout after saving it to set your own.")
+                        Text("Zones, such as Easy or Z2, use your own VDOT and heart rate. Other paces and heart rates are the sender's.")
                             .bodyFont(13).foregroundStyle(SlopTheme.secondary)
                     }
                 }
@@ -364,6 +373,6 @@ struct WorkoutImportSheet: View {
     private var hasTargets: Bool {
         guard let structure = workout.structure else { return workout.targetPaceDescription != nil || workout.targetHrZone != nil }
         return ([structure.warmup, structure.cooldown].compactMap(\.self) + structure.blocks.flatMap(\.steps))
-            .contains { $0.minSpeedMps != nil || $0.minHeartrate != nil }
+            .contains { $0.minSpeedMps != nil || $0.minHeartrate != nil || $0.zone != nil }
     }
 }

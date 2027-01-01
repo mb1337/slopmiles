@@ -89,7 +89,11 @@ function hrProfile() {
     ].filter(Boolean);
     if (bits.length) console.log(`Athlete: ${bits.join(', ')}`);
   }
-  console.log('Zones (% of heart-rate reserve):');
+  console.log(
+    hrp.appleZoneStarts
+      ? "Zones (the athlete's own from Apple Health, as on their watch):"
+      : 'Zones (% of heart-rate reserve):'
+  );
   for (const z of hrp.zones || []) console.log(`  Z${z.zone} ${z.label}: ${z.minBpm}-${z.maxBpm} bpm`);
   console.log('Zones are estimates: confirm against a recent race or threshold effort before prescribing HR targets.');
 }

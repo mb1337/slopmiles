@@ -1,8 +1,16 @@
 import { useId, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from 'lucide-react';
-import type { MeasuredCourse, StrengthActivityType, UnitPreference, WorkoutTemplate, WorkoutType } from '../../../shared/types';
+import type { MeasuredCourse, StrengthActivityType, TargetZone, UnitPreference, WorkoutTemplate, WorkoutType } from '../../../shared/types';
+import {
+  NUMBERED_HEART_RATE_ZONES,
+  PACE_ZONES,
+  targetZoneLabel,
+  type PercentOf,
+  TRAINING_HEART_RATE_ZONES,
+} from '../../../shared/targetZones';
 import { TEMPLATE_LIMITS, TEMPLATE_WORKOUT_TYPES } from '../../../shared/workoutTemplates';
 import { WORKOUT_STYLES } from '../../lib/format';
+import { useAthleteZones } from '../../lib/useAthleteZones';
 import {
   automaticTitle,
   changePlace,
@@ -12,9 +20,11 @@ import {
   newWorkout,
   onlyStep,
   runStepDraft,
+  shownTarget,
   strengthStepDraft,
   isNamedAfterSteps,
   toDraft,
+  withPercent,
   type BlockDraft,
   type RunStepDraft,
   type StepsDraft,
@@ -53,31 +63,107 @@ function Field({ label, children, className = '' }: { label: string; children: R
   );
 }
 
+function ZoneChips({
+  label,
+  zones,
+  selected,
+  onPick,
+  percentOf,
+  percent = null,
+  onPercent,
+}: {
+  label: string;
+  zones: readonly TargetZone[];
+  selected: TargetZone | undefined;
+  /** Without a zone when the selected one is pressed again. */
+  onPick: (zone?: TargetZone) => void;
+  /** With a range of one's own beside the zones. */
+  percentOf?: PercentOf;
+  percent?: RunStepDraft['percent'];
+  onPercent?: (patch: Partial<RunStepDraft>) => void;
+}) {
+  const percentField = (key: 'low' | 'high') =>
+    percentOf &&
+    percent && (
+      <input
+        type="text"
+        inputMode="decimal"
+        aria-label={`${key === 'low' ? 'Lowest' : 'Highest'} percent of ${percentOf === 'vo2max' ? 'VO2max' : 'max heart rate'}`}
+        value={percent[key]}
+        maxLength={5}
+        onChange={(e) => onPercent?.(withPercent(percentOf, { ...percent, [key]: e.target.value }))}
+        className={`${SMALL_INPUT_CLASS} font-mono-num w-16`}
+      />
+    );
+  return (
+    <div role="group" aria-label={label}>
+      <p className="mb-1 text-[0.6875rem] font-bold text-stone-600 dark:text-stone-400">{label}</p>
+      <div className="flex flex-wrap gap-1.5">
+        {zones.map((zone) => (
+          <ChoiceChip key={zone} selected={selected === zone} onClick={() => onPick(selected === zone ? undefined : zone)}>
+            {targetZoneLabel(zone)}
+          </ChoiceChip>
+        ))}
+        {percentOf && (
+          <ChoiceChip
+            selected={percent !== null}
+            onClick={() => (percent ? onPick() : onPercent?.(withPercent(percentOf, { low: '', high: '' })))}
+          >
+            Custom %
+          </ChoiceChip>
+        )}
+      </div>
+      {percentOf && percent && (
+        <p className="mt-2 flex items-center gap-1.5 text-xs text-stone-600 dark:text-stone-400">
+          {percentField('low')}–{percentField('high')}% of {percentOf === 'vo2max' ? 'VO2max' : 'max heart rate'}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ZoneHint({ children }: { children: ReactNode }) {
+  return <p className="text-xs text-stone-600 dark:text-stone-400">{children}</p>;
+}
+
+const NO_TARGET = { low: '', high: '', zone: null, percent: null };
+
 function RunStepFields({
   step,
   units,
+  zones: { athlete, isFromApple, hasLoaded },
   treadmill,
   onChange,
 }: {
   step: RunStepDraft;
   units: UnitPreference;
+  zones: ReturnType<typeof useAthleteZones>;
   treadmill: boolean;
   onChange: (patch: Partial<RunStepDraft>) => void;
 }) {
+  const isPace = !treadmill && step.target === 'pace';
+  const isDuration = isPace && step.goal === 'distance';
+  const isHeartRate = treadmill || step.target === 'heartRate';
+  const { vdot, maxHeartRate, heartRateZones } = athlete;
+  const shown = { ...step, ...shownTarget(step, athlete, units) };
+  const pickZone = (id?: TargetZone) => onChange({ ...NO_TARGET, ...(id ? { zone: { id } } : {}) });
   const text = (key: 'time' | 'distance' | 'low' | 'high' | 'speed' | 'incline' | 'cue', placeholder: string, label: string) => (
     <input
       type="text"
       aria-label={label}
       inputMode={key === 'cue' || key === 'time' || step.target === 'pace' ? undefined : 'decimal'}
-      value={step[key]}
-      placeholder={placeholder}
+      value={shown[key]}
+      // An example beside a zone could pass for its target.
+      placeholder={(step.zone || step.percent) && (key === 'low' || key === 'high') ? '' : placeholder}
       maxLength={key === 'cue' ? TEMPLATE_LIMITS.cue : 12}
-      onChange={(e) => onChange({ [key]: e.target.value })}
+      onChange={(e) => {
+        const patch = { [key]: e.target.value };
+        // A target that is typed over is no longer the zone's.
+        onChange(key === 'low' || key === 'high' ? { low: shown.low, high: shown.high, ...patch, zone: null, percent: null } : patch);
+      }}
       className={`${SMALL_INPUT_CLASS} ${key === 'cue' ? 'w-full' : 'font-mono-num w-20'}`}
     />
   );
-  const isPace = !treadmill && step.target === 'pace';
-  const isDuration = isPace && step.goal === 'distance';
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-2">
@@ -135,7 +221,7 @@ function RunStepFields({
           <Field label="Target">
             <select
               value={step.target}
-              onChange={(e) => onChange({ target: e.target.value as RunStepDraft['target'], low: '', high: '' })}
+              onChange={(e) => onChange({ target: e.target.value as RunStepDraft['target'], ...NO_TARGET })}
               className={SELECT_CLASS}
             >
               <option value="none">None</option>
@@ -158,6 +244,45 @@ function RunStepFields({
           </Field>
         )}
       </div>
+      {isPace && (
+        <>
+          <ZoneChips
+            label={vdot ? `From your VDOT (${vdot.toFixed(1)})` : 'By VDOT'}
+            zones={PACE_ZONES}
+            selected={step.zone?.id}
+            onPick={pickZone}
+            percentOf="vo2max"
+            percent={step.percent}
+            onPercent={onChange}
+          />
+          {!vdot && <ZoneHint>Set your VDOT in Races to get a pace for these.</ZoneHint>}
+        </>
+      )}
+      {isHeartRate && (
+        <>
+          <ZoneChips
+            label={maxHeartRate ? `From your max heart rate (${maxHeartRate} bpm)` : 'By max heart rate'}
+            zones={TRAINING_HEART_RATE_ZONES}
+            selected={step.zone?.id}
+            onPick={pickZone}
+            percentOf="hrmax"
+            percent={step.percent}
+            onPercent={onChange}
+          />
+          {hasLoaded && !maxHeartRate && (
+            <ZoneHint>Enter your max heart rate in Settings to get heart rates for these.</ZoneHint>
+          )}
+          <ZoneChips
+            label={isFromApple ? 'Your Apple Health zones' : 'Heart rate zones'}
+            zones={NUMBERED_HEART_RATE_ZONES}
+            selected={step.zone?.id}
+            onPick={pickZone}
+          />
+          {hasLoaded && maxHeartRate && !heartRateZones && (
+            <ZoneHint>These get heart rates once your runs have synced.</ZoneHint>
+          )}
+        </>
+      )}
       <Field label="How it should feel">{text('cue', 'Hard but controlled', 'How it should feel')}</Field>
     </div>
   );
@@ -428,6 +553,8 @@ export function WorkoutEditorDialog({
   workout,
   newType = 'easy',
   units,
+  vdot,
+  maxHeartRate,
   courses,
   submitLabel,
   lockType = false,
@@ -442,6 +569,10 @@ export function WorkoutEditorDialog({
   /** What a new one starts as. */
   newType?: WorkoutType;
   units: UnitPreference;
+  /** The athlete's current VDOT, to fill in paces from. */
+  vdot?: number;
+  /** From the athlete's profile. Without one, the one estimated from their runs is used. */
+  maxHeartRate?: number | null;
   courses: readonly MeasuredCourse[];
   submitLabel: string;
   /** Keep the workout type fixed (e.g. when editing an added strength workout). */
@@ -455,6 +586,7 @@ export function WorkoutEditorDialog({
   onClose: () => void;
 }) {
   const nameId = useId();
+  const zones = useAthleteZones(vdot, maxHeartRate);
   const [original] = useState(() => (workout ? toDraft(workout, units) : newWorkout(newType, units)));
   const [draft, setDraft] = useState(original);
   // What the draft was before the athlete touched it, so a change of type can still swap in other steps.
@@ -629,6 +761,7 @@ export function WorkoutEditorDialog({
             <RunStepFields
               step={only}
               units={units}
+              zones={zones}
               treadmill={treadmill}
               onChange={(patch) =>
                 update({
@@ -660,7 +793,13 @@ export function WorkoutEditorDialog({
             setRest={(isRecovery) => ({ isRecovery })}
             names={{ work: 'Run', rest: 'Recovery' }}
             renderFields={(step, _isPart, change) => (
-              <RunStepFields step={step} units={units} treadmill={treadmill} onChange={change} />
+              <RunStepFields
+                step={step}
+                units={units}
+                zones={zones}
+                treadmill={treadmill}
+                onChange={change}
+              />
             )}
           />
         )}

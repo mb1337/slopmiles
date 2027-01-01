@@ -172,7 +172,14 @@ struct RunStepSheet: View {
 
     @Environment(\.units) private var units
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppSession.self) private var session: AppSession?
     @State private var target = Target.none
+    /// Goes before `low` and `high`.
+    @State private var zone: TargetZone?
+    /// What the plan has for the zone, which stays as it is. Without it, it's what the athlete's zone is now.
+    @State private var plannedRange: ClosedRange<Double>?
+    /// The fields for a range of one's own in percent. `zone` is what they say, or nil while they don't make sense.
+    @State private var percent: (low: String, high: String)?
     /// Also while the distance is empty, as it is halfway through typing another.
     @State private var goesByDistance = false
     /// The fields as loaded, and the step they came from, so its exact target stays when nobody touched it.
@@ -184,7 +191,7 @@ struct RunStepSheet: View {
     @State private var cue = ""
     @State private var error: ErrorMessage?
     @FocusState private var focus: Field?
-    private enum Field { case low, high, speed, incline, cue }
+    private enum Field { case low, high, speed, incline, cue, lowPercent, highPercent }
 
     var body: some View {
         NavigationStack {
@@ -232,7 +239,117 @@ struct RunStepSheet: View {
             }
         }
         .onAppear(perform: load)
+        // For the maximum heart rate.
+        .task { if let session, session.fitness == nil { await session.loadFitness() } }
         .errorAlert($error)
+    }
+
+    private var athlete: AthleteZones { session?.athleteZones ?? AthleteZones() }
+
+    /// The fields for a pace between two speeds. Empty while the distance is, as it is halfway through typing another.
+    private func paceTexts(_ speeds: ClosedRange<Double>) -> (low: String, high: String) {
+        func text(_ speed: Double) -> String {
+            guard goesByDistance else { return units.paceClock(speedMps: speed) }
+            return step.distanceMeters.map { UnitFormatter.duration(seconds: $0 / speed) } ?? ""
+        }
+        return (text(speeds.upperBound), text(speeds.lowerBound))
+    }
+
+    /// What was typed, or the zone. Empty when what the zone goes by isn't known.
+    private var shown: (low: String, high: String) {
+        guard let zone else { return (low, high) }
+        guard let range = plannedRange ?? zone.range(for: athlete) else { return ("", "") }
+        return zone.isPace ? paceTexts(range) : ("\(Int(range.lowerBound))", "\(Int(range.upperBound))")
+    }
+
+    private func zoneChips(_ title: String, _ zones: [TargetZone], percentOf: TargetZone.PercentOf? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).bodyFont(13).foregroundStyle(SlopTheme.muted)
+            FlowLayout(spacing: 6, lineSpacing: 6) {
+                ForEach(zones, id: \.self) { choice in
+                    Chip(choice.label, isOn: zone == choice) {
+                        // Tapping the selected one again leaves no target.
+                        let isOn = zone == choice
+                        removeTarget()
+                        if !isOn { zone = choice }
+                    }
+                }
+                if percentOf != nil {
+                    Chip(String(localized: "Custom %"), isOn: percent != nil) {
+                        let isOn = percent != nil
+                        removeTarget()
+                        if !isOn {
+                            percent = ("", "")
+                            focus = .lowPercent
+                        }
+                    }
+                }
+            }
+            if let percentOf, percent != nil {
+                HStack(spacing: 8) {
+                    field("", text: percentText(\.low, percentOf), .lowPercent)
+                        .accessibilityLabel("Lowest percent")
+                    Text("to").bodyFont(14).foregroundStyle(SlopTheme.muted)
+                    field("", text: percentText(\.high, percentOf), .highPercent)
+                        .accessibilityLabel("Highest percent")
+                    Text(percentOf == .vo2max ? String(localized: "% of VO2max") : String(localized: "% of max"))
+                        .bodyFont(14).foregroundStyle(SlopTheme.muted)
+                }
+            }
+        }
+    }
+
+    private func removeTarget() {
+        (low, high, zone, plannedRange, percent) = ("", "", nil, nil, nil)
+    }
+
+    private func percentText(
+        _ end: WritableKeyPath<(low: String, high: String), String>, _ of: TargetZone.PercentOf
+    ) -> Binding<String> {
+        Binding(get: { percent?[keyPath: end] ?? "" }, set: { next in
+            guard var texts = percent, texts[keyPath: end] != next else { return }
+            texts[keyPath: end] = next
+            percent = texts
+            plannedRange = nil
+            // One alone stands for both ends.
+            let filled = [texts.low, texts.high].compactMap(\.nonEmpty)
+            let values = filled.compactMap { Double($0.replacing(",", with: ".")) }
+            zone = if let first = values.first, let last = values.last, values.count == filled.count {
+                TargetZone.percent(of, first, last)
+            } else { nil }
+        })
+    }
+
+    private func zoneHint(_ text: LocalizedStringKey) -> some View {
+        Text(text).bodyFont(13).foregroundStyle(SlopTheme.muted)
+    }
+
+    @ViewBuilder private var heartRateZones: some View {
+        let athlete = athlete
+        zoneChips(
+            athlete.maxHeartRate.map { String(localized: "From your max heart rate (\($0) bpm)") } ?? String(localized: "By max heart rate"),
+            TargetZone.trainingHeartRates, percentOf: .hrmax
+        )
+        if athlete.maxHeartRate == nil, session?.fitness != nil {
+            zoneHint("Enter your max heart rate in Settings to get heart rates for these.")
+        }
+        zoneChips(
+            session?.fitness?.health?.zonesSource == "apple_health"
+                ? String(localized: "Your Apple Health zones") : String(localized: "Heart rate zones"),
+            TargetZone.numberedHeartRates
+        )
+        if athlete.maxHeartRate != nil, athlete.heartRateZones.isEmpty, session?.fitness != nil {
+            zoneHint("These get heart rates once your runs have synced.")
+        }
+    }
+
+    @ViewBuilder private var paceZones: some View {
+        let vdot = athlete.vdot
+        zoneChips(
+            vdot.map { String(localized: "From your VDOT (\($0.formatted(.number.precision(.fractionLength(1)))))") } ?? String(localized: "By VDOT"),
+            TargetZone.paces, percentOf: .vo2max
+        )
+        if vdot == nil, session != nil { zoneHint("Set your VDOT in Races to get a pace for these.") }
     }
 
     private var beltFields: some View {
@@ -253,23 +370,35 @@ struct RunStepSheet: View {
                     Text("Heart Rate").tag(Target.heartRate)
                 }
                 .pickerStyle(.segmented)
-                .onChange(of: target) { old, _ in if old != .none { (low, high) = ("", "") } }
+                .onChange(of: target) { old, _ in if old != .none { removeTarget() } }
             }
             if isTreadmill || target != .none {
                 let isPace = target == .pace && !isTreadmill
                 let isDuration = isPace && goesByDistance
                 HStack(spacing: 8) {
-                    field(isDuration ? "3:10" : isPace ? "8:00" : "140", text: $low, .low)
+                    field(isDuration ? "3:10" : isPace ? "8:00" : "140", text: typed(\.low, $low), .low)
                     Text("to").bodyFont(14).foregroundStyle(SlopTheme.muted)
-                    field(isDuration ? "3:15" : isPace ? "8:15" : "150", text: $high, .high)
+                    field(isDuration ? "3:15" : isPace ? "8:15" : "150", text: typed(\.high, $high), .high)
                     Text(isDuration ? String(localized: "total") : isPace ? "/\(units.unitLabel)" : "bpm").bodyFont(14).foregroundStyle(SlopTheme.muted)
                 }
+                if isPace { paceZones } else { heartRateZones }
             }
         }
     }
 
+    /// A target the athlete types over is no longer the zone's.
+    private func typed(_ end: KeyPath<(low: String, high: String), String>, _ text: Binding<String>) -> Binding<String> {
+        Binding(get: { shown[keyPath: end] }, set: { next in
+            guard next != shown[keyPath: end] else { return }
+            (low, high) = shown
+            (zone, plannedRange, percent) = (nil, nil, nil)
+            text.wrappedValue = next
+        })
+    }
+
     private func field(_ prompt: String, text: Binding<String>, _ field: Field) -> some View {
-        TextField(prompt, text: text)
+        // An example beside a zone could pass for its target.
+        TextField((zone != nil || percent != nil) && (field == .low || field == .high) ? "" : prompt, text: text)
             .keyboardType(.numbersAndPunctuation)
             .autocorrectionDisabled()
             .focused($focus, equals: field)
@@ -285,15 +414,17 @@ struct RunStepSheet: View {
             speed = from == to ? from : "\(from)-\(to)"
         }
         incline = step.inclinePercent.map { $0.formatted(.number.precision(.fractionLength(0...1))) } ?? ""
-        if let from = step.minHeartrate, let to = step.maxHeartrate {
+        if let saved = step.zone {
+            (zone, plannedRange) = (saved, step.zoneRange)
+            target = saved.isPace ? .pace : .heartRate
+            if case .percent(_, let range) = saved {
+                percent = (TargetZone.text(range.lowerBound), TargetZone.text(range.upperBound))
+            }
+        } else if let from = step.minHeartrate, let to = step.maxHeartrate {
             (target, low, high) = (.heartRate, "\(Int(from))", "\(Int(to))")
         } else if !isTreadmill, let slow = step.minSpeedMps, let fast = step.maxSpeedMps {
             target = .pace
-            (low, high) = if let meters = step.distanceMeters {
-                (UnitFormatter.duration(seconds: meters / fast), UnitFormatter.duration(seconds: meters / slow))
-            } else {
-                (units.paceClock(speedMps: fast), units.paceClock(speedMps: slow))
-            }
+            (low, high) = paceTexts(min(slow, fast)...max(slow, fast))
             loaded = (low, high, step)
         }
     }
@@ -316,6 +447,7 @@ struct RunStepSheet: View {
             var result = step
             result.cue = cue.nonEmpty
             (result.minSpeedMps, result.maxSpeedMps, result.minHeartrate, result.maxHeartrate, result.inclinePercent) = (nil, nil, nil, nil, nil)
+            result.targetZone = nil
             if isTreadmill {
                 if let speed = speed.nonEmpty {
                     let values = speed.replacing(",", with: ".").split(whereSeparator: { "-–".contains($0) })
@@ -333,10 +465,18 @@ struct RunStepSheet: View {
                     result.inclinePercent = percent
                 }
             }
-            if target == .pace, !isTreadmill {
-                if goesByDistance, step.distanceMeters == nil {
-                    throw Unreadable(errorDescription: String(localized: "Enter how far the step goes, such as 800."))
-                }
+            if target == .pace, !isTreadmill, goesByDistance, step.distanceMeters == nil {
+                throw Unreadable(errorDescription: String(localized: "Enter how far the step goes, such as 800."))
+            }
+            if let zone {
+                // Only the zone, unless the plan already has a range for it.
+                result.zone = zone
+                result.zoneRange = plannedRange
+            } else if percent != nil {
+                throw Unreadable(errorDescription: target == .pace && !isTreadmill
+                    ? String(localized: "Enter percentages of VO2max from 30 to 120, such as 75.")
+                    : String(localized: "Enter percentages of your max heart rate from 30 to 100, such as 75."))
+            } else if target == .pace, !isTreadmill {
                 if let loaded, (loaded.low, loaded.high) == (low, high), loaded.step.distanceMeters == step.distanceMeters {
                     (result.minSpeedMps, result.maxSpeedMps) = (loaded.step.minSpeedMps, loaded.step.maxSpeedMps)
                 } else {

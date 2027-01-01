@@ -7,6 +7,8 @@ nonisolated struct PlanDayEditor {
     var planned: [String: PlannedWorkout]
     var courses: [MeasuredCourse]
     var defaultTimes: [String: String]
+    /// For the paces and heart rates of steps that have only a zone.
+    var athlete = AthleteZones()
 
     private struct Strength {
         var title: String
@@ -79,6 +81,7 @@ nonisolated struct PlanDayEditor {
             if var second = workout.second {
                 second.skipped = nil
                 if !isMove {
+                    second.structure = second.structure?.resolved(for: athlete, renew: true)
                     second.id = UUID().uuidString.lowercased()
                     (second.completed, second.completionSource, second.matchedRun, second.matchedRuns) = (nil, nil, nil, nil)
                     (second.athleteNotes, second.rationale) = (nil, nil)
@@ -86,6 +89,8 @@ nonisolated struct PlanDayEditor {
                 workout.second = second
             }
             if isMove { return workout }
+            // A copy is planned anew, so its zones are what they are now.
+            workout.structure = workout.structure?.resolved(for: athlete, renew: true)
             workout.id = UUID().uuidString.lowercased()
             (workout.completed, workout.completionSource, workout.matchedRun, workout.matchedRuns) = (nil, nil, nil, nil)
             (workout.strengthCompleted, workout.strengthCompletionSource, workout.matchedStrength) = (nil, nil, nil)
@@ -152,6 +157,7 @@ nonisolated struct PlanDayEditor {
 
     /// A new version of `edited` keeps its time and notes.
     private func make(_ template: WorkoutTemplate, on date: String, editing edited: PlannedWorkout?) -> PlannedWorkout {
+        let template = template.resolved(for: athlete)
         let workout = PlannedWorkout(
             id: edited?.id ?? UUID().uuidString.lowercased(), dayOfWeek: "", date: date,
             title: template.title, workoutType: template.workoutType, targetDistanceKm: template.targetDistanceKm ?? 0,

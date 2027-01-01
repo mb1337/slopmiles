@@ -2,6 +2,7 @@
 import { allWorkouts } from '../../shared/doubles.js';
 import { isDeepStrictEqual } from 'node:util';
 import { isHandBuilt } from '../../shared/planEditing.js';
+import { withoutZoneRanges } from '../../shared/targetZones.js';
 import type { PlannedWorkout, WeeklyReportRecord } from '../../shared/types.js';
 import { isPlanDone, plannedWorkoutTemplate, strengthAddonTemplate } from '../../shared/workoutFiles.js';
 import { MAX_SAVED_WORKOUTS } from '../../shared/workoutTemplates.js';
@@ -92,8 +93,9 @@ export function saveHandBuiltWorkouts(newId: () => string): void {
     .filter((workout) => workout.date >= todayIso)
     .sort((a, b) => a.date.localeCompare(b.date));
   for (const workout of planned) {
-    for (const template of [plannedWorkoutTemplate(workout), strengthAddonTemplate(workout)]) {
-      if (!template || known.length >= MAX_SAVED_WORKOUTS) continue;
+    for (const planned of [plannedWorkoutTemplate(workout), strengthAddonTemplate(workout)]) {
+      if (!planned || known.length >= MAX_SAVED_WORKOUTS) continue;
+      const template = withoutZoneRanges(planned);
       if (known.some((saved) => isDeepStrictEqual(saved, template))) continue;
       known.push(template);
       saveSavedWorkout({ id: newId(), workout: template, createdAt: nowIso, updatedAt: nowIso });

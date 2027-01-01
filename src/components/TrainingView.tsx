@@ -881,7 +881,7 @@ export function TrainingView({
                 defaultWorkoutTimes={settings.defaultWorkoutTimes}
                 receivesRuns={receivesRuns(settings)}
                 hasCoach={hasCoach}
-                planning={isOffline ? undefined : { days: upcomingDays, units, onChangePlan }}
+                planning={isOffline ? undefined : { days: upcomingDays, units, vdot: settings.currentVdot?.value, maxHeartRate: settings.athlete.maxHeartRate, onChangePlan }}
                 onToggleWorkout={onToggleWorkout}
                 onToggleStrength={onToggleStrength}
                 onSkipWorkout={isOffline ? undefined : onSkipWorkout}

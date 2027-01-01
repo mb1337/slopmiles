@@ -97,18 +97,24 @@ nonisolated enum LocalHealthAnalytics {
     /// Mirrors `estimateHeartRateProfile` in server/services/healthAnalytics.ts.
     struct HRProfile: Sendable {
         var maxHR: Double
+        /// Whether `maxHR` is the athlete's own, was measured or goes by their age, not a guess.
+        var knowsMaxHR: Bool
         var restingHR: Double
         var isFemale = false
         var zones: [FitnessHealth.HeartRateZone]
+        /// Where zones 2 to 5 start when they are the athlete's own from Apple Health.
+        var appleZoneStarts: [Int]?
 
         /// Where zones 2 to 5 start, as a share of the heart rate reserve.
         private static let bounds = [0.6, 0.7, 0.8, 0.9]
 
-        /// `observedMax` is the highest heart rate held in the last year. Without it, the runs' own highest is used.
+        /// `athleteMax` is the athlete's own and goes before any estimate. `observedMax` is the highest heart rate held
+        /// in the last year. Without it, the runs' own highest is used.
         static func build(
             runs: [SyncedRun],
             dailyMetrics: [HealthDailyUpload],
             characteristics: HealthCharacteristicsUpload?,
+            athleteMax: Int? = nil,
             observedMax: Double? = nil,
             todayIso: String = DateFormatting.today(in: .current)
         ) -> HRProfile {
@@ -116,7 +122,8 @@ nonisolated enum LocalHealthAnalytics {
             let observed = observedMax ?? runs.filter { $0.startDate >= yearAgo }.compactMap(\.maxHeartrate).filter { (100...225).contains($0) }.max()
             let byAge = characteristics?.dateOfBirth.flatMap { age(born: $0, on: todayIso) }.map { 208 - 0.7 * Double($0) }
             // A recorded effort proves the maximum is at least that high. Otherwise the formula for the age is better.
-            let maxHR = ([observed, byAge].compactMap(\.self).max() ?? 190).rounded()
+            let knownMaxHR = athleteMax.map(Double.init) ?? [observed, byAge].compactMap(\.self).max()
+            let maxHR = (knownMaxHR ?? 190).rounded()
 
             let resting = dailyMetrics.sorted { $0.date < $1.date }.compactMap { day in day.restingHeartRate.map { (day.date, $0) } }
             let monthAgo = TrainingWeekBuilder.addDays(todayIso, -30)
@@ -125,10 +132,16 @@ nonisolated enum LocalHealthAnalytics {
 
             let reserve = max(1, maxHR - restingHR)
             func bpm(_ share: Double) -> Int { Int((restingHR + share * reserve).rounded()) }
-            let edges = [0.5] + bounds + [1]
+            var edges = ([0.5] + bounds + [1]).map(bpm)
+            let appleStarts = characteristics?.heartRateZoneStarts.flatMap { $0.count == bounds.count ? $0 : nil }
+            if let starts = appleStarts {
+                // Apple's zone 1 has no start and its zone 5 no end, and they don't have to agree with the maximum.
+                edges = [min(edges[0], starts[0] - 5)] + starts + [max(Int(maxHR), starts[3] + 5)]
+            }
             return HRProfile(
-                maxHR: maxHR, restingHR: restingHR, isFemale: characteristics?.biologicalSex == "female",
-                zones: (1...5).map { FitnessHealth.HeartRateZone(zone: $0, minBpm: bpm(edges[$0 - 1]), maxBpm: bpm(edges[$0])) }
+                maxHR: maxHR, knowsMaxHR: knownMaxHR != nil, restingHR: restingHR, isFemale: characteristics?.biologicalSex == "female",
+                zones: (1...5).map { FitnessHealth.HeartRateZone(zone: $0, minBpm: edges[$0 - 1], maxBpm: edges[$0]) },
+                appleZoneStarts: appleStarts
             )
         }
 
@@ -146,7 +159,9 @@ nonisolated enum LocalHealthAnalytics {
 
         private func share(_ bpm: Double) -> Double { (bpm - restingHR) / max(1, maxHR - restingHR) }
 
-        func zoneIndex(for bpm: Double) -> Int { Self.bounds.count { share(bpm) >= $0 } }
+        func zoneIndex(for bpm: Double) -> Int {
+            appleZoneStarts.map { $0.count { bpm >= Double($0) } } ?? Self.bounds.count { share(bpm) >= $0 }
+        }
 
         /// Banister's training load for time at one heart rate.
         func load(minutes: Double, heartRate: Double) -> Double {
@@ -472,6 +487,7 @@ nonisolated enum LocalHealthAnalytics {
         runs: [SyncedRun],
         dailyMetrics: [HealthDailyUpload],
         characteristics: HealthCharacteristicsUpload?,
+        athleteMaxHR: Int? = nil,
         observedMaxHR: Double? = nil,
         dataSource: String,
         reviewDayOfWeek: Int,
@@ -504,7 +520,8 @@ nonisolated enum LocalHealthAnalytics {
             guard dataSource == "apple_health" || dataSource == "garmin",
                   (!runs.isEmpty || !dailyMetrics.isEmpty) else { return nil }
             let hrProfile = HRProfile.build(
-                runs: runs, dailyMetrics: dailyMetrics, characteristics: characteristics, observedMax: observedMaxHR, todayIso: todayIso
+                runs: runs, dailyMetrics: dailyMetrics, characteristics: characteristics, athleteMax: athleteMaxHR,
+                observedMax: observedMaxHR, todayIso: todayIso
             )
 
             // 26-week (182 days) CTL (42d) / ATL (7d) / Form from daily TRIMP
@@ -568,6 +585,8 @@ nonisolated enum LocalHealthAnalytics {
                 load: loadDays,
                 zoneWeeks: zoneWeeks,
                 zones: hrProfile.zones,
+                zonesSource: hrProfile.appleZoneStarts == nil ? nil : "apple_health",
+                maxHeartRate: hrProfile.knowsMaxHR ? Int(hrProfile.maxHR) : nil,
                 decoupling: decoupling,
                 vo2Max: vo2Max
             )

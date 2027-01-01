@@ -10,11 +10,13 @@ import type {
 import { formatClock } from '../../shared/format.js';
 import { isHealthDataSource } from '../../shared/dataSources.js';
 import { isVdotRaceDistance, parseClockSeconds, parseRaceDistanceMeters } from '../../shared/races.js';
+import { athleteZones, type AthleteZones } from '../../shared/targetZones.js';
 import { addDaysIso, getWeekStartDow, getWeekStartForDate } from '../../shared/trainingWeeks.js';
 import { isVdotStale, predictRaceSeconds, vdotFromRace } from '../../shared/vdot.js';
 import { getLocalDateIso, getRunLocalDateIso } from '../../shared/workoutUtils.js';
 import {
   getAppleHealthStatus,
+  getAthleteProfile,
   getCurrentVdot,
   getDataSource,
   getGarminStatus,
@@ -145,6 +147,8 @@ export function buildFitnessHealth(
       .map((day) => ({ date: day.date, fitness: day.ctl, fatigue: day.atl, form: day.form })),
     zoneWeeks: zoneWeeks.some((week) => week.zoneSeconds.some((s) => s > 0)) ? zoneWeeks : [],
     zones: context.heartRateProfile.zones.map(({ zone, minBpm, maxBpm }) => ({ zone, minBpm, maxBpm })),
+    ...(context.heartRateProfile.appleZoneStarts ? { zonesSource: 'apple_health' as const } : {}),
+    ...(context.heartRateProfile.maxHrSource !== 'default' ? { maxHeartRate: context.heartRateProfile.maxHr } : {}),
     decoupling: decoupling.toSorted((a, b) => a.date.localeCompare(b.date)),
     vo2Max: context.daily
       .filter((day) => day.date >= since && day.vo2Max !== undefined)
@@ -187,6 +191,7 @@ function getFitnessHealth(todayIso: string): FitnessHealth | null {
     lastSyncAt,
     workoutsCount,
     dailyMetricsCount,
+    getAthleteProfile().maxHeartRate,
     corrections.map((c) => [c.runId, c.updatedAt]),
   ]);
   if (cachedHealth?.key !== key) {
@@ -204,6 +209,12 @@ function getFitnessHealth(todayIso: string): FitnessHealth | null {
     };
   }
   return cachedHealth.health;
+}
+
+/** What the athlete's paces and heart rates of a zone are worked out from now. */
+export function getAthleteZones(): AthleteZones {
+  const todayIso = getLocalDateIso(new Date(), getScheduleConfig().timezone);
+  return athleteZones(getCurrentVdot()?.value, getAthleteProfile().maxHeartRate, getFitnessHealth(todayIso));
 }
 
 export function buildFitness(): FitnessResponse {

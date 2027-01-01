@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Plus } from 'lucide-react';
 import type { PlanDayChange } from '../../../shared/planEditing';
+import { resolveZones, type AthleteZones } from '../../../shared/targetZones';
 import { addDaysIso, buildTrainingWeeks, getDayOfWeekName, type TrainingDay } from '../../../shared/trainingWeeks';
 import type { AppSettings, UnitPreference, WeeklyReportRecord, WorkoutTemplate } from '../../../shared/types';
 import { sharesHistory } from '../../../shared/dataSources';
@@ -167,10 +168,13 @@ export function WorkoutSummary({
   workout,
   units,
   courseName,
+  athlete = {},
 }: {
   workout: WorkoutTemplate;
   units: UnitPreference;
   courseName?: string;
+  /** For how long steps with a zone take. */
+  athlete?: AthleteZones;
 }) {
   const style = WORKOUT_STYLES[workout.workoutType];
   return (
@@ -178,14 +182,23 @@ export function WorkoutSummary({
       <span className="block break-words text-sm font-bold text-slop-ink">{workout.title}</span>
       <span className="block text-xs text-stone-600 dark:text-stone-400">
         <span className={`font-bold ${style.text}`}>{style.label}</span>
-        {workoutFacts(workout, units, courseName).map((fact) => ` · ${fact}`)}
+        {workoutFacts(resolveZones(workout, athlete), units, courseName).map((fact) => ` · ${fact}`)}
       </span>
     </span>
   );
 }
 
-export function WorkoutSteps({ workout, units }: { workout: Parameters<typeof workoutLines>[0]; units: UnitPreference }) {
-  const lines = workoutLines(workout, units);
+export function WorkoutSteps({
+  workout,
+  units,
+  athlete = {},
+}: {
+  workout: Parameters<typeof workoutLines>[0];
+  units: UnitPreference;
+  /** For what the zones of a workout that isn't on a day are now. */
+  athlete?: AthleteZones;
+}) {
+  const lines = workoutLines(resolveZones(workout, athlete), units);
   if (lines.length === 0) return null;
   return (
     <ul className="space-y-1 text-sm text-stone-700 dark:text-stone-300">
@@ -204,6 +217,7 @@ export function PickWorkoutDialog({
   day,
   library,
   units,
+  athlete,
   strengthOnly = false,
   onPick,
   onNew,
@@ -213,6 +227,7 @@ export function PickWorkoutDialog({
   day: TrainingDay;
   library: WorkoutLibrary;
   units: UnitPreference;
+  athlete?: AthleteZones;
   /** To add to the day's run. */
   strengthOnly?: boolean;
   /** Rejects when it couldn't be planned. */
@@ -245,7 +260,7 @@ export function PickWorkoutDialog({
         onClick={() => (replacedBy(workout, day) ? setConfirming({ workout, onUsed }) : void pick(workout, onUsed))}
         className={ROW_CLASS}
       >
-        <WorkoutSummary workout={workout} units={units} />
+        <WorkoutSummary workout={workout} units={units} athlete={athlete} />
       </button>
     </li>
   );
@@ -288,6 +303,7 @@ export function PickWorkoutDialog({
 export function ImportDialog({
   file,
   units,
+  athlete,
   submitLabel,
   note,
   onSubmit,
@@ -295,6 +311,7 @@ export function ImportDialog({
 }: {
   file: SharedFile;
   units: UnitPreference;
+  athlete?: AthleteZones;
   submitLabel: string;
   note: string;
   onSubmit: () => Promise<void>;
@@ -337,8 +354,8 @@ export function ImportDialog({
               (shared, index) =>
                 shared && (
                   <div key={index} className="space-y-1.5">
-                    <WorkoutSummary workout={shared} units={units} />
-                    <WorkoutSteps workout={shared} units={units} />
+                    <WorkoutSummary workout={shared} units={units} athlete={athlete} />
+                    <WorkoutSteps workout={shared} units={units} athlete={athlete} />
                   </div>
                 )
             )}

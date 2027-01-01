@@ -317,6 +317,11 @@ export interface HealthCharacteristics {
   dateOfBirth?: string; // YYYY-MM-DD
   biologicalSex?: 'female' | 'male' | 'other';
   heightCm?: number;
+  /**
+   * Where the athlete's heart rate zones 2 to 5 start in Apple Health, in bpm. In an upload, an empty list
+   * means that there are none, and leaving it out keeps the ones from before.
+   */
+  heartRateZoneStarts?: number[];
 }
 
 export interface AppleHealthSyncRequest {
@@ -459,6 +464,11 @@ export interface WorkoutStep {
   maxSpeedMps?: number;
   minHeartrate?: number;
   maxHeartrate?: number;
+  /**
+   * The zone that the pace or heart rate range is. In a saved or shared workout it comes without the range, which is
+   * worked out when the workout is put on a day (shared/targetZones.ts).
+   */
+  targetZone?: TargetZone;
   /** What to set a treadmill's incline to. Only on treadmill runs. */
   inclinePercent?: number;
   /** How far apart the watch app gives splits on a distance step. Missing means every mile or km. */
@@ -468,6 +478,16 @@ export interface WorkoutStep {
 }
 
 export type SplitMeters = 200 | 400;
+
+/**
+ * Daniels' easy, marathon, threshold or interval pace by VDOT, the same by maximum heart rate, heart rate zones 1 to 5
+ * as in the fitness charts, or a range of one's own in percent of VO2max or of the maximum heart rate: `vo2max:75-84`.
+ */
+export type TargetZone =
+  | `pace${'E' | 'M' | 'T' | 'I'}`
+  | `hr${'E' | 'M' | 'T' | 'I'}`
+  | `hrZ${1 | 2 | 3 | 4 | 5}`
+  | `${'vo2max' | 'hrmax'}:${number}-${number}`;
 
 export interface WorkoutIntervalStep extends WorkoutStep {
   purpose: 'work' | 'recovery';
@@ -847,6 +867,10 @@ export interface FitnessHealth {
   /** Seconds the week's runs spent in heart rate zones 1 to 5. */
   zoneWeeks: Array<{ weekStartDate: string; zoneSeconds: number[] }>;
   zones: Array<{ zone: number; minBpm: number; maxBpm: number }>;
+  /** Set when `zones` are the athlete's own from Apple Health. Otherwise they go by the maximum and resting heart rate. */
+  zonesSource?: 'apple_health';
+  /** The athlete's own, else the highest measured or the one for their age. Missing when none is known, only guessed. */
+  maxHeartRate?: number;
   /** Pace-to-heart-rate drift of longer easy outdoor runs, in percent. */
   decoupling: Array<{ runId: string; date: string; pct: number }>;
   /** Apple Watch VO2max estimates. */
@@ -866,7 +890,12 @@ export interface AthleteProfile {
   strengthDaysPerWeek: number;
   strengthEquipment: string;
   strengthNotes: string;
+  /** In bpm, as the athlete knows it. Without one it's estimated from their runs and age. */
+  maxHeartRate?: number | null;
 }
+
+/** What `AthleteProfile.maxHeartRate` can be. */
+export const MAX_HEART_RATE_RANGE = { min: 100, max: 230 } as const;
 
 export interface LiveRunsSyncState {
   source: DataSourceMode;

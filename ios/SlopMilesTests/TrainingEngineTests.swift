@@ -277,7 +277,7 @@ struct LocalDatabaseTests {
         let fitness = try await client.fitness()
         #expect(fitness.currentVdot?.value == 52)
         #expect(fitness.predictions.count == 4)
-        #expect(fitness.health != nil)
+        #expect(fitness.health?.maxHeartRate == 168)
 
         // WidgetDatabaseReader reads the shared SQLite files directly in read-only WAL mode.
         let weekStart = TrainingWeekBuilder.addDays(today, -3)
@@ -412,6 +412,58 @@ struct LocalDatabaseTests {
         #expect(try await store.db.collectDirtyMutations().tombstones == nil)
     }
 
+    /// The same as in tests/planEditing.test.ts, without a server.
+    @Test func zonesAreSavedByNameAndWorkedOutWhenPlanned() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = makeStore()
+        let today = DateFormatting.today(in: .current)
+        let days = (1...3).map { TrainingWeekBuilder.addDays(today, $0) }
+        func setVdot(_ value: Double) async throws {
+            _ = try await store.saveVdot(VdotUpdate(value: value, source: "manual", detail: "Test", effortDate: today))
+        }
+        func step(_ reports: [WeeklyReport], _ day: String) -> WorkoutStep? {
+            reports.flatMap(\.analysis.plan).first { $0.date == day }?.structure?.blocks[0].steps[0]
+        }
+        func workout(_ step: WorkoutStep) -> WorkoutTemplate {
+            WorkoutTemplate(title: "Zones", workoutType: .tempo, structure: WorkoutStructure(blocks: [.init(repeat: 1, steps: [step])]))
+        }
+        try await setVdot(50)
+        let library = WorkoutLibrary(db: await store.db)
+        let label = WorkoutStep(distanceMeters: 5000, targetZone: "paceT", purpose: "work")
+        var ranged = label
+        (ranged.minSpeedMps, ranged.maxSpeedMps) = (3, 3.1)
+        let saved = library.save(workout(ranged)).workout
+        #expect(saved == workout(label))
+
+        let before = try #require(step(try await store.changePlanDays([PlanDayChange(date: days[0], workout: saved)]), days[0]))
+        // `targetZoneRange` on the web gives the same.
+        #expect(abs((before.minSpeedMps ?? 0) - 3.7345) < 0.001 && abs((before.maxSpeedMps ?? 0) - 3.9161) < 0.001)
+
+        try await setVdot(55)
+        let plan = try await store.changePlanDays([PlanDayChange(date: days[1], workout: saved), .take(from: days[0], to: days[2])])
+        #expect(step(plan, days[0]) == before)
+        #expect(try #require(step(plan, days[1])?.minSpeedMps) > #require(before.minSpeedMps))
+        #expect(step(plan, days[2]) == step(plan, days[1]))
+        // The plan's own goes back in the library by name.
+        let planned = try #require(plan.flatMap(\.analysis.plan).first { $0.date == days[0] }?.template)
+        #expect(planned.structure?.blocks[0].steps[0] == before)
+        #expect(library.save(planned).workout.structure == saved.structure)
+
+        // A range in percent goes by the same.
+        #expect(TargetZone(rawValue: "vo2max:83-88")?.range(for: AthleteZones(vdot: 50)) == TargetZone.paceT.range(for: AthleteZones(vdot: 50)))
+        #expect(TargetZone(rawValue: "hrmax:70-80.5")?.range(for: AthleteZones(maxHeartRate: 200)) == 140...161)
+        #expect(TargetZone(rawValue: "hrmax:70-80.5")?.name == "70–80.5% HRmax")
+
+        // Nothing to work a heart rate zone out from yet.
+        let unknown = WorkoutStep(durationSeconds: 600, targetZone: "hrZ2", purpose: "work")
+        #expect(step(try await store.changePlanDays([PlanDayChange(date: days[0], workout: workout(unknown))]), days[0]) == unknown)
+        #expect(UnitFormatter(units: .km).target(of: unknown) == "Z2")
+        // The watch gets what the zones are now.
+        let athlete = AthleteZones(vdot: 55, heartRateZones: [2: 120...140])
+        guard case .run(let run) = workout(unknown).resolved(for: athlete).watchPlan(date: today) else { return }
+        #expect(run.structure?.blocks[0].steps[0].minHeartrate == 120)
+    }
+
     /// The server finds a workout by the ID of its week.
     @Test func handPlannedWeeksKeepTheServersID() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -454,6 +506,54 @@ struct LocalDatabaseTests {
         #expect(try await db.listSavedWorkouts().isEmpty)
         try await db.markSent(try await db.collectDirtyMutations())
         #expect(try await db.collectDirtyMutations().isEmpty)
+    }
+
+    @Test func worksOutRunsAgainForAppleHealthZonesAndTheAthletesMaximum() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = makeStore()
+        let today = DateFormatting.today(in: .current)
+        func upload(_ workouts: [HealthWorkoutUpload]? = nil, zones: [Int]?) async throws {
+            _ = try await store.ingestAppleHealth(AppleHealthSyncRequest(
+                enable: true, characteristics: HealthCharacteristicsUpload(biologicalSex: "male", heartRateZoneStarts: zones), workouts: workouts,
+                dailyMetrics: [HealthDailyUpload(date: today, restingHeartRate: 50)], final: true
+            ))
+        }
+        func run() async throws -> HealthRunSummary? { try await store.loadRuns().runs.first?.health }
+        func setMax(_ bpm: Int?) async throws {
+            var athlete = try await store.loadSettings().athlete
+            athlete.maxHeartRate = bpm
+            _ = try await store.updateSettings(SettingsPatch(athlete: athlete))
+        }
+
+        // With a maximum of 190 and a resting heart rate of 50, 150 bpm is in zone 3.
+        try await upload([HealthWorkoutUpload(
+            id: "run", activityType: "running", startDate: "\(today)T00:10:00Z", endDate: "\(today)T00:40:00Z", durationSeconds: 1800,
+            distanceMeters: 5000, stats: .init(heartRate: .init(avg: 150, max: 190)),
+            series: .init(heartRate: stride(from: 0, through: 1800, by: 5).map { [Double($0), (900...915).contains($0) ? 190 : 150] })
+        )], zones: nil)
+        let estimated = try await run()
+        #expect(estimated?.hrZoneSeconds == [0, 0, 1780, 0, 20])
+
+        try await upload(zones: [120, 130, 145, 170])
+        #expect(try await run()?.hrZoneSeconds == [0, 0, 0, 1780, 20])
+        #expect(try await run()?.trimp == estimated?.trimp)
+        try await setMax(210)
+        #expect(try await run()?.hrZoneSeconds == [0, 0, 0, 1780, 20])
+        #expect(try #require(await run()?.trimp) < #require(estimated?.trimp))
+        let health = try await store.loadFitness().health
+        #expect(health?.maxHeartRate == 210 && health?.zonesSource == "apple_health")
+        #expect(health?.zones.map(\.minBpm) == [115, 120, 130, 145, 170])
+
+        // The iPad has the same zones, which only the iPhone reads.
+        #expect(try await store.db.collectDirtyMutations().settings?.heartRateZones?.value == [120, 130, 145, 170])
+
+        // Zones that can't be read right now stay. Ones that are gone don't.
+        try await upload(zones: nil)
+        #expect(try await run()?.hrZoneSeconds == [0, 0, 0, 1780, 20])
+        try await upload(zones: [])
+        try await setMax(nil)
+        #expect(try await run()?.hrZoneSeconds == estimated?.hrZoneSeconds)
+        #expect(try await run()?.trimp == estimated?.trimp)
     }
 
     @Test func deletingAllDataAlsoDeletesItFromICloud() async throws {

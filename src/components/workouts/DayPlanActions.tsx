@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { ArrowLeftRight, Dumbbell, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { PlanDayChange } from '../../../shared/planEditing';
+import { athleteZones } from '../../../shared/targetZones';
 import type { TrainingDay } from '../../../shared/trainingWeeks';
 import type { PlannedWorkout, UnitPreference, WorkoutTemplate } from '../../../shared/types';
 import { plannedWorkoutTemplate, strengthAddonTemplate } from '../../../shared/workoutFiles';
@@ -19,6 +20,10 @@ export interface DayPlanning {
   /** Where a day's workout can move. */
   days: TrainingDay[];
   units: UnitPreference;
+  /** The athlete's current VDOT. */
+  vdot?: number;
+  /** From the athlete's profile. */
+  maxHeartRate?: number | null;
   /** Rejects when the plan wasn't changed. */
   onChangePlan: (days: PlanDayChange[]) => Promise<void>;
 }
@@ -47,7 +52,7 @@ export function usePlannedWorkoutActions({
   if (!planning) return { actions: [], dialogs: null };
 
   const { date } = day;
-  const { onChangePlan, units } = planning;
+  const { onChangePlan, units, vdot, maxHeartRate } = planning;
   const isSecondRun = day.workout?.secondRun?.id === workout.id;
   const isRest = workout.workoutType === 'rest';
   const template = isAddedStrength ? strengthAddonTemplate(workout) : plannedWorkoutTemplate(workout);
@@ -100,6 +105,8 @@ export function usePlannedWorkoutActions({
           <EditDialog
             workout={template}
             units={units}
+            vdot={vdot}
+            maxHeartRate={maxHeartRate}
             lockType={isAddedStrength}
             runsOnly={isSecondRun}
             onSubmit={(edited) =>
@@ -168,7 +175,7 @@ export function AddWorkoutButton({ day, planning }: { day: TrainingDay; planning
 function EditDialog(
   props: Pick<
     Parameters<typeof WorkoutEditorDialog>[0],
-    'workout' | 'units' | 'lockType' | 'runsOnly' | 'onSubmit' | 'onClose'
+    'workout' | 'units' | 'vdot' | 'maxHeartRate' | 'lockType' | 'runsOnly' | 'onSubmit' | 'onClose'
   >
 ) {
   const { courses } = useWorkoutLibrary();
@@ -178,7 +185,7 @@ function EditDialog(
 /** Picks a workout for the day, or builds one. */
 function AddWorkoutDialogs({
   day,
-  planning: { units, onChangePlan },
+  planning: { units, vdot, maxHeartRate, onChangePlan },
   isStrength = false,
   onClose,
 }: {
@@ -199,6 +206,8 @@ function AddWorkoutDialogs({
       newType={isStrength ? 'strength' : 'easy'}
       lockType={isStrength}
       units={units}
+      vdot={vdot}
+      maxHeartRate={maxHeartRate}
       courses={library.courses}
       submitLabel={`Add to ${day.dayOfWeek}`}
       replaces={(workout) => {
@@ -214,6 +223,7 @@ function AddWorkoutDialogs({
       day={day}
       library={library}
       units={units}
+      athlete={athleteZones(vdot, maxHeartRate, null)}
       strengthOnly={isStrength}
       onPick={add}
       onNew={() => setIsNew(true)}

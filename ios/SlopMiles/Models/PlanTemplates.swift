@@ -72,6 +72,9 @@ nonisolated struct WeekFile: Codable, Sendable, Equatable {
             shared.workout?.courseId = nil
             if shared.workout != nil { shared.secondRun = day.workout?.second?.template }
             shared.secondRun?.courseId = nil
+            // Whoever opens it has zones of their own.
+            shared.workout = shared.workout?.withoutZoneRanges
+            shared.secondRun = shared.secondRun?.withoutZoneRanges
             return shared.workout == nil && shared.strength == nil ? nil : shared
         }
         if days.isEmpty { return nil }
@@ -84,10 +87,10 @@ nonisolated struct WeekFile: Codable, Sendable, Equatable {
         var file = self
         file.days = try days.map { day in
             var day = day
-            day.workout = try day.workout?.validated()
+            day.workout = try day.workout?.validated().withoutZoneRanges
             day.strength = try day.strength?.validated()
             day.workout?.courseId = nil
-            day.secondRun = try day.secondRun?.validated()
+            day.secondRun = try day.secondRun?.validated().withoutZoneRanges
             day.secondRun?.courseId = nil
             if let second = day.secondRun {
                 guard !second.isStrength, day.workout?.isStrength == false else { throw WorkoutFile.Problem.notAWorkout }

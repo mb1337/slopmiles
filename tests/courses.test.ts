@@ -211,6 +211,22 @@ describe('measured courses', () => {
     });
   });
 
+  it('keeps the zone of steps the coach leaves alone, and drops it from a step with another target', () => {
+    const structure = {
+      warmup: { durationSeconds: 600, minHeartrate: 120, maxHeartrate: 140, targetZone: 'hrZ2' as const },
+      blocks: [
+        { repeat: 1, steps: [{ purpose: 'work' as const, durationSeconds: 1200, minSpeedMps: 3.7345236, maxSpeedMps: 3.9160019, targetZone: 'paceT' as const }] },
+      ],
+    };
+    withWorkspace([run(0, { structure })], ({ day, changes }) => {
+      assert.deepEqual(changes(), []);
+      day.title = 'Cruise';
+      assert.deepEqual(changes()[0].patch.structure, structure);
+      day.structure.blocks[0].steps[0].pace = '7:30-7:40';
+      assert.equal(changes()[0].patch.structure?.blocks[0].steps[0].targetZone, undefined);
+    });
+  });
+
   it('leaves days planned before the rule alone, but validates them if replanned, and blocks removed courses', () => {
     const structure = { blocks: [{ repeat: 6, steps: [{ purpose: 'work' as const, distanceMeters: 800, minSpeedMps: 4, maxSpeedMps: 4.1 }] }] };
     withWorkspace([run(0, { structure })], ({ dir, day, validate, changes }) => {

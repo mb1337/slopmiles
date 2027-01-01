@@ -184,7 +184,10 @@ struct WorkoutEditorView: View {
     }
 
     private func targetText(_ step: WorkoutStep) -> String? {
-        [units.target(of: step, treadmill: draft.isTreadmill), step.cue?.nonEmpty].compactMap(\.self).joined(separator: " · ").nonEmpty
+        let step = step.resolved(for: session?.athleteZones)
+        return [
+            units.target(of: step, treadmill: draft.isTreadmill), step.zoneRange == nil ? nil : step.zone?.name, step.cue?.nonEmpty,
+        ].compactMap(\.self).joined(separator: " · ").nonEmpty
     }
 
     private var steps: some View {
@@ -323,7 +326,8 @@ struct WorkoutEditorView: View {
     }
 
     private func text(of step: some EditableStep) -> String {
-        step.summary(units: units, isTreadmill: draft.isTreadmill)
+        guard let run = step as? WorkoutStep else { return step.summary(units: units, isTreadmill: draft.isTreadmill) }
+        return run.resolved(for: session?.athleteZones).summary(units: units, isTreadmill: draft.isTreadmill)
     }
 
     // MARK: Reaching a step
@@ -475,6 +479,7 @@ extension WorkoutStep: EditableStep {
         [
             units.goal(of: self) ?? String(localized: "Until you end it"),
             units.target(of: self, treadmill: isTreadmill),
+            zoneRange == nil ? nil : zone?.name,
             cue?.nonEmpty,
         ].compactMap(\.self).joined(separator: " · ")
     }

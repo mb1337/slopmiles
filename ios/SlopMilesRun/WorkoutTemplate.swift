@@ -242,11 +242,14 @@ nonisolated extension WorkoutTemplate {
         }
         let speed = try range(step.minSpeedMps, step.maxSpeedMps, in: Limits.speed)
         let heartRate = try range(step.minHeartrate, step.maxHeartrate, in: Limits.heartRate)
-        guard isTreadmill || speed == nil || heartRate == nil else {
+        // A belt is set to a speed of its own.
+        let zone = isTreadmill && step.zone?.isPace == true ? nil : step.zone
+        guard isTreadmill || (speed == nil && zone?.isPace != true) || (heartRate == nil && zone?.isPace != false) else {
             throw Problem(String(localized: "A step targets pace or heart rate, not both."))
         }
         (result.minSpeedMps, result.maxSpeedMps) = (speed?.lowerBound, speed?.upperBound)
         (result.minHeartrate, result.maxHeartrate) = (heartRate?.lowerBound, heartRate?.upperBound)
+        result.zone = zone
         if isTreadmill, let incline = step.inclinePercent {
             guard Limits.incline.contains(incline) else { throw outOfRange }
             result.inclinePercent = incline

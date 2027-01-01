@@ -841,7 +841,29 @@ nonisolated struct HealthKitReader: HealthDataReading, Sendable {
         if let sample = (try? await height.result(for: store))?.first {
             out.heightCm = (sample.quantity.doubleValue(for: .meterUnit(with: .centi)) * 10).rounded() / 10
         }
-        return out.dateOfBirth == nil && out.biologicalSex == nil && out.heightCm == nil ? nil : out
+        out.heartRateZoneStarts = await heartRateZoneStarts()
+        return out == HealthCharacteristicsUpload() ? nil : out
+    }
+
+    /// Where zones 2 to 5 start, as the watch shows them. Empty without five zones, and nil when they can't be read,
+    /// as before iOS 27 or while the iPhone is locked.
+    private func heartRateZoneStarts() async -> [Int]? {
+        guard #available(iOS 27.0, *) else { return nil }
+        do {
+            return Self.zoneStarts(try await store.preferredWorkoutZoneConfiguration(for: HKQuantityType(.heartRate)))
+        } catch {
+            return nil
+        }
+    }
+
+    @available(iOS 27.0, *)
+    static func zoneStarts(_ configuration: HKWorkoutZoneConfiguration?) -> [Int] {
+        guard let zones = configuration?.zones, zones.count == 5 else { return [] }
+        let beats = HKUnit.count().unitDivided(by: .minute())
+        let starts = zip(zones, zones.dropFirst()).compactMap { lower, upper in
+            (upper.minimum ?? lower.maximum).map { Int($0.doubleValue(for: beats).rounded()) }
+        }
+        return starts.count == 4 && zip(starts, starts.dropFirst()).allSatisfy(<) ? starts : []
     }
 
     // MARK: Names

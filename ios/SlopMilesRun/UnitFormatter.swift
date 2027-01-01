@@ -114,7 +114,7 @@ extension UnitFormatter {
     nonisolated var speedUnitMps: Double { (units == .mi ? 1609.344 : 1000) / 3600 }
 
     /// "3:12–3:17" for a rep, "6:25–6:35 /mi" for longer or timed steps, or "150–160 bpm", or on a treadmill "9.2 mph at 1% · 150–160 bpm"
-    /// (`formatStepTarget`). Nil when the step has no range.
+    /// (`formatStepTarget`). A zone without its range goes by its name: "Easy pace". Nil when the step has no target.
     nonisolated func target(of step: WorkoutStep, treadmill: Bool = false) -> String? {
         if treadmill {
             var speed: String?
@@ -137,7 +137,7 @@ extension UnitFormatter {
             let (from, to) = (paceClock(speedMps: fast), paceClock(speedMps: slow))
             return "\(from == to ? from : "\(from)–\(to)") /\(unitLabel)"
         }
-        guard let low = step.minHeartrate, let high = step.maxHeartrate else { return nil }
+        guard let low = step.minHeartrate, let high = step.maxHeartrate else { return step.zone?.name }
         return "\(Int(low))–\(Int(high)) bpm"
     }
 }

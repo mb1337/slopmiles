@@ -34,6 +34,7 @@ import type {
   ThemeMode,
   WeeklyReportRecord,
 } from '../../shared/types';
+import { MAX_HEART_RATE_RANGE } from '../../shared/types';
 import { api, AuthRequiredError } from '../lib/api';
 import { useCopyFeedback } from '../lib/useCopyFeedback';
 import {
@@ -112,6 +113,75 @@ type ProfileSaveStatus = 'idle' | 'error';
 
 const PROFILE_AUTOSAVE_DEBOUNCE_MS = 500;
 
+/** Blank goes by the estimate. What isn't a heart rate yet, as halfway through typing one, isn't saved. */
+function MaxHeartRateInput({
+  id,
+  value,
+  saved,
+  onChange,
+  onBlur,
+}: {
+  id: string;
+  value: number | null;
+  /** The one on the server. */
+  saved: number | null;
+  onChange: (value: number | null) => void;
+  onBlur: () => void;
+}) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const [estimate, setEstimate] = useState<number>();
+  useEffect(() => {
+    if (saved !== null) return;
+    let isCurrent = true;
+    api.getFitness().then(
+      ({ health }) => {
+        if (isCurrent) setEstimate(health?.maxHeartRate);
+      },
+      () => undefined
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [saved]);
+  const { min, max } = MAX_HEART_RATE_RANGE;
+  const parse = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text) : NaN);
+  const isInvalid = typed !== null && typed.trim() !== '' && !(parse(typed) >= min && parse(typed) <= max);
+  const [showsInvalid, setShowsInvalid] = useState(false);
+  return (
+    <>
+      <input
+        id={id}
+        name="maxHeartRate"
+        type="text"
+        inputMode="numeric"
+        maxLength={3}
+        value={typed ?? value ?? ''}
+        placeholder={estimate ? `${estimate} (estimate)` : 'Estimate'}
+        aria-describedby={`${id}-hint`}
+        aria-invalid={showsInvalid && isInvalid}
+        onChange={(e) => {
+          const text = e.target.value;
+          const bpm = parse(text);
+          setTyped(text);
+          if (!text.trim()) onChange(null);
+          else if (bpm >= min && bpm <= max) onChange(bpm);
+        }}
+        onBlur={() => {
+          setShowsInvalid(isInvalid);
+          if (!isInvalid) setTyped(null);
+          onBlur();
+        }}
+        className="slop-input mt-1 w-full rounded-xl px-3 py-2 font-mono-num text-base font-medium sm:text-sm"
+      />
+      <p id={`${id}-hint`} className="mt-1 text-xs text-stone-600 dark:text-stone-400">
+        {showsInvalid && isInvalid
+          ? `Enter ${min} to ${max}, or leave it blank.`
+          : 'For training load and heart rate targets. Leave blank to estimate it from your runs and age.'}
+      </p>
+    </>
+  );
+}
+
 export function SettingsView({
   settings,
   scheduler,
@@ -141,6 +211,7 @@ export function SettingsView({
   const goalEventId = useId();
   const runDaysId = useId();
   const longRunDayId = useId();
+  const maxHeartRateId = useId();
   const weekStartId = useId();
   const timezoneId = useId();
   const unitsId = useId();
@@ -867,6 +938,22 @@ export function SettingsView({
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div className="min-w-0">
+                <label
+                  htmlFor={maxHeartRateId}
+                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                >
+                  Max Heart Rate (bpm)
+                </label>
+                <MaxHeartRateInput
+                  id={maxHeartRateId}
+                  value={athlete.maxHeartRate ?? null}
+                  saved={settings.athlete.maxHeartRate ?? null}
+                  onChange={(maxHeartRate) => updateAthlete({ maxHeartRate }, 'debounced')}
+                  onBlur={() => void flushAthleteSave()}
+                />
               </div>
 
               <div className="min-w-0">

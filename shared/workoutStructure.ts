@@ -1,4 +1,5 @@
 import { formatClock, formatDistanceFromMeters, formatPaceClock } from './format.js';
+import { targetZoneName } from './targetZones.js';
 import type {
   StrengthActivityType,
   StrengthBlock,
@@ -311,14 +312,16 @@ export function formatStepGoal(step: WorkoutStep, units: UnitPreference): string
 /**
  * What to aim for in a step: a rep's total time ("3:12–3:17"), a pace range ("6:25–6:35 /mi") for
  * longer or timed steps, or a heart rate range ("150–160 bpm"). On a treadmill, its belt speed,
- * incline and heart rate: "9.2 mph at 1% · 150–160 bpm". Empty when it has none.
+ * incline and heart rate: "9.2 mph at 1% · 150–160 bpm". A zone without its range goes by its name:
+ * "Easy pace". Empty when it has no target.
  */
 export function formatStepTarget(
   step: WorkoutStep,
   units: UnitPreference,
   { treadmill = false }: { treadmill?: boolean } = {}
 ): string {
-  const heartRate = step.minHeartrate && step.maxHeartrate ? `${step.minHeartrate}–${step.maxHeartrate} bpm` : '';
+  const zone = step.targetZone ? targetZoneName(step.targetZone) : '';
+  const heartRate = step.minHeartrate && step.maxHeartrate ? `${step.minHeartrate}–${step.maxHeartrate} bpm` : zone;
   if (treadmill) {
     const speed = step.minSpeedMps && step.maxSpeedMps
       ? `${formatSpeedRange(step, units, '–')} ${units === 'mi' ? 'mph' : 'km/h'}`

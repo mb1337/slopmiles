@@ -118,7 +118,7 @@ export function WeekPlanActions({
           file={importing}
           units={units}
           submitLabel={importing.kind === 'week' ? 'Add to This Week' : 'Add to the First Free Day'}
-          note="Workouts from today on are replaced where the file has one. Paces are the ones in the file."
+          note="Workouts from today on are replaced where the file has one. Zones, such as Easy or Z2, use your own VDOT and heart rate. Other paces are the ones in the file."
           onSubmit={async () => {
             if (importing.kind === 'week') {
               const changes = weekFileChanges(importing.days, week);

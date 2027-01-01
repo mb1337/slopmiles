@@ -13,10 +13,15 @@ nonisolated struct AthleteProfile: Codable, Sendable, Hashable {
     var strengthDaysPerWeek: Int?
     var strengthEquipment: String?
     var strengthNotes: String?
+    /// In bpm, as the athlete knows it. Without one it's estimated from their runs and age.
+    var maxHeartRate: Int?
+
+    /// What the maximum heart rate can be.
+    static let maxHeartRates = 100...230
 
     private enum CodingKeys: String, CodingKey {
         case name, goalEvent, runDaysPerWeek, preferredLongRunDay, units, location, injuriesOrConstraints
-        case coachingPhilosophy, strengthDaysPerWeek, strengthEquipment, strengthNotes
+        case coachingPhilosophy, strengthDaysPerWeek, strengthEquipment, strengthNotes, maxHeartRate
     }
 
     /// The profile as it's saved. Compare with this, so a trailing space in the name isn't an edit.
@@ -27,7 +32,7 @@ nonisolated struct AthleteProfile: Codable, Sendable, Hashable {
     }
 
     /// Writes every field, since `PUT /api/settings` merges the profile: a missing
-    /// `runDaysPerWeek` would keep the old value, while `null` means "Flexible".
+    /// `runDaysPerWeek` would keep the old value, while `null` means "Flexible". The same goes for `maxHeartRate`.
     func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(name, forKey: .name)
@@ -41,6 +46,7 @@ nonisolated struct AthleteProfile: Codable, Sendable, Hashable {
         try c.encode(strengthDaysPerWeek ?? 0, forKey: .strengthDaysPerWeek)
         try c.encode(strengthEquipment ?? "", forKey: .strengthEquipment)
         try c.encode(strengthNotes ?? "", forKey: .strengthNotes)
+        if let maxHeartRate { try c.encode(maxHeartRate, forKey: .maxHeartRate) } else { try c.encodeNil(forKey: .maxHeartRate) }
     }
 }
 

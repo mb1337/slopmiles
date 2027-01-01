@@ -333,7 +333,7 @@ final class AppSession {
             shoes: hasLoadedShoes ? WatchLink.shoes(shoes, naming: shoeNaming) : nil,
             accent: SlopTheme.widgetColors(settings.themeColor).accentDark,
             theme: settings.themeColor,
-            saved: library.watchPlans(courses: (courses ?? []).filter { !$0.isTrack }.map(\.course))
+            saved: library.watchPlans(courses: (courses ?? []).filter { !$0.isTrack }.map(\.course), athlete: athleteZones)
         )) { [weak self] shoe in
             try? await self?.call { try await $0.shoeImageData(id: shoe.id, version: self?.shoe(id: shoe.id)?.imageUpdatedAt) }
         }
@@ -613,6 +613,15 @@ final class AppSession {
         hasLoadedRaces = true
     }
 
+    /// What a zone in a workout is for the athlete now.
+    var athleteZones: AthleteZones {
+        let health = fitness?.health
+        return AthleteZones(
+            vdot: settings?.currentVdot?.value, ownMaxHeartRate: settings?.athlete.maxHeartRate,
+            estimatedMaxHeartRate: health?.maxHeartRate, zones: health?.zones ?? [], areApples: health?.zonesSource == "apple_health"
+        )
+    }
+
     func loadFitness() async {
         fitnessRequests += 1
         let request = fitnessRequests
@@ -622,10 +631,13 @@ final class AppSession {
             try Task.checkCancellation()
             guard request > loadedFitnessRequest else { return }
             loadedFitnessRequest = request
+            let zones = athleteZones
             self.fitness = fitness
             fitnessLoadError = nil
             // The coach can set VDOT in the background.
             if settings != nil, settings?.currentVdot != fitness.currentVdot { settings?.currentVdot = fitness.currentVdot }
+            // The watch has the saved workouts with what their zones were.
+            if athleteZones != zones { updateWatch() }
             publishFitnessSnapshot()
         } catch where error.isCancellation {
             return
@@ -843,6 +855,8 @@ final class AppSession {
 
     /// Changes days of the plan, all or none.
     func changePlan(_ days: [PlanDayChange]) async throws {
+        // Servers from before workouts had zones only keep the ranges.
+        let days = isLocal ? days : days.map { $0.resolved(for: athleteZones) }
         reports = try await call { try await $0.changePlanDays(days) }
         rebuildTrainingWeeks()
     }
@@ -1001,12 +1015,18 @@ final class AppSession {
 
     /// Saves a partial settings update and applies plans whose workout times moved.
     func updateSettings(_ patch: SettingsPatch) async throws {
+        let previousMax = settings?.athlete.maxHeartRate
         let response = try await call { try await $0.updateSettings(patch) }
         apply(response.settings)
         if let scheduler = response.scheduler {
             usageLimitRetryAt = scheduler.usageLimitRetryAt
         }
         for report in response.updatedReports ?? [] { replace(report) }
+        // Every run's time in zones and training load go by it.
+        if response.settings.athlete.maxHeartRate != previousMax {
+            try? await loadRuns()
+            await loadFitness()
+        }
     }
 
     /// Days planned by hand from today on, which the coach's plan would replace.

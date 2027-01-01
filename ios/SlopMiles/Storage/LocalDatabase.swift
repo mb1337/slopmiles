@@ -622,6 +622,10 @@ actor LocalDatabase {
                 if let val = try? decoder.decode(String.self, from: data) {
                     payload.themeMode = TimestampedSetting(value: val, updatedAt: updatedAt)
                 }
+            case "heartRateZones":
+                if let val = try? decoder.decode([Int].self, from: data) {
+                    payload.heartRateZones = TimestampedSetting(value: val, updatedAt: updatedAt)
+                }
             default:
                 break
             }
@@ -1823,6 +1827,8 @@ actor LocalDatabase {
                 if let v = try? decoder.decode(ThemeColorID.self, from: data) { settings.themeColor = .init(value: v, updatedAt: updatedAt) }
             case "themeMode":
                 if let v = try? decoder.decode(String.self, from: data) { settings.themeMode = .init(value: v, updatedAt: updatedAt) }
+            case "heartRateZones":
+                if let v = try? decoder.decode([Int].self, from: data) { settings.heartRateZones = .init(value: v, updatedAt: updatedAt) }
             default: break
             }
         }
@@ -1994,6 +2000,7 @@ actor LocalDatabase {
                 if let s = settings.notifications { try saveSetting("notifications", value: s.value, updatedAt: s.updatedAt, markDirty: false) }
                 if let s = settings.themeColor { try saveSetting("themeColor", value: s.value, updatedAt: s.updatedAt, markDirty: false) }
                 if let s = settings.themeMode { try saveSetting("themeMode", value: s.value, updatedAt: s.updatedAt, markDirty: false) }
+                if let s = settings.heartRateZones { try saveSetting("heartRateZones", value: s.value, updatedAt: s.updatedAt, markDirty: false) }
             }
             // Tier 2
             let tz = TimeZone.current

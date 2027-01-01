@@ -258,6 +258,8 @@ nonisolated struct HealthCharacteristicsUpload: Codable, Sendable, Hashable {
     var dateOfBirth: String?
     var biologicalSex: String?
     var heightCm: Double?
+    /// Where zones 2 to 5 start in Apple Health, in bpm. Empty when there are none, and nil when they can't be read.
+    var heartRateZoneStarts: [Int]?
 }
 
 nonisolated struct AppleHealthSyncRequest: Encodable, Sendable {

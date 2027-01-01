@@ -66,7 +66,7 @@ nonisolated extension WorkoutTemplate {
         workout.targetPaceDescription = nil
         guard structure.warmup == nil, structure.cooldown == nil, structure.blocks.count == 1,
               let block = structure.blocks.first, block.repeat == 1, block.optional == nil, block.steps.count == 1,
-              let step = block.steps.first, step.minSpeedMps == nil, step.minHeartrate == nil, step.inclinePercent == nil
+              let step = block.steps.first, step.minSpeedMps == nil, step.minHeartrate == nil, step.targetZone == nil, step.inclinePercent == nil
         else {
             workout.targetHrZone = nil
             return workout
@@ -85,6 +85,7 @@ nonisolated extension WorkoutTemplate {
         if isOn { (track, courseId) = (nil, nil) }
         structure?.changeSteps { step in
             if isOn {
+                if step.zone?.isPace == true { step.zone = nil }
                 if let meters = step.distanceMeters {
                     // At a middling pace, to the half minute.
                     step.durationSeconds = max(30, (meters / 3 / 30).rounded() * 30)
@@ -92,7 +93,7 @@ nonisolated extension WorkoutTemplate {
                 }
             } else {
                 step.inclinePercent = nil
-                if step.minHeartrate != nil { (step.minSpeedMps, step.maxSpeedMps) = (nil, nil) }
+                if step.minHeartrate != nil || step.zone != nil { (step.minSpeedMps, step.maxSpeedMps) = (nil, nil) }
             }
         }
     }
@@ -146,16 +147,6 @@ extension WorkoutTemplate {
         case .recovery: String(localized: "Recovery Run")
         case .race: String(localized: "Race")
         default: workoutType.label
-        }
-    }
-}
-
-private nonisolated extension WorkoutStructure {
-    mutating func changeSteps(_ change: (inout WorkoutStep) -> Void) {
-        if warmup != nil { change(&warmup!) }
-        if cooldown != nil { change(&cooldown!) }
-        for block in blocks.indices {
-            for step in blocks[block].steps.indices { change(&blocks[block].steps[step]) }
         }
     }
 }

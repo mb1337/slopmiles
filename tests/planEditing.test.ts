@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, describe, it } from 'node:test';
 import type { PlannedWorkout, WeeklyReportRecord, WorkoutTemplate } from '../shared/types.js';
-import { readWorkoutFile, WorkoutFileError, writeWorkoutFile } from '../shared/workoutFiles.js';
+import { plannedWorkoutTemplate, readWorkoutFile, WorkoutFileError, writeWorkoutFile } from '../shared/workoutFiles.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-plan-editing-test-'));
 process.env.DATA_DIR = tmpDir;
@@ -201,6 +201,59 @@ describe('planning by hand', () => {
       ).then((reports) => reports[0]?.analysis.plan.map((w) => w.date)),
       [mon, wed]
     );
+  });
+
+  it('saves a zone by name, and works it out when the workout is planned or copied', async () => {
+    const setVdot = (value: number) =>
+      db.saveCurrentVdot({ value, source: 'manual', detail: 'Test', effortDate: today }, { setBy: 'athlete' });
+    const step = (report: WeeklyReportRecord[], date: string) =>
+      report.flatMap(({ analysis }) => analysis.plan).find((workout) => workout.date === date)?.structure?.blocks[0].steps[0];
+    setVdot(50);
+    // As an editor sends one that was already on a day.
+    const put = routes.find(({ method, path: p }) => method === 'put' && p === '/api/saved-workouts/:id');
+    const { body } = await put!.handle({
+      params: { id: 'tempo' },
+      query: {},
+      body: {
+        workout: {
+          title: 'Tempo',
+          workoutType: 'tempo',
+          structure: {
+            blocks: [
+              { repeat: 1, steps: [{ purpose: 'work', distanceMeters: 5000, minSpeedMps: 3, maxSpeedMps: 3.1, targetZone: 'paceT' }] },
+            ],
+          },
+        },
+      },
+    });
+    const [{ workout }] = (body as { workouts: { workout: WorkoutTemplate }[] }).workouts;
+    assert.deepEqual(workout.structure?.blocks[0].steps[0], { purpose: 'work', distanceMeters: 5000, targetZone: 'paceT' });
+
+    const before = step(await changeDays({ date: mon, workout }), mon);
+    assert.equal(before?.targetZone, 'paceT');
+    assert.ok(before.minSpeedMps && before.maxSpeedMps && before.minSpeedMps < before.maxSpeedMps);
+
+    setVdot(55);
+    const plan = await changeDays({ date: tue, workout }, { date: wed, from: mon });
+    // The plan stays as it was made; what is added now goes by the new VDOT, also as a copy.
+    assert.deepEqual(step(plan, mon), before);
+    assert.ok(step(plan, tue)!.minSpeedMps! > before.minSpeedMps);
+    assert.deepEqual(step(plan, wed), step(plan, tue));
+    // Editing something else of a planned workout, or moving it, doesn't change its pace either.
+    const moved = await changeDays({ date: thu, from: mon }, { date: mon, clear: true });
+    assert.deepEqual(step(moved, thu), before);
+    const planned = moved.flatMap(({ analysis }) => analysis.plan).find(({ date }) => date === thu)!;
+    const edited = plannedWorkoutTemplate(planned)!;
+    assert.deepEqual(step(await changeDays({ date: thu, workout: { ...edited, title: 'Renamed' }, editing: planned.id }), thu), before);
+
+    // A range in percent of VO2max goes by the VDOT too: threshold is 83 to 88%.
+    const own = { ...workout, structure: { blocks: [{ repeat: 1, steps: [{ purpose: 'work', distanceMeters: 5000, targetZone: 'vo2max:83-88' }] }] } };
+    const byPercent = step(await changeDays({ date: mon, workout: own }), mon);
+    assert.deepEqual({ ...byPercent, targetZone: 'paceT' }, step(plan, tue));
+
+    // Nothing to work a heart rate zone out from yet.
+    const unknown = { ...workout, structure: { blocks: [{ repeat: 1, steps: [{ purpose: 'work', durationSeconds: 600, targetZone: 'hrZ2' }] }] } };
+    assert.deepEqual(step(await changeDays({ date: mon, workout: unknown }), mon), unknown.structure.blocks[0].steps[0]);
   });
 
   it('keeps strength next to a run, whichever comes first', async () => {

@@ -6,6 +6,7 @@ import { formatClock, formatPaceClock } from '../../shared/format';
 import type {
   StrengthActivityType,
   StrengthStep,
+  TargetZone,
   UnitPreference,
   WorkoutBlock,
   WorkoutStep,
@@ -13,6 +14,18 @@ import type {
   WorkoutType,
 } from '../../shared/types';
 import { formatStepGoal, formatStepTarget } from '../../shared/workoutStructure';
+import {
+  isPaceZone,
+  PERCENT_LIMITS,
+  percentsOf,
+  percentZone,
+  targetZoneRange,
+  withoutZoneRange,
+  zoneRangeOf,
+  type AthleteZones,
+  type PercentOf,
+  type TargetRange,
+} from '../../shared/targetZones';
 import { parseWorkoutTemplate, TEMPLATE_LIMITS } from '../../shared/workoutTemplates';
 import { estimateTemplateMinutes } from '../../shared/planEditing';
 import { formatDistance, formatMinutes, WORKOUT_STYLES } from './format';
@@ -39,6 +52,13 @@ export interface RunStepDraft {
   target: StepTarget;
   low: string;
   high: string;
+  /**
+   * Goes before `low` and `high`. `range` is what the plan has for it, which stays as it is; without one it's what the
+   * athlete's zone is now.
+   */
+  zone: { id: TargetZone; range?: TargetRange } | null;
+  /** The fields for a range of one's own in percent. `zone` is what they say, or null while they don't make sense. */
+  percent: { low: string; high: string } | null;
   speed: string;
   incline: string;
   cue: string;
@@ -98,8 +118,13 @@ export function runStepDraft(
     treadmill && minSpeedMps && maxSpeedMps
       ? [...new Set([minSpeedMps, maxSpeedMps].map((mps) => (mps / beltSpeedUnit(units)).toFixed(1)))]
       : [];
-  const hasPace = !treadmill && Boolean(minSpeedMps && maxSpeedMps);
-  const hasHeartRate = Boolean(minHeartrate && maxHeartrate);
+  const { targetZone } = step;
+  const range = zoneRangeOf(step);
+  const percents = targetZone ? percentsOf(targetZone) : null;
+  const hasPace = !treadmill && Boolean(minSpeedMps && maxSpeedMps) && !targetZone;
+  const hasHeartRate = Boolean(minHeartrate && maxHeartrate) && !targetZone;
+  const isPaceTarget = targetZone ? isPaceZone(targetZone) : hasPace;
+  const isHeartRateTarget = targetZone ? !isPaceZone(targetZone) : hasHeartRate;
   const paceText = (mps: number) =>
     distanceMeters && !durationSeconds ? formatClock(distanceMeters / mps) : formatPaceClock(mps, units);
   return {
@@ -112,7 +137,7 @@ export function runStepDraft(
       ? trimNumber(inMeters ? distanceMeters : distanceMeters / metersPerUnit(units), inMeters ? 0 : 2)
       : '',
     distanceUnit: inMeters ? 'm' : units,
-    target: !treadmill && hasHeartRate ? 'heartRate' : hasPace ? 'pace' : 'none',
+    target: treadmill ? 'none' : isHeartRateTarget ? 'heartRate' : isPaceTarget ? 'pace' : 'none',
     low: hasHeartRate
       ? String(Math.round(minHeartrate!))
       : hasPace
@@ -123,10 +148,42 @@ export function runStepDraft(
       : hasPace
         ? paceText(minSpeedMps!)
         : '',
+    zone: targetZone ? { id: targetZone, ...(range ? { range } : {}) } : null,
+    percent: percents && { low: String(percents.low), high: String(percents.high) },
     speed: speeds.join('-'),
     incline: step.inclinePercent === undefined ? '' : trimNumber(step.inclinePercent, 1),
     cue: step.cue ?? '',
   };
+}
+
+/**
+ * The two ends of a step's target as shown: what was typed, or its zone. Empty when the zone isn't known, or while the
+ * distance is, as it is halfway through typing another.
+ */
+export function shownTarget(
+  step: RunStepDraft,
+  athlete: AthleteZones,
+  units: UnitPreference
+): Pick<RunStepDraft, 'low' | 'high'> {
+  if (!step.zone) return { low: step.low, high: step.high };
+  const range = step.zone.range ?? targetZoneRange(step.zone.id, athlete);
+  const { minSpeedMps, maxSpeedMps, minHeartrate, maxHeartrate } = range ?? {};
+  if (minHeartrate && maxHeartrate) {
+    return { low: String(Math.round(minHeartrate)), high: String(Math.round(maxHeartrate)) };
+  }
+  if (!minSpeedMps || !maxSpeedMps) return { low: '', high: '' };
+  const meters = stepMeters(step, units);
+  const show = (mps: number) =>
+    step.goal !== 'distance' ? formatPaceClock(mps, units) : meters ? formatClock(meters / mps) : '';
+  return { low: show(maxSpeedMps), high: show(minSpeedMps) };
+}
+
+/** A step after typing in the percentages of its target. One alone stands for both ends. */
+export function withPercent(of: PercentOf, percent: NonNullable<RunStepDraft['percent']>): Partial<RunStepDraft> {
+  const filled = [percent.low, percent.high].filter((text) => text.trim()).map(parseNumber);
+  const [low, high = low] = filled;
+  const id = typeof low === 'number' && typeof high === 'number' ? percentZone(of, low, high) : undefined;
+  return { low: '', high: '', percent, zone: id ? { id } : null };
 }
 
 export function strengthStepDraft(step: StrengthStep & { purpose?: 'work' | 'recovery' }): StrengthStepDraft {
@@ -267,6 +324,9 @@ function parseNumber(text: string): number | null {
   return text.trim() && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
+const stepMeters = (step: RunStepDraft, units: UnitPreference) =>
+  (parseNumber(step.distance) ?? 0) * (step.distanceUnit === 'm' ? 1 : metersPerUnit(units));
+
 /** Both ends of a range, where one alone stands for both. */
 function parseRange(texts: string[], parse: (text: string) => number | null, hint: string): [number, number] {
   const filled = texts.filter((text) => text.trim());
@@ -286,10 +346,7 @@ function fromRunStep(step: RunStepDraft, units: UnitPreference, treadmill: boole
     if (!seconds) throw new DraftError('Enter how long each step takes, such as 10:00.');
     result.durationSeconds = seconds;
   } else if (step.goal === 'distance') {
-    const value = parseNumber(step.distance);
-    const meters = isUntouched('goal', 'distance', 'distanceUnit')
-      ? source.distanceMeters
-      : value && value * (step.distanceUnit === 'm' ? 1 : metersPerUnit(units));
+    const meters = isUntouched('goal', 'distance', 'distanceUnit') ? source.distanceMeters : stepMeters(step, units);
     if (!meters) throw new DraftError('Enter how far each step goes, such as 800.');
     result.distanceMeters = meters;
     // Splits only make sense on a rep that's longer than one.
@@ -310,10 +367,19 @@ function fromRunStep(step: RunStepDraft, units: UnitPreference, treadmill: boole
       if (incline === null) throw new DraftError('Enter the incline in percent, such as 1.5.');
       result.inclinePercent = incline;
     }
-  } else if (step.target === 'pace') {
+  }
+  if (step.percent && !step.zone) {
+    const isPace = !treadmill && step.target === 'pace';
+    const { min, max } = PERCENT_LIMITS[isPace ? 'vo2max' : 'hrmax'];
+    throw new DraftError(`Enter percentages of ${isPace ? 'VO2max' : 'your max heart rate'} from ${min} to ${max}, such as 75.`);
+  }
+  if (step.zone) {
+    // Only the zone, unless the plan already has a range for it.
+    Object.assign(result, step.zone.range, { targetZone: step.zone.id });
+  } else if (!treadmill && step.target === 'pace') {
     const meters = result.distanceMeters;
     // A duration says something else once the distance has changed.
-    if (isUntouched('goal', 'target', 'low', 'high') && (!meters || meters === source.distanceMeters)) {
+    if (!source.targetZone && isUntouched('goal', 'target', 'low', 'high') && (!meters || meters === source.distanceMeters)) {
       Object.assign(result, { minSpeedMps: source.minSpeedMps, maxSpeedMps: source.maxSpeedMps });
     } else if (meters) {
       const [fast, slow] = parseRange(
@@ -334,8 +400,7 @@ function fromRunStep(step: RunStepDraft, units: UnitPreference, treadmill: boole
       );
       Object.assign(result, { minSpeedMps: metersPerUnit(units) / slow, maxSpeedMps: metersPerUnit(units) / fast });
     }
-  }
-  if ((!treadmill && step.target === 'heartRate') || (treadmill && (step.low.trim() || step.high.trim()))) {
+  } else if ((!treadmill && step.target === 'heartRate') || (treadmill && (step.low.trim() || step.high.trim()))) {
     const [low, high] = parseRange(
       [step.low, step.high],
       parseNumber,
@@ -394,7 +459,7 @@ export function fromDraft(draft: WorkoutDraft, units: UnitPreference): WorkoutTe
     const only = onlyStep(draft);
     const step = structure.blocks[0]?.steps[0];
     // One step without a target is a steady run.
-    if (only && step && !step.minSpeedMps && !step.minHeartrate && step.inclinePercent === undefined) {
+    if (only && step && !step.minSpeedMps && !step.minHeartrate && !step.targetZone && step.inclinePercent === undefined) {
       if (step.durationSeconds) raw.targetDurationMinutes = step.durationSeconds / 60;
       if (step.distanceMeters) raw.targetDistanceKm = step.distanceMeters / 1000;
       if (step.cue) raw.targetPaceDescription = step.cue;
@@ -435,7 +500,7 @@ export function automaticTitle(draft: WorkoutDraft, units: UnitPreference): stri
   if (!block || !step) return name;
   let goal = '';
   try {
-    goal = formatStepGoal(fromRunStep({ ...step, target: 'none', speed: '', low: '', high: '', incline: '' }, units, false), units);
+    goal = formatStepGoal(fromRunStep({ ...step, target: 'none', speed: '', low: '', high: '', zone: null, percent: null, incline: '' }, units, false), units);
   } catch {
     // Still being typed.
   }
@@ -453,14 +518,13 @@ export function changePlace(draft: WorkoutDraft, place: WorkoutDraft['place'], u
   const [was, is] = [draft.place === 'treadmill', place === 'treadmill'];
   if (was === is) return { ...draft, place };
   const change = (step: RunStepDraft): RunStepDraft => {
-    const next = { ...step, target: 'none' as const, low: '', high: '', speed: '', incline: '' };
-    if ((!was && step.target === 'heartRate') || (was && (step.low.trim() || step.high.trim()))) {
-      Object.assign(next, { target: is ? 'none' : 'heartRate', low: step.low, high: step.high });
+    const next = { ...step, target: 'none' as const, low: '', high: '', zone: null, percent: null, speed: '', incline: '' };
+    if ((!was && step.target === 'heartRate') || (was && (step.zone || step.percent || step.low.trim() || step.high.trim()))) {
+      Object.assign(next, { target: is ? 'none' : 'heartRate', low: step.low, high: step.high, zone: step.zone, percent: step.percent });
     }
     if (is && step.goal === 'distance') {
-      const meters = (parseNumber(step.distance) ?? 0) * (step.distanceUnit === 'm' ? 1 : metersPerUnit(units));
       // At a middling pace, to the half minute.
-      Object.assign(next, { goal: 'time', time: clock(Math.max(30, Math.round(meters / 3 / 30) * 30)) });
+      Object.assign(next, { goal: 'time', time: clock(Math.max(30, Math.round(stepMeters(step, units) / 3 / 30) * 30)) });
     }
     return next;
   };
@@ -519,7 +583,12 @@ export function workoutLines(workout: Steps, units: UnitPreference): string[] {
   if (!structure) return workout.targetPaceDescription ? [workout.targetPaceDescription] : [];
   const describe = (step: WorkoutStep, name = '') => {
     const goal = [formatStepGoal(step, units), name].filter(Boolean).join(' ') || 'Open';
-    const target = formatStepTarget(step, units, workout);
+    const { distanceMeters, splitMeters } = step;
+    const range = zoneRangeOf(step);
+    // "Easy pace 8:15–9:00 /mi"
+    const target = range
+      ? `${formatStepTarget(withoutZoneRange(step), units, workout)} ${formatStepTarget({ distanceMeters, splitMeters, ...range }, units)}`
+      : formatStepTarget(step, units, workout);
     return `${goal}${target ? ` at ${target}` : ''}${step.cue ? ` (${step.cue})` : ''}`;
   };
   return [

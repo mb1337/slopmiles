@@ -74,6 +74,11 @@ nonisolated struct FitnessHealth: Decodable, Sendable, Equatable {
     var load: [LoadDay]
     var zoneWeeks: [ZoneWeek]
     var zones: [HeartRateZone]
+    /// `apple_health` when `zones` are the athlete's own from there, not worked out from the maximum and resting heart rate.
+    var zonesSource: String?
+    /// The athlete's own, else the highest measured or the one for their age. Nil when none is known, only guessed,
+    /// and from older servers.
+    var maxHeartRate: Int?
     var decoupling: [DecouplingRun]
     var vo2Max: [DatedValue]
 
@@ -102,5 +107,17 @@ nonisolated struct FitnessHealth: Decodable, Sendable, Equatable {
         var runId: String
         var date: String
         var pct: Double
+    }
+}
+
+nonisolated extension AthleteZones {
+    /// The athlete's own maximum goes before the one estimated from their runs.
+    init(
+        vdot: Double?, ownMaxHeartRate: Int?, estimatedMaxHeartRate: Int?, zones: [FitnessHealth.HeartRateZone], areApples: Bool
+    ) {
+        self.init(vdot: vdot, maxHeartRate: ownMaxHeartRate ?? estimatedMaxHeartRate)
+        // Otherwise they'd go by a guess.
+        guard areApples || estimatedMaxHeartRate != nil else { return }
+        for zone in zones where zone.minBpm <= zone.maxBpm { heartRateZones[zone.zone] = zone.minBpm...zone.maxBpm }
     }
 }

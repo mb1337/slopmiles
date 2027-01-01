@@ -35,6 +35,8 @@ import {
   getAppleHealthMeta,
   getAppleHealthStatus,
   getAppleHealthUploader,
+  getAthleteProfile,
+  getDataSource,
   getGarminMeta,
   getRunShoeId,
   getScheduleConfig,
@@ -42,9 +44,12 @@ import {
   listHealthDailyMetrics,
   listHealthWorkouts,
   listRunCorrections,
+  listSyncedRuns,
   removeHealthRunReferences,
   saveAppleHealthMeta,
   saveAppleHealthUploader,
+  saveGarminMeta,
+  saveLiveRunsCache,
   setRunShoe,
   upsertHealthDailyMetrics,
   upsertHealthWorkouts,
@@ -274,6 +279,14 @@ export function sanitizeHealthDailyMetrics(raw: unknown): HealthDailyMetrics | n
   return Object.keys(out).length > 1 ? out : null;
 }
 
+/** Four rising heart rates, or an empty list for no zones. */
+function cleanZoneStarts(value: unknown): number[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const starts = value.map((bpm) => num(bpm, 40, 230)).filter((bpm) => bpm !== undefined).map(Math.round);
+  const isRising = starts.every((bpm, i) => i === 0 || bpm > starts[i - 1]);
+  return starts.length === value.length && (starts.length === 0 || starts.length === 4) && isRising ? starts : undefined;
+}
+
 function cleanCharacteristics(value: unknown): HealthCharacteristics | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const c = value as Record<string, unknown>;
@@ -287,6 +300,7 @@ function cleanCharacteristics(value: unknown): HealthCharacteristics | undefined
       | HealthCharacteristics['biologicalSex']
       | undefined,
     heightCm: num(c.heightCm, 50, 260),
+    heartRateZoneStarts: cleanZoneStarts(c.heartRateZoneStarts),
   });
   return Object.keys(out).length ? out : undefined;
 }
@@ -380,6 +394,7 @@ export function getHeartRateProfile(
     workouts: listHealthWorkouts({ source, startDate: addDaysIso(today, -366) }),
     daily: listHealthDailyMetrics({ source, startDate: addDaysIso(today, -60) }),
     characteristics: (source === 'garmin' ? getGarminMeta() : getAppleHealthMeta()).characteristics,
+    athleteMaxHr: getAthleteProfile().maxHeartRate,
     todayIso: today,
   });
 }
@@ -388,7 +403,7 @@ export function getHeartRateProfile(
 const PROJECTION_VERSION = 2;
 
 export const profileKey = (p: HeartRateProfile) =>
-  `${p.maxHr}/${p.restingHr}/${p.sex ?? ''}/v${PROJECTION_VERSION}`;
+  `${p.maxHr}/${p.restingHr}/${p.sex ?? ''}/v${PROJECTION_VERSION}${p.appleZoneStarts ? `/${p.appleZoneStarts.join('-')}` : ''}`;
 
 /** Re-projects Apple Health running workouts into synced runs (all of them, or `ids`). */
 export function reprojectHealthRuns(profile: HeartRateProfile, ids?: string[]): number {
@@ -396,6 +411,35 @@ export function reprojectHealthRuns(profile: HeartRateProfile, ids?: string[]): 
   const workouts = listHealthWorkouts({ runsOnly: true, ...(ids ? { ids } : {}) });
   const runs = workouts.map((w) => healthWorkoutToRun(w, profile, timezone));
   return upsertSyncedRuns(runs, { timezone, sourceOverride: 'apple_health' });
+}
+
+/** Works out the time in zones and the training load of every run again, once the athlete changed their maximum heart rate. */
+export function refreshHealthRuns(): void {
+  for (const source of ['apple_health', 'garmin'] as const) {
+    const storedKey = (source === 'garmin' ? getGarminMeta() : getAppleHealthMeta()).hrProfileKey;
+    // Without one no runs were read yet, and the first sync does all of them.
+    if (!storedKey) continue;
+    const profile = getHeartRateProfile(undefined, source);
+    const hrProfileKey = profileKey(profile);
+    if (hrProfileKey === storedKey) continue;
+    if (source === 'garmin') {
+      const timezone = getScheduleConfig().timezone;
+      const names = new Map(
+        listSyncedRuns({ source, applyCorrections: false }).map((run) => [run.id, run.name])
+      );
+      upsertSyncedRuns(
+        listHealthWorkouts({ source, runsOnly: true }).map((w) =>
+          healthWorkoutToRun(w, profile, timezone, { source, name: names.get(w.id) })
+        ),
+        { timezone, sourceOverride: source }
+      );
+      saveGarminMeta({ ...getGarminMeta(), hrProfileKey });
+    } else {
+      reprojectHealthRuns(profile);
+      saveAppleHealthMeta({ ...getAppleHealthMeta(), hrProfileKey });
+    }
+    if (getDataSource() === source) saveLiveRunsCache(null);
+  }
 }
 
 export interface AppleHealthIngestResult {
@@ -479,11 +523,17 @@ function tagNewRunShoes(runs: HealthWorkoutUpload[]): void {
 function ingestBatch(parsed: ParsedAppleHealthSync): AppleHealthIngestResult {
   const timezone = getScheduleConfig().timezone;
   const previousMeta = getAppleHealthMeta();
+  const characteristics = parsed.characteristics && { ...parsed.characteristics };
+  if (characteristics) {
+    const zoneStarts = characteristics.heartRateZoneStarts ?? previousMeta.characteristics?.heartRateZoneStarts;
+    if (zoneStarts?.length) characteristics.heartRateZoneStarts = zoneStarts;
+    else delete characteristics.heartRateZoneStarts;
+  }
   saveAppleHealthMeta({
     ...previousMeta,
     lastSyncAt: new Date().toISOString(),
     ...(parsed.device ? { device: parsed.device } : {}),
-    ...(parsed.characteristics ? { characteristics: parsed.characteristics } : {}),
+    ...(characteristics ? { characteristics } : {}),
   });
 
   const workoutRows = parsed.workouts.map((workout) => ({
@@ -598,6 +648,7 @@ export function buildHealthCoachContextFromData(options: {
   daily: HealthDailyMetrics[];
   runCorrections?: RunCorrection[];
   characteristics?: HealthCharacteristics;
+  athleteMaxHr?: number | null;
   lastSyncAt?: string;
   device?: string;
   historyDays?: number;
@@ -612,6 +663,7 @@ export function buildHealthCoachContextFromData(options: {
     workouts: options.workouts,
     daily: options.daily,
     characteristics: options.characteristics,
+    athleteMaxHr: options.athleteMaxHr,
     todayIso,
   });
 
@@ -823,7 +875,11 @@ function buildHealthSnapshot(options: {
     );
   }
   lines.push(
-    `- HR zones use max ${profile.maxHr} (${profile.maxHrSource}) and resting ${profile.restingHr} bpm: ${profile.zones
+    `- ${
+      profile.appleZoneStarts
+        ? `HR zones are the athlete's own from Apple Health (max ${profile.maxHr} (${profile.maxHrSource}), resting ${profile.restingHr} bpm)`
+        : `HR zones use max ${profile.maxHr} (${profile.maxHrSource}) and resting ${profile.restingHr} bpm`
+    }: ${profile.zones
       .map((z) => `Z${z.zone} ${z.minBpm}–${z.maxBpm}`)
       .join(', ')}`
   );
@@ -845,6 +901,7 @@ export function buildHealthCoachContext(options: {
   const workouts = listHealthWorkouts({ source, startDate });
   const daily = listHealthDailyMetrics({ source, startDate });
   if (workouts.length === 0 && daily.length === 0) return null;
+  const athleteMaxHr = getAthleteProfile().maxHeartRate;
   if (source === 'garmin') {
     const meta = getGarminMeta();
     return buildHealthCoachContextFromData({
@@ -855,6 +912,7 @@ export function buildHealthCoachContext(options: {
       daily,
       runCorrections: listRunCorrections(),
       characteristics: meta.characteristics,
+      athleteMaxHr,
       lastSyncAt: meta.lastSyncAt,
       device: 'Garmin Connect',
       ...(options.seriesDays !== undefined ? { seriesDays: options.seriesDays } : {}),
@@ -870,6 +928,7 @@ export function buildHealthCoachContext(options: {
     daily,
     runCorrections: listRunCorrections(),
     characteristics: meta.characteristics,
+    athleteMaxHr,
     lastSyncAt: meta.lastSyncAt,
     ...(device ? { device } : {}),
     ...(options.seriesDays !== undefined ? { seriesDays: options.seriesDays } : {}),

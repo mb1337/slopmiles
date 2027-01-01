@@ -351,7 +351,7 @@ Runs come from ${deviceDesc}, which records much more than a run log: second-by-
 ${healthToolList(units)}
 
 ## Reading the numbers
-- HR zones are estimates from recorded maximums and resting HR (\`hr-profile\`). Prefer pace or effort cues unless the athlete trains by HR.
+- HR zones are estimates from the max and resting HR, unless \`hr-profile\` says they are the athlete's own. Prefer pace or effort cues unless the athlete trains by HR.
 - TRIMP load counts cross-training. Count it when judging fatigue, never as run volume.
 - ${watchName} VO2max is an estimate. Base \`vdot.json\` on races and time trials.`,
   };
@@ -1550,6 +1550,11 @@ function parseRunFields(
         allowsStepMeters({ workoutType, ...(track && { track }), course }, meters, kind),
       allowsSplit: track,
     });
+    // The coach reads ranges, rounded and without the zone they came from. Steps it left alone stay as they were.
+    const before = existing?.structure && JSON.stringify(toCoachStructure(existing.structure, units, existing));
+    if (structure && before === JSON.stringify(toCoachStructure(structure, units, { treadmill }))) {
+      structure = existing!.structure!;
+    }
   }
   return {
     ...(treadmill ? { treadmill } : {}),

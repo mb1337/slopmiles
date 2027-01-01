@@ -49,13 +49,15 @@ export interface HeartRateZoneRange {
 
 export interface HeartRateProfile {
   maxHr: number;
-  maxHrSource: 'observed' | 'age' | 'observed_and_age' | 'default';
+  maxHrSource: 'athlete' | 'observed' | 'age' | 'observed_and_age' | 'default';
   observedMaxHr?: number;
   ageMaxHr?: number;
   restingHr: number;
   restingHrSource: 'measured' | 'default';
   sex?: HealthCharacteristics['biologicalSex'];
   age?: number;
+  /** Where zones 2–5 start when `zones` are the athlete's own from Apple Health, in bpm. */
+  appleZoneStarts?: number[];
   zones: HeartRateZoneRange[];
 }
 
@@ -102,9 +104,11 @@ export function estimateHeartRateProfile(options: {
   workouts: HealthWorkoutUpload[];
   daily: HealthDailyMetrics[];
   characteristics?: HealthCharacteristics;
+  /** The athlete's own, which goes before any estimate. */
+  athleteMaxHr?: number | null;
   todayIso: string;
 }): HeartRateProfile {
-  const { workouts, daily, characteristics, todayIso } = options;
+  const { workouts, daily, characteristics, athleteMaxHr, todayIso } = options;
   const yearAgo = addDaysIso(todayIso, -365);
   let observed: number | undefined;
   for (const w of workouts) {
@@ -120,7 +124,10 @@ export function estimateHeartRateProfile(options: {
 
   let maxHr: number;
   let maxHrSource: HeartRateProfile['maxHrSource'];
-  if (observed !== undefined && ageMaxHr !== undefined) {
+  if (athleteMaxHr) {
+    maxHr = athleteMaxHr;
+    maxHrSource = 'athlete';
+  } else if (observed !== undefined && ageMaxHr !== undefined) {
     // A recorded effort proves the max is at least that high; otherwise trust the age formula.
     maxHr = Math.max(observed, ageMaxHr);
     maxHrSource = observed >= ageMaxHr ? 'observed' : 'observed_and_age';
@@ -146,12 +153,18 @@ export function estimateHeartRateProfile(options: {
   maxHr = round(maxHr);
   const rest = round(restingHr);
   const reserve = Math.max(1, maxHr - rest);
-  const bounds = [0, ...HR_ZONE_RESERVE_BOUNDS, 1];
+  const appleZoneStarts = characteristics?.heartRateZoneStarts;
+  const starts = appleZoneStarts ?? HR_ZONE_RESERVE_BOUNDS.map((bound) => round(rest + bound * reserve));
+  const lowest = round(rest + 0.5 * reserve);
+  // Apple's zone 1 has no start and its zone 5 no end, and they don't have to agree with the maximum.
+  const edges = appleZoneStarts
+    ? [Math.min(lowest, starts[0] - 5), ...starts, Math.max(maxHr, starts[3] + 5)]
+    : [lowest, ...starts, maxHr];
   const zones: HeartRateZoneRange[] = ZONE_LABELS.map((label, idx) => ({
     zone: idx + 1,
     label,
-    minBpm: idx === 0 ? round(rest + 0.5 * reserve) : round(rest + bounds[idx] * reserve),
-    maxBpm: round(rest + bounds[idx + 1] * reserve),
+    minBpm: edges[idx],
+    maxBpm: edges[idx + 1],
   }));
 
   return {
@@ -163,11 +176,13 @@ export function estimateHeartRateProfile(options: {
     restingHrSource: measuredResting !== undefined ? 'measured' : 'default',
     ...(characteristics?.biologicalSex ? { sex: characteristics.biologicalSex } : {}),
     ...(age !== undefined ? { age } : {}),
+    ...(appleZoneStarts ? { appleZoneStarts } : {}),
     zones,
   };
 }
 
 function heartRateZone(bpm: number, profile: HeartRateProfile): number {
+  if (profile.appleZoneStarts) return 1 + profile.appleZoneStarts.filter((start) => bpm >= start).length;
   const fraction = (bpm - profile.restingHr) / Math.max(1, profile.maxHr - profile.restingHr);
   let zone = 1;
   for (const bound of HR_ZONE_RESERVE_BOUNDS) {

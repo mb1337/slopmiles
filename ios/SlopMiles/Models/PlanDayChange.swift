@@ -47,6 +47,16 @@ nonisolated struct PlanDayChange: Encodable, Sendable, Hashable {
         (self.date, self.secondRun, self.editing) = (date, secondRun, editing)
     }
 
+    /// With the athlete's own paces and heart rates in steps that have only a zone.
+    func resolved(for athlete: AthleteZones) -> PlanDayChange {
+        func resolved(_ part: Part) -> Part {
+            if case .set(let template) = part { .set(template.resolved(for: athlete)) } else { part }
+        }
+        var change = self
+        (change.workout, change.secondRun) = (resolved(workout), resolved(secondRun))
+        return change
+    }
+
     private enum CodingKeys: String, CodingKey { case date, clear, from, workout, strength, secondRun, editing }
 
     func encode(to encoder: any Encoder) throws {

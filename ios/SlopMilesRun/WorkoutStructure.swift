@@ -14,6 +14,9 @@ nonisolated struct WorkoutStep: Codable, Sendable, Hashable {
     var maxSpeedMps: Double?
     var minHeartrate: Double?
     var maxHeartrate: Double?
+    /// The `TargetZone` that the pace or heart rate range is, also one that this version doesn't know. In a saved or
+    /// shared workout it comes without the range.
+    var targetZone: String?
     /// What to set a treadmill's incline to.
     var inclinePercent: Double?
     /// How far apart to give splits on a distance step: 200 or 400. Nil means every mile or km.

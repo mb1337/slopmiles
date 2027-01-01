@@ -14,6 +14,8 @@ struct TrainingProfileSection: View {
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
     @State private var draft: AthleteProfile
+    /// As typed. The draft only has it once it's a heart rate.
+    @State private var maxHeartRate: String
     /// Set when the last save failed; saves are otherwise silent.
     @State private var saveError: String?
     @State private var pendingSave: Task<Void, Never>?
@@ -23,7 +25,7 @@ struct TrainingProfileSection: View {
     @Environment(\.isSplit) private var isSplit
     @FocusState private var focus: Field?
 
-    private enum Field { case name, goal, location, philosophy, injuries, equipment, strengthNotes }
+    private enum Field { case name, goal, location, philosophy, injuries, equipment, strengthNotes, maxHeartRate }
 
     static let weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
     static let equipment = [
@@ -35,6 +37,7 @@ struct TrainingProfileSection: View {
         self.athlete = athlete
         self.schedule = schedule
         _draft = State(initialValue: athlete)
+        _maxHeartRate = State(initialValue: athlete.maxHeartRate.map(String.init) ?? "")
     }
 
     private var isDirty: Bool { draft.trimmingName != athlete.trimmingName }
@@ -81,6 +84,7 @@ struct TrainingProfileSection: View {
                     .pickerStyle(.segmented)
                 }
             }
+            maxHeartRateField
             if !session.isLocal, !session.hasCoach {
                 FieldLabel(String(localized: "Time Zone")) {
                     Button {
@@ -121,6 +125,7 @@ struct TrainingProfileSection: View {
         }
         .onChange(of: focus) { old, _ in
             if old == .name { draft.name = draft.trimmingName.name }
+            if old == .maxHeartRate, isMaxHeartRateValid { maxHeartRate = draft.maxHeartRate.map(String.init) ?? "" }
             if old != nil { scheduleSave(after: .zero) }
         }
         .onChange(of: athlete) { old, new in
@@ -128,6 +133,7 @@ struct TrainingProfileSection: View {
             guard draft.trimmingName == old.trimmingName else { return }
             let typedName = draft.name
             draft = new
+            if focus != .maxHeartRate { maxHeartRate = new.maxHeartRate.map(String.init) ?? "" }
             // Keep the space between two names while it's being typed.
             if focus == .name, new.trimmingName.name == old.trimmingName.name { draft.name = typedName }
         }
@@ -141,6 +147,35 @@ struct TrainingProfileSection: View {
         }
         .errorAlert($setupError)
         .errorAlert($scheduleError)
+    }
+
+    private var typedMaxHeartRate: Int? {
+        Int(maxHeartRate.trimmingCharacters(in: .whitespaces)).flatMap { AthleteProfile.maxHeartRates.contains($0) ? $0 : nil }
+    }
+
+    private var isMaxHeartRateValid: Bool {
+        typedMaxHeartRate != nil || maxHeartRate.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    private var maxHeartRateField: some View {
+        FieldLabel(String(localized: "Max Heart Rate (bpm)")) {
+            // While it's blank, the one shown is the estimate.
+            let estimate = athlete.maxHeartRate == nil ? session.fitness?.health?.maxHeartRate : nil
+            TextField(estimate.map { String(localized: "\($0) (estimate)") } ?? String(localized: "Estimate"), text: $maxHeartRate)
+                .keyboardType(.numbersAndPunctuation)
+                .submitLabel(.done)
+                .focused($focus, equals: .maxHeartRate)
+                .slopField(focused: focus == .maxHeartRate)
+                .onChange(of: maxHeartRate) { if isMaxHeartRateValid { draft.maxHeartRate = typedMaxHeartRate } }
+                .task { if session.fitness == nil { await session.loadFitness() } }
+            Text(
+                isMaxHeartRateValid || focus == .maxHeartRate
+                    ? String(localized: "For training load and heart rate targets. Leave blank to estimate it from your runs and age.")
+                    : String(localized: "Enter \(AthleteProfile.maxHeartRates.lowerBound) to \(AthleteProfile.maxHeartRates.upperBound), or leave it blank.")
+            )
+            .bodyFont(12)
+            .foregroundStyle(SlopTheme.muted)
+        }
     }
 
     @ViewBuilder

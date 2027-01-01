@@ -64,7 +64,12 @@ actor LocalTrainingStore {
         var current = try await loadSettings(isServerConnected: isServerConnected)
         if let athlete = patch.athlete {
             try await db.saveSetting("athlete", value: athlete, updatedAt: nowIso, markDirty: true)
+            let isNewMax = athlete.maxHeartRate != current.athlete.maxHeartRate
             current.athlete = athlete
+            if isNewMax {
+                let timeZone = TimeZone(identifier: current.schedule.timezone) ?? .current
+                try await updateZones(try await heartRateProfile(timeZone: timeZone), timeZone: timeZone, markDirty: true)
+            }
         }
         if let schedule = patch.schedule {
             try await db.saveSetting("schedule", value: schedule, updatedAt: nowIso, markDirty: true)
@@ -264,7 +269,8 @@ actor LocalTrainingStore {
         var planned: [String: PlannedWorkout] = [:]
         for workout in reports.flatMap(\.analysis.plan) where planned[workout.date] == nil { planned[workout.date] = workout }
         let result = try PlanDayEditor(
-            changes: changes, planned: planned, courses: try await db.listCourses(), defaultTimes: settings.defaultWorkoutTimes ?? [:]
+            changes: changes, planned: planned, courses: try await db.listCourses(), defaultTimes: settings.defaultWorkoutTimes ?? [:],
+            athlete: try await athleteZones(settings)
         ).result()
 
         let now = LocalDatabase.isoNow()
@@ -484,7 +490,10 @@ actor LocalTrainingStore {
         if request.enable == true {
             try await db.setSyncMetaString("data_source", "apple_health")
         }
-        if let chars = request.characteristics, let data = try? JSONEncoder().encode(chars) {
+        if var chars = request.characteristics {
+            if let starts = chars.heartRateZoneStarts { try await saveHeartRateZones(starts) }
+            chars.heartRateZoneStarts = nil
+            let data = try JSONEncoder().encode(chars)
             try await db.setSyncMetaString("health_characteristics_json", String(decoding: data, as: UTF8.self))
         }
         if let dev = request.device {
@@ -504,8 +513,6 @@ actor LocalTrainingStore {
             daysUpserted = days.count
         }
 
-        let existingRuns = try await db.listRawActivityRuns(source: "apple_health")
-        let allDaily = try await db.listDailyMetrics(source: "apple_health")
         for upload in request.workouts ?? [] {
             if let series = upload.series { try await db.saveActivitySeries(activityId: upload.id, series: series) }
         }
@@ -514,10 +521,7 @@ actor LocalTrainingStore {
             LocalHealthAnalytics.sustainedMaxHeartRate($0.series?.heartRate) ?? $0.stats?.heartRate?.max
         }.filter { (100...225).contains($0) } + [try await db.observedMaxHeartRate(since: yearAgo)].compactMap(\.self)).max()
         try await db.setSyncMetaString("observed_max_hr", observedMax.map { String($0) })
-        let hrProfile = LocalHealthAnalytics.HRProfile.build(
-            runs: existingRuns, dailyMetrics: allDaily, characteristics: try await healthCharacteristics(), observedMax: observedMax,
-            todayIso: DateFormatting.today(in: tz)
-        )
+        let hrProfile = try await heartRateProfile(timeZone: tz)
 
         let existingShoeAssignments = Set(try await db.listRunShoes().map(\.runId))
         let knownShoes = Set(try await db.listShoeRecords().map(\.id))
@@ -563,15 +567,46 @@ actor LocalTrainingStore {
     }
 
     private func healthCharacteristics() async throws -> HealthCharacteristicsUpload? {
-        try await db.syncMetaString("health_characteristics_json").flatMap {
+        let stored = try await db.syncMetaString("health_characteristics_json").flatMap {
             try? JSONDecoder().decode(HealthCharacteristicsUpload.self, from: Data($0.utf8))
         }
+        guard let starts = try await db.loadSyncedSettings().heartRateZones?.value, !starts.isEmpty else { return stored }
+        var characteristics = stored ?? HealthCharacteristicsUpload()
+        characteristics.heartRateZoneStarts = starts
+        return characteristics
     }
 
-    /// Works out every run again after the maximum heart rate changed: runs that came before it have the zones of
-    /// the old one. The number goes up when runs are worked out differently.
+    /// A synced setting, since only the iPhone reads Apple Health and the iPad shows the same zones.
+    private func saveHeartRateZones(_ starts: [Int]) async throws {
+        guard starts != (try await db.loadSyncedSettings().heartRateZones?.value ?? []) else { return }
+        try await db.saveSetting("heartRateZones", value: starts, updatedAt: LocalDatabase.isoNow(), markDirty: true)
+    }
+
+    private func athleteZones(_ settings: AppSettings) async throws -> AthleteZones {
+        let profile = try await heartRateProfile(timeZone: TimeZone(identifier: settings.schedule.timezone) ?? .current)
+        return AthleteZones(
+            vdot: settings.currentVdot?.value, ownMaxHeartRate: settings.athlete.maxHeartRate,
+            estimatedMaxHeartRate: profile.knowsMaxHR ? Int(profile.maxHR) : nil,
+            zones: profile.zones, areApples: profile.appleZoneStarts != nil
+        )
+    }
+
+    private func heartRateProfile(timeZone: TimeZone) async throws -> LocalHealthAnalytics.HRProfile {
+        LocalHealthAnalytics.HRProfile.build(
+            runs: try await db.listRawActivityRuns(source: "apple_health"),
+            dailyMetrics: try await db.listDailyMetrics(source: "apple_health"),
+            characteristics: try await healthCharacteristics(),
+            athleteMax: try await db.loadSyncedSettings().athlete?.value.maxHeartRate,
+            observedMax: try await db.syncMetaString("observed_max_hr").flatMap(Double.init),
+            todayIso: DateFormatting.today(in: timeZone)
+        )
+    }
+
+    /// Works out every run again after the maximum heart rate or the zones changed: runs that came before have the old
+    /// ones. The number goes up when runs are worked out differently.
     private func updateZones(_ profile: LocalHealthAnalytics.HRProfile, timeZone: TimeZone, markDirty: Bool) async throws {
-        let version = "2:\(Int(profile.maxHR))/\(Int(profile.restingHR))/\(profile.isFemale ? "f" : "m")"
+        let zones = profile.appleZoneStarts.map { "/" + $0.map(String.init).joined(separator: "-") } ?? ""
+        let version = "2:\(Int(profile.maxHR))/\(Int(profile.restingHR))/\(profile.isFemale ? "f" : "m")\(zones)"
         guard try await db.syncMetaString("hr_zones_version") != version else { return }
         for id in try await db.recordedRunIDs() {
             guard let recording = try await db.loadRecording(id: id) else { continue }
@@ -604,6 +639,7 @@ actor LocalTrainingStore {
     func deleteAppleHealthData() async throws -> AppleHealthStateResponse {
         try await db.deleteHealthData(source: "apple_health")
         try await db.setSyncMetaString("health_last_sync_at", nil)
+        try await saveHeartRateZones([])
         try await recomputeWorkoutMatches()
         notifyMutated()
         return AppleHealthStateResponse(status: try await appleHealthStatus(), settings: try await loadSettings())
@@ -1091,6 +1127,7 @@ actor LocalTrainingStore {
             runs: runs,
             dailyMetrics: daily,
             characteristics: try await healthCharacteristics(),
+            athleteMaxHR: settings.athlete.maxHeartRate,
             observedMaxHR: try await db.syncMetaString("observed_max_hr").flatMap(Double.init),
             dataSource: settings.dataSource,
             reviewDayOfWeek: settings.schedule.dayOfWeek,

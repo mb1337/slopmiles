@@ -1,3 +1,4 @@
+import { isPaceZone, parseTargetZone } from './targetZones.js';
 import type {
   PlannedWorkout,
   StrengthIntervalStep,
@@ -91,7 +92,13 @@ function parseStep(raw: unknown, treadmill: boolean): WorkoutStep {
   if (treadmill && distanceMeters !== undefined) return fail('Steps on a treadmill go by time.');
   const speed = range(raw, 'minSpeedMps', 'maxSpeedMps', TEMPLATE_LIMITS.speedMps.min, TEMPLATE_LIMITS.speedMps.max);
   const heartRate = range(raw, 'minHeartrate', 'maxHeartrate', 30, 250);
-  if (!treadmill && speed && heartRate) return fail('A step targets pace or heart rate, not both.');
+  const zone = parseTargetZone(raw.targetZone);
+  // A belt is set to a speed of its own.
+  const targetZone = zone && treadmill && isPaceZone(zone) ? undefined : zone;
+  const [hasPace, hasHeartRate] = [speed, heartRate].map(
+    (range, index) => range !== undefined || (targetZone !== undefined && isPaceZone(targetZone) === (index === 0))
+  );
+  if (!treadmill && hasPace && hasHeartRate) return fail('A step targets pace or heart rate, not both.');
   const inclinePercent = treadmill ? number(raw, 'inclinePercent', 0, 40) : undefined;
   const splitMeters = raw.splitMeters === 200 || raw.splitMeters === 400 ? raw.splitMeters : undefined;
   const cue = text(raw, 'cue', TEMPLATE_LIMITS.cue);
@@ -100,6 +107,7 @@ function parseStep(raw: unknown, treadmill: boolean): WorkoutStep {
     ...(distanceMeters !== undefined && { distanceMeters }),
     ...(speed && { minSpeedMps: speed[0], maxSpeedMps: speed[1] }),
     ...(heartRate && { minHeartrate: heartRate[0], maxHeartrate: heartRate[1] }),
+    ...(targetZone && { targetZone }),
     ...(inclinePercent !== undefined && { inclinePercent }),
     ...(splitMeters && distanceMeters !== undefined && { splitMeters }),
     ...(cue && { cue }),

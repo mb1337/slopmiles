@@ -33,6 +33,8 @@ const { amendWeeklyReviewReport, detectPreviousWeekDataChanges } = await import(
   '../server/services/reviewEngine.js'
 );
 const { syncMatchedRunsToReports } = await import('../server/services/runSync.js');
+const { processDeltaSync } = await import('../server/services/sync.js');
+const { applyTrainingSettings } = await import('../server/trainingRoutes.js');
 
 after(() => {
   scheduler.stopWeeklyScheduler();
@@ -182,6 +184,21 @@ describe('Apple Health analytics', () => {
     assert.ok(profile.zones.every((z, i) => i === 0 || z.minBpm === profile.zones[i - 1].maxBpm));
   });
 
+  it('goes by the maximum heart rate in the profile and the zones in Apple Health before its own estimates', () => {
+    const own = analytics.estimateHeartRateProfile({
+      workouts: [syntheticRun('r0', '2026-12-08T12:00:00Z', 20, { hrStart: 190 })],
+      daily: dailyRange('2026-12-10', 30),
+      characteristics: { dateOfBirth: '1990-01-01', heartRateZoneStarts: [130, 145, 160, 178] },
+      athleteMaxHr: 180,
+      todayIso: '2026-12-10',
+    });
+    assert.deepEqual([own.maxHr, own.maxHrSource], [180, 'athlete']);
+    assert.deepEqual(
+      own.zones.map((z) => [z.minBpm, z.maxBpm]),
+      [[115, 130], [130, 145], [145, 160], [160, 178], [178, 183]]
+    );
+  });
+
   it('separates overlapping kilometer and mile segments into tagged series', () => {
     // 3 m/s for 20 min = 3.6 km: km segments end every 333.3 s, mile segments every 536.4 s.
     const run = syntheticRun('seg', '2026-12-08T12:00:00Z', 20);
@@ -317,6 +334,49 @@ describe('Apple Health ingest', () => {
     assert.equal(db.listSyncedRuns({ source: 'apple_health' }).length, 0);
     assert.equal(db.getAppleHealthStatus().workoutsCount, 1);
     health.ingestAppleHealthSync(health.parseAppleHealthSyncRequest({ workouts: [run] }));
+  });
+
+  it('works out runs again for the zones in Apple Health and the maximum heart rate in the profile', () => {
+    const upload = (request: Record<string, unknown>) =>
+      health.ingestAppleHealthSync(health.parseAppleHealthSyncRequest({ final: true, ...request }));
+    const read = () => {
+      const run = db.listSyncedRuns({ source: 'apple_health' }).find((r) => r.id === 'HK-ZONES')?.health;
+      return { zones: run?.hrZoneSeconds, trimp: run?.trimp };
+    };
+    // 140 to 150 bpm over an hour.
+    upload({ workouts: [syntheticRun('HK-ZONES', '2026-12-07T12:00:00Z', 60)], characteristics: { dateOfBirth: '1990-01-01' } });
+    const estimated = read();
+
+    upload({ characteristics: { dateOfBirth: '1990-01-01', heartRateZoneStarts: [120, 135, 145, 160] } });
+    const [, , z3 = 0, z4 = 0] = read().zones ?? [];
+    assert.ok(Math.abs(z3 - 1800) < 10 && Math.abs(z4 - 1800) < 10, `${z3}/${z4}`);
+    // The load goes by the maximum and resting heart rate, not by the zones.
+    assert.equal(read().trimp, estimated.trimp);
+    const withZones = read();
+
+    const setMax = (maxHeartRate: number | null) =>
+      applyTrainingSettings({ athlete: { maxHeartRate } }, { newId: () => 'id' });
+    setMax(210);
+    assert.deepEqual(read().zones, withZones.zones);
+    assert.ok((read().trimp ?? 0) < (estimated.trimp ?? 0));
+    setMax(999);
+    assert.equal(db.getAthleteProfile().maxHeartRate, 210);
+
+    // A phone that couldn't read the zones leaves them out. One without any sends an empty list.
+    upload({ characteristics: { dateOfBirth: '1990-01-01' } });
+    assert.deepEqual(read().zones, withZones.zones);
+    upload({ characteristics: { dateOfBirth: '1990-01-01', heartRateZoneStarts: [] } });
+    assert.notDeepEqual(read().zones, withZones.zones);
+
+    // Cleared on a phone that syncs with the server.
+    processDeltaSync({
+      cursor: 1,
+      changes: {
+        settings: { athlete: { value: { ...db.getAthleteProfile(), maxHeartRate: null }, updatedAt: '2099-01-01T00:00:00.000Z' } },
+      },
+    });
+    assert.deepEqual(read(), estimated);
+    upload({ deletedWorkoutIds: ['HK-ZONES'] });
   });
 
   it('tags a run with the shoe picked on the watch, without undoing later changes', () => {

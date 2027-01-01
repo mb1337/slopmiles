@@ -3,7 +3,7 @@ import Foundation
 import UniformTypeIdentifiers
 
 /// A workout as a JSON file, to send to someone else. It has only what a workout is made of: no IDs, days,
-/// results or notes, and no course, whose GPS positions can give a home away.
+/// results or notes, and no course, whose GPS positions can give a home away. A zone is the one of whoever opens it.
 nonisolated struct WorkoutFile: Codable, Sendable, Equatable {
     static let format = "slopmiles"
     static let version = 1
@@ -36,7 +36,7 @@ nonisolated struct WorkoutFile: Codable, Sendable, Equatable {
     var workout: WorkoutTemplate
 
     init(_ workout: WorkoutTemplate) {
-        self.workout = workout
+        self.workout = workout.withoutZoneRanges
         self.workout.courseId = nil
     }
 

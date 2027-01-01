@@ -22,7 +22,8 @@ nonisolated struct RecentWorkout: Codable, Sendable, Hashable, Identifiable {
     var usedAt: String
 }
 
-/// The athlete's saved and recent workouts, persisted directly in `LocalDatabase` SQLite
+/// The athlete's saved and recent workouts. A step with a zone is kept without its range, so it stays the athlete's own
+/// as that changes. They're persisted directly in `LocalDatabase` SQLite
 /// (`saved_workouts` and `recent_workouts` tables) and synced via `SyncCoordinator` (iCloud or server).
 @Observable
 final class WorkoutLibrary {
@@ -96,6 +97,7 @@ final class WorkoutLibrary {
     /// Saves a new workout. One that was only started before is no longer among the recent ones.
     @discardableResult
     func save(_ workout: WorkoutTemplate) -> SavedWorkout {
+        let workout = workout.withoutZoneRanges
         let now = nextTimestamp()
         let used = recent.first { $0.workout == workout }?.usedAt
         let item = SavedWorkout(id: UUID().uuidString.lowercased(), workout: workout, createdAt: now, updatedAt: now, lastUsedAt: used)
@@ -114,7 +116,7 @@ final class WorkoutLibrary {
 
     func update(id: String, _ workout: WorkoutTemplate) {
         guard let index = saved.firstIndex(where: { $0.id == id }) else { return }
-        saved[index].workout = workout
+        saved[index].workout = workout.withoutZoneRanges
         saved[index].updatedAt = nextTimestamp()
         let updated = saved[index]
         saved.sort { ($0.lastTouched, $1.id) > ($1.lastTouched, $0.id) }
@@ -143,6 +145,7 @@ final class WorkoutLibrary {
 
     /// Remembers that a workout was started: a saved one moves up, and any other joins the recent ones.
     func markStarted(_ workout: WorkoutTemplate, savedID: String?) {
+        let workout = workout.withoutZoneRanges
         let now = nextTimestamp()
         if let savedID, let index = saved.firstIndex(where: { $0.id == savedID }) {
             saved[index].lastUsedAt = now
@@ -183,7 +186,7 @@ final class WorkoutLibrary {
     // MARK: The watch
 
     /// What the watch offers to start: the last used first, or the starters while there's nothing else.
-    func watchPlans(courses: [Course] = []) -> [WatchPlan] {
+    func watchPlans(courses: [Course] = [], athlete: AthleteZones = AthleteZones()) -> [WatchPlan] {
         let own = saved.map { (id: $0.id, workout: $0.workout, used: $0.lastTouched) }
             + recent.map { (id: $0.id, workout: $0.workout, used: $0.usedAt) }
         let shown = own.isEmpty
@@ -191,7 +194,7 @@ final class WorkoutLibrary {
             : own.sorted { $0.used > $1.used }.prefix(Self.maxOnWatch).map { (id: $0.id, workout: $0.workout) }
         var bytes = 0
         return shown.map { item in
-            item.workout.watchPlan(id: item.id, date: "", course: courses.first { $0.id == item.workout.courseId })
+            item.workout.resolved(for: athlete).watchPlan(id: item.id, date: "", course: courses.first { $0.id == item.workout.courseId })
         }.prefix { plan in
             bytes += (try? JSONEncoder().encode(plan).count) ?? 0
             return bytes <= Self.maxWatchBytes

@@ -4,6 +4,7 @@
  * files that both must read the same way.
  */
 import type { PlanDayChange } from './planEditing.js';
+import { withoutZoneRanges } from './targetZones.js';
 import type { TrainingDay, TrainingWeek } from './trainingWeeks.js';
 import type { PlannedWorkout, WorkoutTemplate } from './types.js';
 import { parseWorkoutTemplate, TEMPLATE_LIMITS, TEMPLATE_WORKOUT_TYPES } from './workoutTemplates.js';
@@ -80,15 +81,18 @@ const fail = (message: string): never => {
 };
 const NOT_A_WORKOUT = "This file isn't a SlopMiles workout or week.";
 
-/** A course's GPS positions can give a home away, and its ID means nothing to anyone else. */
-function withoutCourse(workout: WorkoutTemplate): WorkoutTemplate {
+/**
+ * A course's GPS positions can give a home away, and its ID means nothing to anyone else. A zone is the athlete's own
+ * for whoever opens the file.
+ */
+function toShared(workout: WorkoutTemplate): WorkoutTemplate {
   const { courseId: _courseId, ...shared } = workout;
-  return shared;
+  return withoutZoneRanges(shared);
 }
 
 function parseShared(raw: unknown): WorkoutTemplate {
   const parsed = parseWorkoutTemplate(raw);
-  return parsed.ok ? withoutCourse(parsed.workout) : fail(parsed.error);
+  return parsed.ok ? toShared(parsed.workout) : fail(parsed.error);
 }
 
 /** Reads a shared file. Throws a `WorkoutFileError` with a message for the athlete. */
@@ -141,13 +145,13 @@ export function readWorkoutFile(text: string): SharedFile {
 export function writeWorkoutFile(shared: SharedFile): string {
   const content =
     shared.kind === 'workout'
-      ? { workout: withoutCourse(shared.workout) }
+      ? { workout: toShared(shared.workout) }
       : {
           days: shared.days.map(({ day, workout, strength, secondRun }) => ({
             day,
-            ...(workout ? { workout: withoutCourse(workout) } : {}),
-            ...(strength ? { strength: withoutCourse(strength) } : {}),
-            ...(secondRun ? { secondRun: withoutCourse(secondRun) } : {}),
+            ...(workout ? { workout: toShared(workout) } : {}),
+            ...(strength ? { strength: toShared(strength) } : {}),
+            ...(secondRun ? { secondRun: toShared(secondRun) } : {}),
           })),
         };
   return `${JSON.stringify({ format: FORMAT, version: VERSION, kind: shared.kind, ...content }, null, 2)}\n`;

@@ -111,10 +111,12 @@ nonisolated struct SyncedSettingsPayload: Codable, Sendable, Hashable {
     var notifications: TimestampedSetting<PushNotificationConfig>?
     var themeColor: TimestampedSetting<ThemeColorID>?
     var themeMode: TimestampedSetting<String>?
+    /// Where zones 2 to 5 start in the iPhone's Apple Health, for the iPad. The server gets them with the health data.
+    var heartRateZones: TimestampedSetting<[Int]>?
 
     var isEmpty: Bool {
         athlete == nil && schedule == nil && defaultWorkoutTimes == nil
-            && notifications == nil && themeColor == nil && themeMode == nil
+            && notifications == nil && themeColor == nil && themeMode == nil && heartRateZones == nil
     }
 
     /// When each was changed, by its key in the database.
@@ -123,6 +125,7 @@ nonisolated struct SyncedSettingsPayload: Codable, Sendable, Hashable {
             ("athlete", athlete?.updatedAt), ("schedule", schedule?.updatedAt),
             ("defaultWorkoutTimes", defaultWorkoutTimes?.updatedAt), ("notifications", notifications?.updatedAt),
             ("themeColor", themeColor?.updatedAt), ("themeMode", themeMode?.updatedAt),
+            ("heartRateZones", heartRateZones?.updatedAt),
         ].compactMap { key, updatedAt in updatedAt.map { (key, $0) } }
     }
 }

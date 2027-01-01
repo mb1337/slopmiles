@@ -106,9 +106,12 @@ nonisolated enum RunFormat {
         percent.formatted(.number.precision(.fractionLength(0...1)))
     }
 
-    /// The plan with repeats together: "4 × 1200 m in 4:48–4:54".
+    /// The plan with repeats together: "4 × 1200 m in 4:48–4:54", and after it the zone that is.
     static func lines(of plan: RunPlan, units: UnitPreference) -> [String] {
-        func text(_ step: RunStep) -> String { summary(of: step, units: units, isTreadmill: plan.isTreadmill) }
+        func text(_ step: RunStep) -> String {
+            let zone = step.target.zoneRange == nil ? nil : step.target.zone?.name
+            return [summary(of: step, units: units, isTreadmill: plan.isTreadmill), zone].compactMap(\.self).joined(separator: " · ")
+        }
         guard let structure = plan.structure else {
             return [text(RunStep.steps(for: plan, units: units)[0]), plan.heartRateCue].compactMap(\.self)
         }

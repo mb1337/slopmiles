@@ -114,6 +114,7 @@ import {
   upsertVdotEntryFromSync,
   withTransaction,
 } from '../db.js';
+import { refreshHealthRuns } from './appleHealth.js';
 import { syncMatchedRunsToReports } from './runSync.js';
 import {
   deleteShoeImageFile,
@@ -573,7 +574,9 @@ function applyIncomingChanges(
 
   // 1. Settings
   if (changes.settings) {
+    const { maxHeartRate } = getAthleteProfile();
     if (applyIncomingSettings(changes.settings, isFirstMerge)) anyChanged = true;
+    if (!check && getAthleteProfile().maxHeartRate !== maxHeartRate) refreshHealthRuns();
   }
 
   // 2. Shoes (before runShoes so FK/lookup succeeds)

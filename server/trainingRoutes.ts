@@ -24,6 +24,7 @@ import {
   getBaseRunValues,
   stripRunCorrection,
 } from '../shared/runCorrections.js';
+import { withoutZoneRanges } from '../shared/targetZones.js';
 import { parseVdotDraft } from '../shared/vdot.js';
 import type { WorkoutComparisonResponse } from '../shared/workoutComparison.js';
 import {
@@ -98,6 +99,7 @@ import {
   listAdHocStrength,
   otherHealthUploader,
   parseAppleHealthSyncRequest,
+  refreshHealthRuns,
 } from './services/appleHealth.js';
 import {
   DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE,
@@ -285,7 +287,10 @@ export function applyTrainingSettings(
   if (typeof body.themeMode === 'string' && ['system', 'light', 'dark'].includes(body.themeMode)) {
     saveThemeMode(body.themeMode as ThemeMode);
   }
-  if (body.athlete && typeof body.athlete === 'object') saveAthleteProfile(body.athlete);
+  if (body.athlete && typeof body.athlete === 'object') {
+    const { maxHeartRate } = getAthleteProfile();
+    if (saveAthleteProfile(body.athlete).maxHeartRate !== maxHeartRate) refreshHealthRuns();
+  }
   if (typeof body.onboardingCompleted === 'boolean') {
     saveOnboardingCompleted(body.onboardingCompleted);
   }
@@ -791,7 +796,8 @@ export function trainingRoutes(host: TrainingHost): TrainingRoute[] {
     const lastUsed = typeof body.lastUsedAt === 'string' ? Date.parse(body.lastUsedAt) : NaN;
     saveSavedWorkout({
       id,
-      workout: parsed.workout,
+      // A zone is kept by name, and stands for the athlete's own paces or heart rates when it's planned.
+      workout: withoutZoneRanges(parsed.workout),
       createdAt: nowIso,
       updatedAt: nowIso,
       ...(Number.isFinite(lastUsed) ? { lastUsedAt: new Date(lastUsed).toISOString() } : {}),

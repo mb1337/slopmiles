@@ -223,7 +223,7 @@ export async function scoreWorkoutEffort(
     runs[0].source === 'garmin' ? 'garmin' : 'apple_health'
   );
   const heartRateZones =
-    profile.maxHrSource === 'default'
+    profile.maxHrSource === 'default' && !profile.appleZoneStarts
       ? undefined
       : profile.zones.map((z) => `Z${z.zone} ${z.label} ${z.minBpm}-${z.maxBpm}`).join(', ');
 

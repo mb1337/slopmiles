@@ -199,7 +199,10 @@ function SlopMascotLogo({
 /** True when a settings change means other runs: another source, or a Garmin sync or data deletion. */
 function haveRunsChanged(prev: AppSettings, next: AppSettings): boolean {
   return (
-    prev.dataSource !== next.dataSource || prev.garmin?.lastSyncAt !== next.garmin?.lastSyncAt
+    prev.dataSource !== next.dataSource ||
+    prev.garmin?.lastSyncAt !== next.garmin?.lastSyncAt ||
+    // Their time in zones and training load go by it.
+    (prev.athlete.maxHeartRate ?? null) !== (next.athlete.maxHeartRate ?? null)
   );
 }
 

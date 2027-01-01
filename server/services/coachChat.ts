@@ -312,6 +312,9 @@ function buildCoachChatPrompt(params: {
   if (athlete.location?.trim()) {
     profileLines.push(`- Usually runs in: ${athlete.location.trim()}`);
   }
+  if (athlete.maxHeartRate) {
+    profileLines.push(`- Max heart rate: ${athlete.maxHeartRate} bpm`);
+  }
   if (athlete.injuriesOrConstraints?.trim()) {
     profileLines.push(`- Injuries / Constraints: ${athlete.injuriesOrConstraints.trim()}`);
   }
