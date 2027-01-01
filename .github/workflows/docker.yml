@@ -23,17 +23,36 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # `paths` are the git pathspecs that make an image worth rebuilding. The main image lists what
+        # to leave out, so a new file or folder rebuilds it until someone says otherwise.
         include:
           - image: slopmiles
             context: .
+            paths: >-
+              .
+              :!ios
+              :!strava-auth
+              :!tests
+              :!evals
+              :!docker/apparmor
+              :!docker/seccomp-coach-sandboxes.json
+              :!docker-compose.yml
+              :!docker-compose.prod.yml
+              :!.env.example
+              :!.gitignore
+              :!LICENSE
+              :(exclude,glob)*.md
           - image: slopmiles-strava-auth
             context: strava-auth
+            paths: >-
+              strava-auth
+              :!strava-auth/docker-compose.yml
+              :!strava-auth/.env.example
+              .github/workflows/docker.yml
     steps:
       - uses: actions/checkout@v7
-
-      - uses: docker/setup-qemu-action@v4
-
-      - uses: docker/setup-buildx-action@v4
+        with:
+          fetch-depth: 0
 
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request'
@@ -43,8 +62,40 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Pull requests compare with their base. Pushes to main compare with the commit the published
+      # `latest` was built from, not the previous push, whose build may have failed or been cancelled.
+      # Version tags and manual runs always build, and so does anything that can't be compared.
+      - name: Check for changes to the image
+        id: changes
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
+          IMAGE_PATHS: ${{ matrix.paths }}
+        run: |
+          base=
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            base=$(git rev-parse HEAD^1)
+          elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            base=$(docker buildx imagetools inspect "$IMAGE:latest" --format '{{json .Image}}' |
+              jq -r '[.. | .["org.opencontainers.image.revision"]? // empty] | first // empty') || base=
+          fi
+          read -ra paths <<< "$IMAGE_PATHS"
+          if [ -n "$base" ] && git diff --quiet "$base" HEAD -- "${paths[@]}"; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "${{ matrix.image }}: nothing in the image changed since ${base:0:7}, skipped." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "${{ matrix.image }}: building (compared with ${base:-nothing})." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: docker/setup-qemu-action@v4
+        if: steps.changes.outputs.build == 'true'
+
+      - uses: docker/setup-buildx-action@v4
+        if: steps.changes.outputs.build == 'true'
+
       - name: Image tags and labels
         id: meta
+        if: steps.changes.outputs.build == 'true'
         uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
@@ -56,6 +107,7 @@ jobs:
             type=ref,event=pr
 
       - name: Build and push
+        if: steps.changes.outputs.build == 'true'
         uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}

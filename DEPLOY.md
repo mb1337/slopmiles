@@ -69,7 +69,7 @@ You should see:
 
 ### Prebuilt images (skip the local build)
 
-GitHub Actions publishes multi-arch (`amd64`/`arm64`) images to GHCR on every push to `main` (`:latest`) and every `v*` tag (`:1.2.3`, `:1.2`):
+GitHub Actions publishes multi-arch (`amd64`/`arm64`) images to GHCR on every push to `main` that changes what goes into them (`:latest`) and on every `v*` tag (`:1.2.3`, `:1.2`):
 
 - `ghcr.io/mb1337/slopmiles`
 
