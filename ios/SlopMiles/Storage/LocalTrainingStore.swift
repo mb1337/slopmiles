@@ -1140,7 +1140,7 @@ actor LocalTrainingStore {
                 notification: .init(
                     title: w.title,
                     body: w.details?.nonEmpty ?? String(localized: "Scheduled at \(DateFormatting.clockTime(hhmm))"),
-                    url: "slopmiles://training?date=\(w.date)",
+                    url: "/?date=\(w.date)",
                     tag: "workout-\(w.id)",
                     category: "workout"
                 )
