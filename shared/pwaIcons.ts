@@ -1,13 +1,16 @@
 import type { ThemeColorId, ThemeMode } from './types.js';
 
 export const THEME_COLOR_IDS = [
+  'matcha',
   'tangerine',
   'cobalt',
-  'matcha',
   'berry',
   'grape',
   'slate',
 ] as const satisfies readonly ThemeColorId[];
+
+/** The theme until the user picks one. `index.html`, `src/index.css` and `public/` hold static copies of it. */
+export const DEFAULT_THEME_COLOR: ThemeColorId = 'matcha';
 
 export const THEME_DARK_CANVAS_COLORS: Record<ThemeColorId, string> = {
   tangerine: '#141210',
@@ -56,7 +59,7 @@ export function isThemeColorId(value: unknown): value is ThemeColorId {
 }
 
 export function normalizeThemeColorId(value: unknown): ThemeColorId {
-  return isThemeColorId(value) ? value : 'tangerine';
+  return isThemeColorId(value) ? value : DEFAULT_THEME_COLOR;
 }
 
 export function getPwaIconFileName(

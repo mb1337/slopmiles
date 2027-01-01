@@ -80,7 +80,7 @@ import { applyFollowUpAnswers } from '../shared/followUpQuestions.js';
 import { cutChatPreview } from '../shared/chatSessions.js';
 import { toWorkoutCourse } from '../shared/courses.js';
 import { historySourcesFor, isDataSourceMode, receivesRuns } from '../shared/dataSources.js';
-import { isThemeColorId } from '../shared/pwaIcons.js';
+import { DEFAULT_THEME_COLOR, isThemeColorId } from '../shared/pwaIcons.js';
 import {
   getHealthWorkoutLocalDateIso,
   getLocalDateIso,
@@ -2333,7 +2333,7 @@ export function saveDataSource(mode: DataSourceMode): void {
 }
 
 export function getThemeColor(): ThemeColorId {
-  return getKv<ThemeColorId>('theme_color') || 'tangerine';
+  return getKv<ThemeColorId>('theme_color') || DEFAULT_THEME_COLOR;
 }
 
 export function saveThemeColor(theme: ThemeColorId): void {

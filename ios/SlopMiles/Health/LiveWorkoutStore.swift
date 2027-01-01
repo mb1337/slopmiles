@@ -129,7 +129,7 @@ final class LiveWorkoutStore: NSObject {
         self.session = session
         // Only now may the app start a Live Activity from the background. The first message can come
         // before or after this.
-        let theme = UserDefaults.standard.string(forKey: AppSession.themeColorKey).flatMap(ThemeColorID.init(rawValue:)) ?? .tangerine
+        let theme = UserDefaults.standard.string(forKey: AppSession.themeColorKey).flatMap(ThemeColorID.init(rawValue:)) ?? .standard
         let accentDark = SlopTheme.widgetColors(theme).accentDark
         let state: LiveWorkoutCard.State = workout.map { .init($0, at: .now) }
             ?? (session.workoutConfiguration.activityType == .running
@@ -266,7 +266,7 @@ extension LiveWorkoutAttributes.ContentState {
     }
 
     private static var currentAccentDark: UInt32 {
-        let theme = UserDefaults.standard.string(forKey: AppSession.themeColorKey).flatMap(ThemeColorID.init(rawValue:)) ?? .tangerine
+        let theme = UserDefaults.standard.string(forKey: AppSession.themeColorKey).flatMap(ThemeColorID.init(rawValue:)) ?? .standard
         return SlopTheme.widgetColors(theme).accentDark
     }
 

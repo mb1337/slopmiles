@@ -29,7 +29,7 @@ enum WidgetTokens {
     static let ink = Color(light: 0x1F1D1A, dark: 0xF4F1EA)
     static let muted = Color(light: 0x78716C, dark: 0xA8A29E)
     static let track = Color(light: 0xE6E1D6, dark: 0x2D2924)
-    static let fallbackAccent = Color(light: 0xC93B04, dark: 0xFF7842)
+    static let fallbackAccent = Color(light: 0x047857, dark: 0x34D399)
 }
 
 extension WidgetThemed {

@@ -32,7 +32,7 @@ actor LocalTrainingStore {
         let schedule = synced.schedule?.value ?? .phoneDefault
         let defaultTimes = synced.defaultWorkoutTimes?.value ?? Self.defaultWorkoutTimes
         let notifications = synced.notifications?.value ?? .phoneDefault
-        let themeColor = synced.themeColor?.value ?? .tangerine
+        let themeColor = synced.themeColor?.value ?? .standard
         let themeMode = synced.themeMode?.value ?? "system"
         let dataSource = try await db.syncMetaString("data_source") ?? "apple_health"
         let onboardingCompleted = (try await db.syncMetaString("onboarding_completed")) == "1"

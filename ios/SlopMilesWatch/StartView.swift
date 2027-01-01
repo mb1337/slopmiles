@@ -71,7 +71,7 @@ struct StartView: View {
             }
             .navigationTitle {
                 HStack(spacing: 5) {
-                    Image("Mascot-\((phone.book?.theme ?? .tangerine).rawValue)")
+                    Image("Mascot-\((phone.book?.theme ?? .standard).rawValue)")
                         .resizable()
                         .scaledToFit()
                         .frame(width: 20, height: 20)

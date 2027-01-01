@@ -70,10 +70,10 @@ extension FitnessSnapshot {
             return Day(date: WidgetSnapshot.dayString(from: date), fitness: fitness, fatigue: fatigue, form: form)
         }
         return FitnessSnapshot(
-            accentLight: 0xC93B04,
-            accentDark: 0xFF7842,
+            accentLight: 0x047857,
+            accentDark: 0x34D399,
             backgroundLight: 0xFFFFFF,
-            backgroundDark: 0x1D1B18,
+            backgroundDark: 0x171F1B,
             load: load,
             vdot: 48.6,
             vo2Max: 51.8,

@@ -74,10 +74,10 @@ extension WidgetSnapshot {
         let today = WidgetSnapshot.dayString(from: .now)
         let tomorrow = WidgetSnapshot.dayString(from: Calendar.current.date(byAdding: .day, value: 1, to: .now) ?? .now)
         return WidgetSnapshot(
-            accentLight: 0xC93B04,
-            accentDark: 0xFF7842,
+            accentLight: 0x047857,
+            accentDark: 0x34D399,
             backgroundLight: 0xFFFFFF,
-            backgroundDark: 0x1D1B18,
+            backgroundDark: 0x171F1B,
             weeks: [Week(
                 startDate: today, endDate: today, loggedMinutes: 142, planWindowMinutes: 142, targetMinutes: 240,
                 distance: "15.3 mi", pace: "9:16 /mi", elevation: "+410 ft", heartRate: "146 bpm"

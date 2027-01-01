@@ -90,10 +90,10 @@ describe('PWA theme icon synchronization', () => {
   it('normalizes invalid theme inputs safely without path traversal', () => {
     assert.equal(isThemeColorId('berry'), true);
     assert.equal(isThemeColorId('../etc/passwd'), false);
-    assert.equal(normalizeThemeColorId('../etc/passwd'), 'tangerine');
-    assert.equal(getPwaIconFileName('../etc/passwd', 'apple-touch-icon'), 'tangerine-apple-touch-icon.png');
+    assert.equal(normalizeThemeColorId('../etc/passwd'), 'matcha');
+    assert.equal(getPwaIconFileName('../etc/passwd', 'apple-touch-icon'), 'matcha-apple-touch-icon.png');
     assert.equal(getPwaManifestHref('grape'), '/manifest.webmanifest?theme=grape');
-    assert.equal(getPwaManifestHref('unknown'), '/manifest.webmanifest?theme=tangerine');
+    assert.equal(getPwaManifestHref('unknown'), '/manifest.webmanifest?theme=matcha');
     assert.equal(getPwaIconPaths('slate').appleTouchIcon, '/pwa-icons/slate-apple-touch-icon.png');
   });
 

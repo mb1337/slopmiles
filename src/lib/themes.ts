@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { getPwaIconPaths, getPwaManifestHref } from '../../shared/pwaIcons';
+import { DEFAULT_THEME_COLOR, getPwaIconPaths, getPwaManifestHref } from '../../shared/pwaIcons';
 import type { ThemeColorId, ThemeMode } from '../../shared/types';
 
 export type ResolvedThemeMode = 'light' | 'dark';
@@ -35,6 +35,38 @@ interface ThemeDefinition {
 }
 
 const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
+  matcha: {
+    id: 'matcha',
+    name: 'Trail Mint',
+    mascotSrc: '/mascot-matcha.png',
+    mascotAvifSrc: '/mascot-matcha.avif',
+    light: {
+      accent: '#047857',
+      accentSolid: '#047857',
+      accentHover: '#065F46',
+      accentSoft: '#D1FAE5',
+      softTint: '#E7F9F0',
+      highlight: '#A7F3D0',
+      highlightSoft: '#ECFDF5',
+      canvas: '#F1F7F3',
+      canvasDot: '#CFE5D8',
+      surface: '#FFFFFF',
+      surfaceSubtle: '#F5FAF7',
+    },
+    dark: {
+      accent: '#34D399',
+      accentSolid: '#047857',
+      accentHover: '#065F46',
+      accentSoft: '#14362A',
+      softTint: '#132B22',
+      highlight: '#194434',
+      highlightSoft: '#132E24',
+      canvas: '#101613',
+      canvasDot: '#22302A',
+      surface: '#171F1B',
+      surfaceSubtle: '#1F2A25',
+    },
+  },
   tangerine: {
     id: 'tangerine',
     name: 'Tangerine',
@@ -97,38 +129,6 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       canvasDot: '#232B38',
       surface: '#171D27',
       surfaceSubtle: '#1F2735',
-    },
-  },
-  matcha: {
-    id: 'matcha',
-    name: 'Trail Mint',
-    mascotSrc: '/mascot-matcha.png',
-    mascotAvifSrc: '/mascot-matcha.avif',
-    light: {
-      accent: '#047857',
-      accentSolid: '#047857',
-      accentHover: '#065F46',
-      accentSoft: '#D1FAE5',
-      softTint: '#E7F9F0',
-      highlight: '#A7F3D0',
-      highlightSoft: '#ECFDF5',
-      canvas: '#F1F7F3',
-      canvasDot: '#CFE5D8',
-      surface: '#FFFFFF',
-      surfaceSubtle: '#F5FAF7',
-    },
-    dark: {
-      accent: '#34D399',
-      accentSolid: '#047857',
-      accentHover: '#065F46',
-      accentSoft: '#14362A',
-      softTint: '#132B22',
-      highlight: '#194434',
-      highlightSoft: '#132E24',
-      canvas: '#101613',
-      canvasDot: '#22302A',
-      surface: '#171F1B',
-      surfaceSubtle: '#1F2A25',
     },
   },
   berry: {
@@ -250,7 +250,7 @@ export const THEME_LIST: ThemePalette[] = Object.values(THEME_PALETTES);
 const COLOR_STORAGE_KEY = 'slopmiles_theme_color';
 const MODE_STORAGE_KEY = 'slopmiles_theme_mode';
 
-let currentThemeColor: ThemeColorId = 'tangerine';
+let currentThemeColor: ThemeColorId = DEFAULT_THEME_COLOR;
 let currentThemeMode: ThemeMode = 'system';
 let currentResolvedMode: ResolvedThemeMode = 'light';
 let systemListenersAttached = false;
@@ -311,7 +311,7 @@ export function getStoredThemeColor(): ThemeColorId {
   } catch {
     // ignore storage errors
   }
-  return 'tangerine';
+  return DEFAULT_THEME_COLOR;
 }
 
 export function getStoredThemeMode(): ThemeMode {
@@ -333,7 +333,7 @@ export function getThemePalette(
   const def =
     id && id in THEME_DEFINITIONS
       ? THEME_DEFINITIONS[id as ThemeColorId]
-      : THEME_DEFINITIONS.tangerine;
+      : THEME_DEFINITIONS[DEFAULT_THEME_COLOR];
   const tokens = mode === 'dark' ? def.dark : def.light;
   return {
     id: def.id,
@@ -349,7 +349,7 @@ function writeThemeToDom(colorId: ThemeColorId, mode: ThemeMode): {
   resolvedMode: ResolvedThemeMode;
 } {
   const def =
-    colorId in THEME_DEFINITIONS ? THEME_DEFINITIONS[colorId] : THEME_DEFINITIONS.tangerine;
+    colorId in THEME_DEFINITIONS ? THEME_DEFINITIONS[colorId] : THEME_DEFINITIONS[DEFAULT_THEME_COLOR];
   const resolvedMode = resolveThemeMode(mode);
   const palette = getThemePalette(def.id, resolvedMode);
 

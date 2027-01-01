@@ -192,7 +192,7 @@ final class AppSession {
     var theme: ThemeColorID {
         settings?.themeColor
             ?? UserDefaults.standard.string(forKey: Self.themeColorKey).flatMap(ThemeColorID.init(rawValue:))
-            ?? .tangerine
+            ?? .standard
     }
 
     static let themeColorKey = "themeColor"

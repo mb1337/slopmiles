@@ -150,7 +150,7 @@ struct SlopTheme: Equatable {
 
 extension EnvironmentValues {
     /// The signed-in server's theme color, resolved into design tokens.
-    @Entry var slop = SlopTheme(.tangerine)
+    @Entry var slop = SlopTheme(.standard)
 }
 
 @MainActor
@@ -179,8 +179,8 @@ extension ThemeColorID {
         }
     }
 
-    /// The app icon set for this color. Nil is the main one, `AppIcon`, which is Tangerine.
-    var appIconName: String? { self == .tangerine ? nil : "AppIcon-\(rawValue)" }
+    /// The app icon set for this color. Nil is the main one, `AppIcon`, which is in the standard color.
+    var appIconName: String? { self == .standard ? nil : "AppIcon-\(rawValue)" }
 
     /// Puts this color's icon on the Home Screen. iOS tells the user when it changes. If it can't
     /// change now, the next time the app comes to the front tries again.

@@ -2,7 +2,7 @@ import SwiftUI
 import WatchKit
 
 extension Color {
-    /// The athlete's theme color, which the iPhone sends with the plans. Tangerine until then.
+    /// The athlete's theme color, which the iPhone sends with the plans. Trail Mint until then.
     static var slop: Color { PhoneLink.shared.book?.accent.map(Color.init(hex:)) ?? Color("AccentColor") }
 
     init(hex: UInt32) {
@@ -51,7 +51,7 @@ extension View {
         foregroundStyle(.black).buttonStyle(.borderedProminent).tint(.slop)
     }
 
-    /// A page's title in the theme color. watchOS draws a plain one in the app's own, always Tangerine.
+    /// A page's title in the theme color. watchOS draws a plain one in the app's own, always Trail Mint.
     func themedTitle(_ title: Text) -> some View {
         navigationTitle { title.foregroundStyle(Color.slop) }
     }

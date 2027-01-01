@@ -25,7 +25,7 @@ struct SlopMilesApp: App {
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @AppStorage(AppSession.appearanceKey) private var appearance: AppearancePreference = .system
-    @AppStorage(AppSession.themeColorKey) private var cachedTheme: ThemeColorID = .tangerine
+    @AppStorage(AppSession.themeColorKey) private var cachedTheme: ThemeColorID = .standard
     @Environment(\.scenePhase) private var scenePhase
 
     /// A `slopmiles://pair` link opened from outside the app. Any web page or message can open
