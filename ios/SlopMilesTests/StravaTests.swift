@@ -116,6 +116,17 @@ struct StravaFileTests {
         #expect(Set(values("RunCadence", in: xml)) == [90])
     }
 
+    /// Seen on a watch: Health gives the watch app's workouts the iPhone app's ID.
+    @Test("takes workouts from the watch app, and not from other apps")
+    func sources() {
+        let app = "app.slopmiles.ios"
+        #expect(HealthKitReader.isOurs(source: app, app: app))
+        #expect(HealthKitReader.isOurs(source: "\(app).watchkitapp", app: app))
+        for other in ["com.apple.health.0F1E", "com.apple.workout", "com.strava.stravaride", "\(app)2"] {
+            #expect(!HealthKitReader.isOurs(source: other, app: app))
+        }
+    }
+
     @Test("knows when the rest hasn't come from the watch yet")
     func completeness() {
         #expect(makeRun().isComplete)

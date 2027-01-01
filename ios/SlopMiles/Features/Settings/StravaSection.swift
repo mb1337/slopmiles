@@ -78,7 +78,7 @@ struct StravaSection: View {
         } else if waiting > 0 {
             Text("^[\(waiting) workout](inflect: true) on the way to Strava.")
         } else {
-            Text("New workouts are uploaded by themselves. You can upload earlier ones from Training.")
+            Text("New workouts are uploaded by themselves. You can upload earlier ones you recorded with SlopMiles from Training.")
         }
     }
 

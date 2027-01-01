@@ -14,7 +14,14 @@ nonisolated protocol WatchWorkoutReading: Sendable {
 nonisolated extension HealthKitReader: WatchWorkoutReading {
     /// Apple's Workout app and others get their workouts to Strava by themselves.
     private static func isOurs(_ workout: HKWorkout) -> Bool {
-        workout.sourceRevision.source.bundleIdentifier == "\(Bundle.main.bundleIdentifier ?? "").watchkitapp"
+        isOurs(source: workout.sourceRevision.source.bundleIdentifier, app: Bundle.main.bundleIdentifier)
+    }
+
+    /// Health counts the watch app as the iPhone app, and gives its workouts the iPhone app's ID. That one saves
+    /// no workouts of its own. The watch app's ID is taken too, in case Health ever tells them apart.
+    static func isOurs(source: String, app: String?) -> Bool {
+        guard let app else { return false }
+        return source == app || source == "\(app).watchkitapp"
     }
 
     func requestWatchWorkoutAccess() async throws {
