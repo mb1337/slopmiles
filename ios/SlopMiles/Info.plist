@@ -52,6 +52,9 @@
 	<!-- The App Group the app writes the widget snapshot to (SLOPMILES_APP_GROUP build setting). -->
 	<key>SlopMilesAppGroup</key>
 	<string>$(SLOPMILES_APP_GROUP)</string>
+	<!-- Host of the Strava sign-in service (SLOPMILES_STRAVA_AUTH_HOST build setting, strava-auth/). Empty: no Strava. -->
+	<key>SlopMilesStravaAuthHost</key>
+	<string>$(SLOPMILES_STRAVA_AUTH_HOST)</string>
 	<!-- The workout on Apple Watch, on the Lock Screen and in the Dynamic Island. -->
 	<key>NSSupportsLiveActivities</key>
 	<true/>

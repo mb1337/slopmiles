@@ -2,7 +2,8 @@ import CoreLocation
 import MapKit
 
 /// Where a run went, read from Apple Health to draw its map. It stays on this phone: route
-/// coordinates are never uploaded, so this is deliberately not `Codable`.
+/// coordinates never go to the server, so this is deliberately not `Codable`. (Only Strava gets them, straight from
+/// Health, for workouts from the watch app once the athlete connects it: `WatchRecording`.)
 nonisolated struct RunRoute: Sendable {
     struct Point: Sendable {
         /// Seconds since the workout started, pauses included.

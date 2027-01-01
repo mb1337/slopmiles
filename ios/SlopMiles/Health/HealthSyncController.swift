@@ -14,22 +14,25 @@ extension HealthChangeObserving {
     func stop(keepBackgroundDelivery: Bool) { stop() }
 }
 
-private final class HealthKitChangeObserver: HealthChangeObserving {
+final class HealthKitChangeObserver: HealthChangeObserving {
+    /// What each observer wants the app to be woken for. iOS keeps that per type for the whole app, so one that
+    /// stops mustn't turn off a type another still needs.
+    private static var wanted: [ObjectIdentifier: Set<HKSampleType>] = [:]
+
     private let store: HKHealthStore
+    private let types: [HKSampleType: HKUpdateFrequency]
     private var observerQueries: [HKObserverQuery] = []
 
     var isObserving: Bool { !observerQueries.isEmpty }
 
-    init(store: HKHealthStore) {
+    init(store: HKHealthStore, types: [HKSampleType: HKUpdateFrequency]) {
         self.store = store
+        self.types = types
     }
 
     func start(onUpdate: @escaping @MainActor @Sendable () async -> Void) {
         guard observerQueries.isEmpty, HealthKitReader.isAvailable else { return }
-        let types: [(HKSampleType, HKUpdateFrequency)] = [
-            (HKObjectType.workoutType(), .immediate),
-            (HKCategoryType(.sleepAnalysis), .hourly),
-        ]
+        Self.wanted[ObjectIdentifier(self)] = Set(types.keys)
         for (type, frequency) in types {
             let query = HKObserverQuery(sampleType: type, predicate: nil) { _, completion, error in
                 guard error == nil else {
@@ -54,8 +57,10 @@ private final class HealthKitChangeObserver: HealthChangeObserving {
     func stop(keepBackgroundDelivery: Bool) {
         for query in observerQueries { store.stop(query) }
         observerQueries.removeAll()
-        if !keepBackgroundDelivery {
-            store.disableAllBackgroundDelivery { _, _ in }
+        Self.wanted[ObjectIdentifier(self)] = nil
+        guard !keepBackgroundDelivery else { return }
+        for type in types.keys where !Self.wanted.values.contains(where: { $0.contains(type) }) {
+            store.disableBackgroundDelivery(for: type) { _, _ in }
         }
     }
 }
@@ -136,7 +141,10 @@ final class HealthSyncController {
         self.isAppInBackground = isAppInBackground
         let store = reader == nil || observer == nil ? HKHealthStore() : nil
         self.reader = reader ?? HealthKitReader(store: store!)
-        self.observer = observer ?? HealthKitChangeObserver(store: store!)
+        self.observer = observer ?? HealthKitChangeObserver(store: store!, types: [
+            HKObjectType.workoutType(): .immediate,
+            HKCategoryType(.sleepAnalysis): .hourly,
+        ])
         keyPrefix = "appleHealth.\(serverURL.absoluteString)."
         isEnabled = defaults.bool(forKey: keyPrefix + "enabled")
         lastSyncedAt = defaults.object(forKey: keyPrefix + "lastSyncedAt") as? Date
@@ -486,7 +494,7 @@ final class HealthSyncController {
 
     // MARK: Routes
 
-    /// The route of a run this device has in Apple Health. It is read on demand and never uploaded, so it
+    /// The route of a run this device has in Apple Health. It is read on demand and never goes to the server, so it
     /// doesn't need `isEnabled`: an iPad shows maps while the iPhone uploads.
     func route(for run: SyncedRun) async -> RunRoute? {
         guard isAvailable, run.source == "apple_health", let id = UUID(uuidString: run.id) else { return nil }

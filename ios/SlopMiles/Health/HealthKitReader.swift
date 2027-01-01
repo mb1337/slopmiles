@@ -273,7 +273,7 @@ nonisolated struct HealthKitReader: HealthDataReading, Sendable {
         return primary.isEmpty ? await anySource() : primary
     }
 
-    private func valuesWithSourceFallback(
+    func valuesWithSourceFallback(
         _ id: HKQuantityTypeIdentifier,
         unit: HKUnit,
         workout: HKWorkout
@@ -347,7 +347,7 @@ nonisolated struct HealthKitReader: HealthDataReading, Sendable {
         return (hasAny ? series : nil, stepTotal)
     }
 
-    /// Altitude from the GPS route. Coordinates are never uploaded.
+    /// Altitude from the GPS route. Coordinates never go to the server.
     private func altitudeSeries(for workout: HKWorkout) async -> HealthSeriesPoints? {
         let points = await routeLocations(for: workout)
             .filter { $0.verticalAccuracy >= 0 }
@@ -355,7 +355,7 @@ nonisolated struct HealthKitReader: HealthDataReading, Sendable {
         return Self.bucketed(points.sorted { $0.0 < $1.0 })
     }
 
-    private func routeLocations(for workout: HKWorkout) async -> [CLLocation] {
+    func routeLocations(for workout: HKWorkout) async -> [CLLocation] {
         let routes = (try? await HKSampleQueryDescriptor(
             predicates: [.workoutRoute(HKQuery.predicateForObjects(from: workout))],
             sortDescriptors: []

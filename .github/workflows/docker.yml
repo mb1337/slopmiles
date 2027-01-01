@@ -26,6 +26,8 @@ jobs:
         include:
           - image: slopmiles
             context: .
+          - image: slopmiles-strava-auth
+            context: strava-auth
     steps:
       - uses: actions/checkout@v7
 

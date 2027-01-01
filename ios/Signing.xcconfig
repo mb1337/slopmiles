@@ -5,4 +5,8 @@
 SLOPMILES_BUNDLE_ID = app.slopmiles.ios
 SLOPMILES_APP_GROUP = group.$(SLOPMILES_BUNDLE_ID)
 
+// Host of the service that signs athletes in to Strava (strava-auth/, see DEPLOY.md), without https://.
+// Local.xcconfig can set another one. Empty leaves Strava out of the app.
+SLOPMILES_STRAVA_AUTH_HOST = strava.slopmiles.com
+
 #include? "Local.xcconfig"

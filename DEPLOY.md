@@ -282,6 +282,43 @@ docker compose up -d --remove-orphans
 
 Then close any router port forward or reverse-proxy route you made for the relay, and delete the API application at [strava.com/settings/api](https://www.strava.com/settings/api) if you no longer need it.
 
+The iOS app can send workouts *to* Strava, which is separate from all this: see the next section.
+
+---
+
+## 9. Strava Uploads (for Whoever Distributes the iOS App)
+
+The iOS app uploads workouts recorded with the SlopMiles watch app to Strava. Everyone who installs your build signs in through **your** Strava API application, so they don't need one. Strava wants that application's client secret for every token request, and a secret can't be kept in an app people install, so a small service in [`strava-auth/`](strava-auth/) adds it. It stores nothing, logs no tokens, and never sees a workout: those go from the iPhone straight to Strava. The app uses the one at `strava.slopmiles.com`. Hosting your own SlopMiles server doesn't need any of this; it's for running that service, or your own with another Strava application.
+
+1. Point a public hostname at the machine that runs the service. Here it is `strava.slopmiles.com`.
+2. At [strava.com/settings/api](https://www.strava.com/settings/api) (creating an application needs a Strava subscription), set **Authorization Callback Domain** to that hostname, without `https://`.
+3. Start the service:
+
+   ```bash
+   cd ~/slopmiles/strava-auth
+   cp .env.example .env   # fill in STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET
+   docker compose up -d
+   ```
+
+4. It listens on `127.0.0.1:8787` only. Have your reverse proxy serve the hostname over HTTPS from there; with Caddy that is:
+
+   ```
+   strava.slopmiles.com {
+       reverse_proxy 127.0.0.1:8787
+   }
+   ```
+
+   `https://strava.slopmiles.com/config` should now answer with your client ID.
+5. For another hostname than `strava.slopmiles.com`, put it in `ios/Local.xcconfig` and build the app. Empty leaves Strava out of the app.
+
+   ```
+   SLOPMILES_STRAVA_AUTH_HOST = strava-auth.example.com
+   ```
+
+**How many people can connect:** a new Strava application only lets its owner connect. You can raise that to 10 in its settings; for more, Strava has to [review the application](https://developers.strava.com/docs/rate-limits/), which includes its brand guidelines for the "Connect with Strava" button. All of your users share the application's request limits (an upload takes two or more requests). Past those, workouts wait and go later.
+
+**If the service is down,** nobody can connect, and uploads stop within 6 hours, when a sign-in needs renewing. Workouts wait on the iPhone and go once it's back. To change the secret, generate a new one on Strava, update `.env` and run `docker compose up -d`; the app needs no update.
+
 ---
 
 ## Day-to-Day Operations

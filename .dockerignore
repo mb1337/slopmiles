@@ -14,7 +14,7 @@ pi-home
 *.db-wal
 *.log
 ios
-relay
+strava-auth
 tests
 AGENTS.md
 DEPLOY.md

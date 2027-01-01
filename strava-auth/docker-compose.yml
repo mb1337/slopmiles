@@ -1,0 +1,26 @@
+# The Strava sign-in service for the iOS app (see "Strava uploads" in DEPLOY.md). Whoever distributes the
+# app runs one of these; people who host their own SlopMiles server don't need it.
+#   cp .env.example .env   # then fill in the client ID and secret
+#   docker compose up -d
+services:
+  strava-auth:
+    image: ghcr.io/mb1337/slopmiles-strava-auth:${STRAVA_AUTH_TAG:-latest}
+    build: .
+    container_name: slopmiles-strava-auth
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      # Only for a reverse proxy on this machine, which adds HTTPS.
+      - "127.0.0.1:${STRAVA_AUTH_PORT:-8787}:8787"
+    environment:
+      STRAVA_CLIENT_ID: ${STRAVA_CLIENT_ID:?Set STRAVA_CLIENT_ID in .env}
+      STRAVA_CLIENT_SECRET: ${STRAVA_CLIENT_SECRET:?Set STRAVA_CLIENT_SECRET in .env}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

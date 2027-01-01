@@ -847,6 +847,9 @@ struct LoggedRunView: View {
             notesSection
                 .padding(.top, 12)
 
+            StravaUploadLine(workoutID: run.id)
+                .padding(.top, 12)
+
             RunRouteSection(run: run)
                 .padding(.top, 14)
         }
@@ -1230,6 +1233,9 @@ private struct LoggedStrengthView: View {
                 .foregroundStyle(SlopTheme.muted)
                 .padding(.top, 8)
             }
+
+            StravaUploadLine(workoutID: strength.workoutId)
+                .padding(.top, 8)
         }
     }
 }

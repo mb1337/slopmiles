@@ -54,6 +54,7 @@ struct RootView: View {
             .task(id: scenePhase == .active ? cachedTheme : nil) {
                 if scenePhase == .active { await cachedTheme.useAppIcon() }
             }
+            .onChange(of: scenePhase) { if scenePhase == .active { StravaUploader.shared.resume() } }
             .environment(model.library)
             .onOpenURL { url in
                 if url.isFileURL { return model.openedFile = url }
