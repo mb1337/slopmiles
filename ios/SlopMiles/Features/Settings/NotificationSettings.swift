@@ -515,10 +515,10 @@ private struct PushDevicesSection: View {
                         Pill(text: String(localized: "This device"), hue: .emerald)
                     }
                 }
-                Text(subtitle(device))
+                Text(details(device))
                     .monoFont(11, weight: .medium)
                     .foregroundStyle(SlopTheme.muted)
-                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let lastError = device.lastError {
                     Text("Last error: \(lastError)")
                         .bodyFont(11)
@@ -544,12 +544,13 @@ private struct PushDevicesSection: View {
         .padding(.vertical, 12)
     }
 
-    private func subtitle(_ device: PushDevice) -> String {
-        var parts = [device.endpointHost, String(localized: "added \(DateFormatting.relative(device.createdAt))")]
+    /// One fact per line: joined up, they don't fit beside the Remove button on a phone.
+    private func details(_ device: PushDevice) -> String {
+        var lines = [device.endpointHost, String(localized: "Added \(DateFormatting.relative(device.createdAt))")]
         if let lastSentAt = device.lastSentAt {
-            parts.append(String(localized: "last sent \(DateFormatting.relative(lastSentAt))"))
+            lines.append(String(localized: "Last sent \(DateFormatting.relative(lastSentAt))"))
         }
-        return parts.joined(separator: " · ")
+        return lines.joined(separator: "\n")
     }
 
     private func remove(_ device: PushDevice) async {
