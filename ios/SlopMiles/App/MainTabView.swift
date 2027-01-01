@@ -59,16 +59,16 @@ struct MainTabView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
-        .tabViewSidebarHeader { SidebarBrand() }
+        .tabViewSidebarHeader { inSidebar(SidebarBrand()) }
         // Follows the last tab, Settings, so its pages read as that row expanding.
         .tabViewSidebarFooter {
             // Hidden, not left out, on other tabs: the sidebar doesn't make room for what shows up later.
-            SidebarSettingsPages(page: $settingsPage)
+            inSidebar(SidebarSettingsPages(page: $settingsPage))
                 .opacity(selection == .settings ? 1 : 0)
                 .disabled(selection != .settings)
                 .accessibilityHidden(selection != .settings)
         }
-        .tabViewSidebarBottomBar { SidebarStatus { selection = .races } }
+        .tabViewSidebarBottomBar { inSidebar(SidebarStatus { selection = .races }) }
         .showsLiveWorkout()
         .focusedSceneValue(\.section, selectionBinding)
         .focusedSceneValue(session)
@@ -153,6 +153,15 @@ struct MainTabView: View {
             // `ConnectView` takes it from there.
             if session.isLocal, payload != nil { model.showsConnect = true }
         }
+    }
+
+    /// UIKit measures the sidebar's own views outside this environment when the iPad turns while a screen hides the
+    /// tab bar, and a view that then misses its session crashes the app.
+    private func inSidebar(_ content: some View) -> some View {
+        content
+            .environment(session)
+            .environment(\.slop, SlopTheme(session.theme))
+            .tint(session.theme.accent)
     }
 
     /// What a section's dot stands for; nil without one.
