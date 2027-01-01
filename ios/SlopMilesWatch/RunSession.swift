@@ -74,6 +74,8 @@ final class RunSession: NSObject {
     private(set) var isPaused = false
     /// The run was saved to Health. False on the summary when that failed.
     private(set) var isSaved = false
+    /// What the athlete said about the workout on the summary. The iPhone keeps it from here on.
+    private(set) var notes: [String] = []
     /// Health isn't allowed to save routes.
     private(set) var isRouteOff = false
     /// The route of the workout on the summary waits on the watch until Health may save it.
@@ -328,6 +330,7 @@ final class RunSession: NSObject {
             lastSave = 0
             isPaused = false
             isSaved = false
+            notes = []
             hasAddedDetails = false
             isRouteMissing = false
             isRouteKept = false
@@ -823,6 +826,22 @@ final class RunSession: NSObject {
         phase = .summary
         // Health may have been allowed to save it since.
         if isRouteKept { await checkRoutes() }
+    }
+
+    /// For what the athlete is about to say. Nil when there's nothing to keep a note with: the workout wasn't saved,
+    /// or it's strength on no plan.
+    var emptyNote: WatchNote? {
+        guard phase == .summary, isSaved else { return nil }
+        let plan = if let strength { strength.plan.map(WatchPlan.strength) } else { engine.plan.map(WatchPlan.run) }
+        let workoutID = plan?.skipTarget?.workoutID
+        guard strength == nil || workoutID != nil else { return nil }
+        return WatchNote(text: "", workoutStart: clock.start, isStrength: strength != nil, workoutID: workoutID)
+    }
+
+    /// Goes with the workout it was begun for, even when the next one is ready by now.
+    func add(_ note: WatchNote) {
+        PhoneLink.shared.send(note)
+        if phase == .summary, note.workoutStart == clock.start { notes.append(note.text) }
     }
 
     func discard() async {

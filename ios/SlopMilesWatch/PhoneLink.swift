@@ -77,6 +77,12 @@ final class PhoneLink: NSObject {
         WCSession.default.transferUserInfo([WatchSkip.key: data])
     }
 
+    func send(_ note: WatchNote) {
+        // Like a skip, it gets there when the two next talk.
+        guard WCSession.isSupported(), let data = try? JSONEncoder().encode(note) else { return }
+        WCSession.default.transferUserInfo([WatchNote.key: data])
+    }
+
     /// The race that a warm-up or cooldown belongs to.
     private func race(around plan: WatchPlan) -> WatchPlan? {
         guard let target = plan.skipTarget, target.part == .warmup || target.part == .cooldown else { return nil }

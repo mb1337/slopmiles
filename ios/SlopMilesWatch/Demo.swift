@@ -228,7 +228,7 @@ enum Demo {
         WatchShoe(id: "shoe3", name: "Vaporfly 4", meters: 64_000),
     ]
 
-    private static let strength = StrengthPlan(id: "s1", date: "", title: "Runner Strength", structure: StrengthStructure(
+    private static let strength = StrengthPlan(id: StrengthPlan.id(for: "s1"), date: "", title: "Runner Strength", structure: StrengthStructure(
         activity: .functional,
         warmup: StrengthStep(name: "Hip mobility", durationSeconds: 300),
         blocks: [

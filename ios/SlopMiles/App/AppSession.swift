@@ -102,6 +102,8 @@ final class AppSession {
     let health: HealthSyncController
     /// Upcoming runs in Apple Watch's Workout app.
     let watch: WatchWorkoutController
+    /// The SlopMiles app on Apple Watch.
+    private let watchLink: WatchLink
     /// Authenticated shoe photo cache.
     let shoeImages = ShoeImageStore()
     /// Push notifications for this server.
@@ -113,6 +115,7 @@ final class AppSession {
     }
 
     private var isApplyingWatchSkips = false
+    private var isApplyingWatchNotes = false
 
     init(
         client: APIClient,
@@ -121,6 +124,7 @@ final class AppSession {
         sync: SyncCoordinator = .shared,
         health: HealthSyncController? = nil,
         watch: WatchWorkoutController? = nil,
+        watchLink: WatchLink = .shared,
         onAuthLost: @escaping () -> Void
     ) {
         self.client = client
@@ -131,12 +135,14 @@ final class AppSession {
         self.coach = CoachStore()
         self.health = health ?? HealthSyncController(serverURL: client.baseURL)
         self.watch = watch ?? WatchWorkoutController(serverURL: client.baseURL)
+        self.watchLink = watchLink
         self.push = PushStore(serverURL: client.baseURL)
         coach.session = self
         self.health.session = self
         push.session = self
         self.library.onChange = { [weak self] in self?.updateWatch() }
-        WatchLink.shared.onSkip = { [weak self] in Task { await self?.applyWatchSkips() } }
+        watchLink.onSkip = { [weak self] in Task { await self?.applyWatchSkips() } }
+        watchLink.onNote = { [weak self] in Task { await self?.applyWatchNotes() } }
         self.sync.onDidApplyRemoteChanges = { [weak self] in
             await self?.reloadFromLocalStore()
         }
@@ -209,7 +215,7 @@ final class AppSession {
         watch.stop()
         WatchStarter.shared.cancel()
         // This server's runs, tracks and shoes shouldn't stay in the watch app either.
-        WatchLink.shared.send(RunPlanBook(
+        watchLink.send(RunPlanBook(
             units: units.units, plans: [], tracks: [], shoes: [], accent: SlopTheme.widgetColors(theme).accentDark,
             theme: theme
         ))
@@ -324,7 +330,7 @@ final class AppSession {
             units: settings.athlete.units,
             defaultTimes: settings.defaultWorkoutTimes
         ))
-        WatchLink.shared.send(WatchLink.book(
+        watchLink.send(WatchLink.book(
             weeks: trainingWeeks,
             today: today,
             units: settings.athlete.units,
@@ -562,17 +568,18 @@ final class AppSession {
         async let unread: Void = loadUnread()
         await fetchReports()
         await applyWatchSkips()
+        await applyWatchNotes()
         await unread
     }
 
     /// Puts what was skipped on the watch in the plan.
     private func applyWatchSkips() async {
-        guard !isApplyingWatchSkips, !WatchLink.shared.pendingSkips.isEmpty else { return }
+        guard !isApplyingWatchSkips, !watchLink.pendingSkips.isEmpty else { return }
         isApplyingWatchSkips = true
         defer { isApplyingWatchSkips = false }
         if !hasLoadedReports { await fetchReports() }
         guard loadError == nil else { return }
-        while let skip = WatchLink.shared.pendingSkips.first {
+        while let skip = watchLink.pendingSkips.first {
             let report = reports.first { $0.analysis.plan.workout(id: skip.workoutID) != nil }
             if let report, let workout = report.analysis.plan.workout(id: skip.workoutID) {
                 let part = skip.part == .strength && workout.workoutType == .strength ? .main : skip.part
@@ -584,7 +591,43 @@ final class AppSession {
                     return // Tried again with the next load.
                 }
             }
-            WatchLink.shared.pendingSkips.removeFirst()
+            watchLink.pendingSkips.removeFirst()
+        }
+    }
+
+    /// Puts what was said on the watch with its run, or in the plan when there's no run to put it with.
+    private func applyWatchNotes() async {
+        guard !isApplyingWatchNotes, !watchLink.pendingNotes.isEmpty else { return }
+        isApplyingWatchNotes = true
+        defer { isApplyingWatchNotes = false }
+        if !hasLoadedRuns { try? await loadRuns() }
+        if !hasLoadedReports { await fetchReports() }
+        var tried: Set<UUID> = []
+        // Also those that come in meanwhile.
+        while let note = watchLink.pendingNotes.first(where: { !tried.contains($0.id) }) {
+            tried.insert(note.id)
+            do {
+                // What's there already got through the last time, and only the answer was lost.
+                switch note.place(in: runs, dataSource: settings?.dataSource) {
+                case .run(let id):
+                    if runs.first(where: { $0.id == id })?.notes?.contains(where: { $0.content == note.text }) != true {
+                        updateNotes(try await call { try await $0.addRunNote(runID: id, content: note.text) }, forRun: id)
+                    }
+                case .workout(let id):
+                    guard loadError == nil, let report = reports.first(where: { $0.analysis.plan.workout(id: id) != nil }),
+                          let workout = report.analysis.plan.workout(id: id) else { continue }
+                    let earlier = workout.athleteNotes?.nonEmpty
+                    if earlier?.contains(note.text) != true {
+                        let notes = [earlier, note.text].compactMap(\.self).joined(separator: "\n")
+                        try await updateWorkout(workout, in: report.id, patch: .init(athleteNotes: notes))
+                    }
+                case .later: continue
+                case .nowhere: break
+                }
+                watchLink.pendingNotes.removeAll { $0.id == note.id }
+            } catch {
+                // Tried again with the next load.
+            }
         }
     }
 
@@ -691,6 +734,7 @@ final class AppSession {
         rebuildTrainingWeeks()
         // The source was switched elsewhere: without the new settings these runs would be filtered out.
         if let source = settings?.dataSource, source != response.source { await loadSettings() }
+        await applyWatchNotes()
     }
 
     /// Uploads new Apple Health workouts (when this phone is the source) or refreshes the
@@ -753,7 +797,7 @@ final class AppSession {
         if let reminders = try? await client.upcomingReminders() {
             await LocalReminders.replace(with: reminders)
         }
-        await WatchLink.shared.finishPhotos()
+        await watchLink.finishPhotos()
         if watch.isEnabled { await watch.finishUpdates() }
     }
 
@@ -768,7 +812,7 @@ final class AppSession {
             updateWatch()
         }
         sendPendingWatchUpdate()
-        await WatchLink.shared.finishPhotos()
+        await watchLink.finishPhotos()
         if watch.isEnabled { await watch.finishUpdates() }
     }
 
@@ -1068,6 +1112,7 @@ final class AppSession {
         roadmapAssessments = []
         unread = UnreadItems()
         lastRunSync = nil
+        watchLink.pendingNotes = []
         reviewError = nil
         amendmentError = nil
         lastSyncError = nil

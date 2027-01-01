@@ -36,6 +36,14 @@ final class WatchLink: NSObject {
     }
     @ObservationIgnored var onSkip: (() -> Void)?
 
+    /// What was said about workouts on the watch and isn't with them yet, oldest first. Kept like the skips, and
+    /// because a note often gets here before its run does.
+    @ObservationIgnored var pendingNotes: [WatchNote] = UserDefaults.standard.data(forKey: "watchNotes")
+        .flatMap { try? JSONDecoder().decode([WatchNote].self, from: $0) } ?? [] {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(pendingNotes), forKey: "watchNotes") }
+    }
+    @ObservationIgnored var onNote: (() -> Void)?
+
     private var latest: RunPlanBook?
     @ObservationIgnored private var sent: RunPlanBook?
     /// Gets a shoe's photo from the server.
@@ -293,6 +301,13 @@ extension WatchLink: WCSessionDelegate {
                 self.onSkip?()
             }
         }
+        if var note = (info[WatchNote.key] as? Data).flatMap({ try? JSONDecoder().decode(WatchNote.self, from: $0) }) {
+            note.receivedAt = .now
+            Task { @MainActor [note] in
+                self.pendingNotes.append(note)
+                self.onNote?()
+            }
+        }
     }
 
     /// Which photos the watch has. One that went out and isn't among them was lost, as when the watch app
@@ -334,5 +349,33 @@ extension WatchLink: WCSessionDelegate {
             (self.sent, self.sentPhotos) = (nil, [])
             self.deliver()
         }
+    }
+}
+
+nonisolated extension WatchNote {
+    enum Place: Equatable {
+        case run(id: String)
+        /// The planned workout's notes.
+        case workout(id: String)
+        /// Its run may still come in.
+        case later
+        case nowhere
+    }
+
+    /// Where it belongs, going by the runs that are in so far.
+    func place(in runs: [SyncedRun], dataSource: String?, now: Date = .now) -> Place {
+        if !isStrength, let run = runs.first(where: isAbout) { return .run(id: run.id) }
+        let waited = now.timeIntervalSince(receivedAt ?? now)
+        if waited > 30 * 86400 { return .nowhere }
+        // Without Apple Health the watch's run never comes in. With it, it may be turned off for now.
+        let expectsRun = !isStrength && dataSource ?? "apple_health" == "apple_health" && waited < 3 * 86400
+        guard !expectsRun, let workoutID else { return .later }
+        return .workout(id: workoutID)
+    }
+
+    private func isAbout(_ run: SyncedRun) -> Bool {
+        // Runs start on a whole second.
+        run.source == "apple_health" && DateFormatting.parseTimestamp(run.startDate)
+            .map { abs($0.timeIntervalSince(workoutStart)) < 2 } == true
     }
 }

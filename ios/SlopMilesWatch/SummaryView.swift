@@ -17,6 +17,7 @@ struct SummaryView: View {
                     Text("Health couldn't save the route, so it's kept on this watch. Turn on Workout Routes in Settings → Health → Apps → SlopMiles in the next few days, then open SlopMiles here to add it.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+                if let note = run.emptyNote { NoteSection(note: note) }
                 if !run.isSaved {
                     if let error = run.error { Text(error).font(.footnote).foregroundStyle(.secondary) }
                     Button("Try Again") { Task { await run.saveToHealth() } }
@@ -76,6 +77,28 @@ struct SummaryView: View {
     private func average(_ heartRate: Double?) -> some View {
         if let heartRate {
             Text("\(Int(heartRate.rounded())) bpm average").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// How it went, in the athlete's own words. The watch opens the input used last, so after dictating once it
+/// listens right away. Changing or deleting a note is for the iPhone.
+private struct NoteSection: View {
+    var note: WatchNote
+    @Environment(RunSession.self) private var run
+
+    var body: some View {
+        ForEach(Array(run.notes.enumerated()), id: \.offset) { _, text in
+            Label(text, systemImage: "quote.opening").font(.footnote)
+        }
+        TextFieldLink(prompt: Text("How did it go?")) {
+            Label(run.notes.isEmpty ? "Add Note" : "Add Another", systemImage: "mic.fill")
+        } onSubmit: { text in
+            let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
+            var note = note
+            note.text = text
+            run.add(note)
         }
     }
 }

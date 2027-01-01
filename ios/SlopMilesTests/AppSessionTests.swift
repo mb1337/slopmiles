@@ -139,6 +139,49 @@ struct AppSessionTests {
         await #expect(throws: APIError.server(status: 502, message: "Google is down")) { try await load() }
     }
 
+    /// A note from the watch is often there before its run, and there's no other copy of it.
+    @Test func aWatchNoteWaitsForItsRun() async throws {
+        let link = WatchLink()
+        let (session, server) = StubServer.makeSession("watch-note", watchLink: link)
+        let start = try #require(DateFormatting.parseTimestamp("2026-12-14T07:00:00Z")).addingTimeInterval(0.6)
+        let note = WatchNote(text: "Calf was tight", workoutStart: start, isStrength: false, workoutID: "w1", receivedAt: .now)
+        link.pendingNotes = [note]
+        defer { link.pendingNotes = [] }
+        func isPending() -> Bool { !link.pendingNotes.isEmpty }
+        func setRun(at start: String) {
+            server.set("GET /api/runs", """
+            {"source":"apple_health","totalCount":1,"runs":[{"id":"run1","name":"Run","sportType":"Run","startDate":"\(start)",
+             "distanceMeters":5000,"movingTimeSeconds":1500,"elapsedTimeSeconds":1500,"totalElevationGainMeters":0,
+             "averageSpeedMps":3.3,"source":"apple_health"}]}
+            """)
+        }
+        let route = "POST /api/runs/run1/notes"
+
+        setRun(at: "2026-12-13T07:00:00Z")
+        try await session.loadRuns()
+        #expect(isPending() && server.count(route) == 0)
+
+        setRun(at: "2026-12-14T07:00:00Z")
+        server.fail(route, URLError(.notConnectedToInternet))
+        try await session.loadRuns()
+        #expect(isPending() && server.count(route) == 1)
+
+        server.set(route, status: 201, """
+        {"notes":[{"id":"n1","runId":"run1","content":"Calf was tight","source":"manual","createdAt":"2026-12-14T08:00:00Z","updatedAt":"2026-12-14T08:00:00Z"}]}
+        """)
+        try await session.loadRuns()
+        #expect(!isPending() && session.runs.first?.notes?.map(\.content) == ["Calf was tight"])
+        #expect(try server.sent(route, as: [String: String].self) == ["content": "Calf was tight"])
+
+        // Strength, and a run that can't come in, go with the planned workout.
+        var strength = note
+        strength.isStrength = true
+        #expect(strength.place(in: session.runs, dataSource: "apple_health") == .workout(id: "w1"))
+        #expect(note.place(in: [], dataSource: "garmin") == .workout(id: "w1"))
+        #expect(note.place(in: [], dataSource: "apple_health", now: .now + 4 * 86400) == .workout(id: "w1"))
+        #expect(note.place(in: [], dataSource: "apple_health", now: .now + 31 * 86400) == .nowhere)
+    }
+
     private func makeSession(_ name: String) -> (AppSession, StubServer) { StubServer.makeSession(name) }
 }
 
@@ -311,7 +354,7 @@ nonisolated final class StubServer: @unchecked Sendable {
     ]
 
     /// A session talking to its own stub server, so tests can run in parallel.
-    @MainActor static func makeSession(_ name: String) -> (AppSession, StubServer) {
+    @MainActor static func makeSession(_ name: String, watchLink: WatchLink = .shared) -> (AppSession, StubServer) {
         let url = URL(string: "https://\(name).session.test")!
         let server = StubServer(host: url.host()!)
         let configuration = URLSessionConfiguration.ephemeral
@@ -321,7 +364,7 @@ nonisolated final class StubServer: @unchecked Sendable {
         let db = LocalDatabase(folder: dbFolder)
         let store = LocalTrainingStore(db: db)
         let sync = SyncCoordinator(store: store)
-        return (AppSession(client: client, localStore: store, sync: sync, onAuthLost: {}), server)
+        return (AppSession(client: client, localStore: store, sync: sync, watchLink: watchLink, onAuthLost: {}), server)
     }
 
     init(host: String) { Self.lock.withLock { Self.servers[host] = self } }
