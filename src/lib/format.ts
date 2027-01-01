@@ -32,13 +32,6 @@ export function formatDateWithYear(iso: string): string {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-export function getReportSpanDays(weekStartDate: string, weekEndDate: string): number {
-  const startMs = new Date(`${weekStartDate}T12:00:00Z`).getTime();
-  const endMs = new Date(`${weekEndDate}T12:00:00Z`).getTime();
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return 7;
-  return Math.round((endMs - startMs) / 86400_000) + 1;
-}
-
 export function formatDateTime(
   iso: string,
   options?: { timeZone?: string; showZone?: boolean }

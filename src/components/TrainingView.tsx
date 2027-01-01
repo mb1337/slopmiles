@@ -52,6 +52,7 @@ import { DESKTOP_MEDIA_QUERY, useMediaQuery } from '../lib/useMediaQuery';
 import { useSplitLayout } from '../lib/useSplitLayout';
 import type { Action } from './ActionMenu';
 import { CoachReviewSection } from './CoachReviewSection';
+import { WeeklyVolumeChart } from './WeeklyVolumeChart';
 import { DayDetailContent, DayDetailHeader } from './DayDetailPanel';
 import { Figures } from './Figures';
 import { MascotImage } from './MascotImage';
@@ -902,24 +903,29 @@ export function TrainingView({
         />
       </section>
 
-      {/* ==================== COACH'S REVIEW (ONLY FOR REVIEWED WEEKS) & TREND ==================== */}
+      {/* ==================== COACH'S REVIEW (ONLY FOR REVIEWED WEEKS) ==================== */}
       <CoachReviewSection
         selectedWeek={selectedWeek}
-        weeks={weeks}
-        reports={sourceReports}
         assessments={assessments}
-        settings={settings}
         isOffline={isOffline}
         isCoachBusy={isGenerating}
         onAnswerFollowUps={hasCoach ? onAnswerFollowUps : undefined}
         onOpenAssessment={onOpenAssessment}
         unreadReportIds={unreadReportIds}
         onReviewRead={onReviewRead}
-        onSelectWeek={(weekId) => {
-          selectWeek(weekId);
-          window.scrollTo({ top: 0, behavior: getScrollBehavior() });
-        }}
       />
+
+      {/* With a coach, Roadmap charts the same minutes against the plan's targets */}
+      {!hasCoach && (
+        <WeeklyVolumeChart
+          weeks={weeks}
+          settings={settings}
+          onSelectWeek={(weekId) => {
+            selectWeek(weekId);
+            window.scrollTo({ top: 0, behavior: getScrollBehavior() });
+          }}
+        />
+      )}
 
       {onSaveShoe && (
         <ShoeFormDialog

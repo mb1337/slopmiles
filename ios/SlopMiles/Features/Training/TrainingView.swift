@@ -3,8 +3,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The Training tab, laid out like the web's: the week and its totals, a list of its days, the
-/// coach's review and a weekly volume chart. The open day sits beside the list where there is room
-/// (iPad) and below its row otherwise.
+/// coach's review and, without a coach, a weekly volume chart. The open day sits beside the list
+/// where there is room (iPad) and below its row otherwise.
 struct TrainingView: View {
     @Binding var path: [WorkoutRoute]
     @Environment(AppSession.self) private var session
@@ -75,7 +75,10 @@ struct TrainingView: View {
                             .id(Self.reviewAnchor)
                         }
 
-                        WeeklyVolumeSection(weeks: weeks, today: today, selectedID: week.id, onSelect: select)
+                        // With a coach, Roadmap charts the same minutes against the plan's targets.
+                        if !session.hasCoach {
+                            WeeklyVolumeSection(weeks: weeks, selectedID: week.id, onSelect: select)
+                        }
                     } else if !session.hasLoadedReports {
                         LoadingView(title: "Loading your plan…")
                             .frame(minHeight: 300)
@@ -681,65 +684,58 @@ private struct AppleHealthCallout: View {
 
 // MARK: - Weekly volume chart
 
+/// Minutes logged in each of the last 12 weeks, for training without a coach.
 private struct WeeklyVolumeSection: View {
     let weeks: [TrainingWeek]
-    let today: String
     let selectedID: String
     let onSelect: (String?) -> Void
 
     @Environment(\.slop) private var theme
-    @Environment(\.units) private var units
-    @State private var showTable = false
-    @State private var chartSelection: Date?
 
     private struct Point: Identifiable {
         let id: String
         let startDate: String
-        let date: Date
         let minutes: Double
-        let distanceKm: Double
+        let isCurrentWeek: Bool
+
+        /// The week in progress is named, so it doesn't read as a drop in training.
+        var axisLabel: String {
+            isCurrentWeek ? String(localized: "Now") : DateFormatting.monthDay(startDate)
+        }
+
+        var accessibilityLabel: String {
+            isCurrentWeek
+                ? String(localized: "This week so far")
+                : String(localized: "Week of \(DateFormatting.monthDay(startDate))")
+        }
     }
 
     private var points: [Point] {
         weeks
-            .filter { $0.startDate <= today }
+            .filter { !$0.isFutureWeek }
             .prefix(12)
             .reversed()
-            .compactMap { week in
-                TrainingWeekBuilder.date(week.startDate).map {
-                    Point(id: week.id, startDate: week.startDate, date: $0, minutes: (week.stats.totalMovingSeconds / 60).rounded(), distanceKm: week.stats.totalDistanceKm)
-                }
+            .map { week in
+                Point(
+                    id: week.id,
+                    startDate: week.startDate,
+                    minutes: (week.stats.totalMovingSeconds / 60).rounded(),
+                    isCurrentWeek: week.isCurrentWeek
+                )
             }
     }
 
     var body: some View {
         let points = points
-        if points.count >= 2 {
+        if points.count >= 2, points.contains(where: { $0.minutes > 0 }) {
             VStack(alignment: .leading, spacing: 10) {
                 SectionHeading(
                     title: String(localized: "Weekly Volume"),
-                    subtitle: String(localized: "Select a week on the chart or table below to jump there")
+                    subtitle: String(localized: "Minutes logged each week. Select a week to open it.")
                 )
-                Text("\(points.count) weeks")
-                    .monoFont(12, weight: .medium)
-                    .foregroundStyle(SlopTheme.muted)
-
                 chart(points)
                     .frame(height: 220)
                     .padding(.top, 6)
-
-                Hairline().padding(.top, 8)
-
-                DisclosureGroup(isExpanded: $showTable) {
-                    table(points)
-                        .padding(.top, 8)
-                } label: {
-                    Text("View weekly volume data table (\(points.count) weeks)")
-                        .bodyFont(13, weight: .medium)
-                        .foregroundStyle(SlopTheme.ink)
-                }
-                .tint(SlopTheme.ink)
-                .padding(.top, 4)
             }
             .padding(.top, 28)
             .overlay(alignment: .top) { Hairline() }
@@ -750,23 +746,27 @@ private struct WeeklyVolumeSection: View {
         let maxMinutes = max(points.map(\.minutes).max() ?? 0, 60)
         let step = niceStep(maxMinutes / 4)
         let top = (maxMinutes / step).rounded(.up) * step
-        return Chart {
-            ForEach(points) { point in
-                AreaMark(x: .value("Week", point.date), y: .value("Minutes", point.minutes))
-                    .foregroundStyle(theme.softTint.opacity(0.9))
-                    .interpolationMethod(.monotone)
-                LineMark(x: .value("Week", point.date), y: .value("Minutes", point.minutes))
-                    .foregroundStyle(theme.accent)
-                    .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                    .interpolationMethod(.monotone)
-            }
-            if let selected = points.first(where: { $0.id == selectedID }) {
-                PointMark(x: .value("Week", selected.date), y: .value("Minutes", selected.minutes))
-                    .foregroundStyle(theme.accent)
-                    .symbolSize(60)
-            }
+        // Every other week, counted back from the newest so that one is always named.
+        let labels = Dictionary(uniqueKeysWithValues: points.reversed().enumerated()
+            .filter { $0.offset % 2 == 0 }
+            .map { ($0.element.id, $0.element.axisLabel) })
+        return Chart(points) { point in
+            BarMark(x: .value("Week", point.id), y: .value("Minutes", point.minutes), width: .ratio(0.7))
+                .foregroundStyle(point.isCurrentWeek ? theme.accent.opacity(0.28) : theme.accent)
+                .cornerRadius(4)
+                .annotation(position: .top, spacing: 4) {
+                    if point.id == selectedID {
+                        Text("\(Int(point.minutes))m")
+                            .monoFont(11, weight: .semibold)
+                            .foregroundStyle(SlopTheme.ink)
+                            .fixedSize()
+                    }
+                }
+                .accessibilityLabel(point.accessibilityLabel)
+                .accessibilityValue("\(Int(point.minutes)) minutes")
         }
-        .chartYScale(domain: 0...top)
+        // Room above the tallest bar for the selected week's minutes.
+        .chartYScale(domain: 0...(top * 1.1))
         .chartYAxis {
             AxisMarks(position: .leading, values: .stride(by: step)) { value in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [4, 4]))
@@ -781,21 +781,23 @@ private struct WeeklyVolumeSection: View {
             }
         }
         .chartXAxis {
-            AxisMarks(values: points.enumerated().filter { $0.offset % 2 == 0 }.map(\.element.date)) { value in
-                AxisValueLabel {
-                    if let date = value.as(Date.self) {
-                        Text(date.formatted(.dateTime.month(.abbreviated).day()))
+            // A category axis marks every week even when given fewer values, so skip labels here.
+            AxisMarks { value in
+                if let id = value.as(String.self), let label = labels[id] {
+                    AxisValueLabel {
+                        Text(label)
                             .bodyFont(11)
                             .foregroundStyle(SlopTheme.muted)
+                            .fixedSize()
                     }
                 }
             }
         }
-        .chartXSelection(value: $chartSelection)
-        .onChange(of: chartSelection) { _, date in
-            guard let date else { return }
-            let nearest = points.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
-            if let nearest { onSelect(nearest.id) }
+        // `chartXSelection` only answers to a hold or a drag, not a tap.
+        .chartGesture { proxy in
+            SpatialTapGesture().onEnded { tap in
+                if let id = proxy.value(atX: tap.location.x, as: String.self) { onSelect(id) }
+            }
         }
         .accessibilityLabel("Weekly volume chart")
     }
@@ -803,41 +805,6 @@ private struct WeeklyVolumeSection: View {
     private func niceStep(_ raw: Double) -> Double {
         let candidates: [Double] = [15, 30, 45, 60, 65, 90, 120, 150, 180, 240, 300]
         return candidates.first { $0 >= raw } ?? (raw / 60).rounded(.up) * 60
-    }
-
-    private func table(_ points: [Point]) -> some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Week").frame(maxWidth: .infinity, alignment: .leading)
-                Text("Minutes").frame(width: 80, alignment: .trailing)
-                Text("Distance").frame(width: 90, alignment: .trailing)
-            }
-            .bodyFont(12, weight: .bold)
-            .padding(.vertical, 8)
-            ForEach(points.reversed()) { point in
-                Hairline()
-                Button {
-                    onSelect(point.id)
-                } label: {
-                    HStack {
-                        Text(DateFormatting.monthDay(point.startDate, yearUnlessIn: today))
-                            .bodyFont(12, weight: point.id == selectedID ? .bold : .regular)
-                            .foregroundStyle(point.id == selectedID ? theme.accent : SlopTheme.ink)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Text("\(Int(point.minutes))m")
-                            .monoFont(12, weight: .semibold)
-                            .frame(width: 80, alignment: .trailing)
-                        Text(units.distance(km: point.distanceKm))
-                            .monoFont(12, weight: .medium)
-                            .foregroundStyle(SlopTheme.muted)
-                            .frame(width: 90, alignment: .trailing)
-                    }
-                    .padding(.vertical, 8)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-            }
-        }
     }
 }
 
