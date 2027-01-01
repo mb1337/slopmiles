@@ -2,7 +2,7 @@
  * How the web edits a workout: as text fields, always with steps, even a steady run, which is one step
  * and nothing else. Mirrors ios/SlopMiles/Features/Workouts/WorkoutEditing.swift.
  */
-import { formatPaceClock } from '../../shared/format';
+import { formatClock, formatPaceClock } from '../../shared/format';
 import type {
   StrengthActivityType,
   StrengthStep,
@@ -23,6 +23,7 @@ const metersPerUnit = (units: UnitPreference) => (units === 'mi' ? METERS_PER_MI
 const beltSpeedUnit = (units: UnitPreference) => metersPerUnit(units) / 3600;
 
 export type StepGoal = 'time' | 'distance' | 'open';
+/** `pace` is how fast to run: the total duration of a step that goes by distance, else a pace per mile or km. */
 export type StepTarget = 'none' | 'pace' | 'heartRate';
 
 export interface RunStepDraft {
@@ -99,6 +100,8 @@ export function runStepDraft(
       : [];
   const hasPace = !treadmill && Boolean(minSpeedMps && maxSpeedMps);
   const hasHeartRate = Boolean(minHeartrate && maxHeartrate);
+  const paceText = (mps: number) =>
+    distanceMeters && !durationSeconds ? formatClock(distanceMeters / mps) : formatPaceClock(mps, units);
   return {
     key: newKey(),
     source: step,
@@ -113,12 +116,12 @@ export function runStepDraft(
     low: hasHeartRate
       ? String(Math.round(minHeartrate!))
       : hasPace
-        ? formatPaceClock(maxSpeedMps!, units)
+        ? paceText(maxSpeedMps!)
         : '',
     high: hasHeartRate
       ? String(Math.round(maxHeartrate!))
       : hasPace
-        ? formatPaceClock(minSpeedMps!, units)
+        ? paceText(minSpeedMps!)
         : '',
     speed: speeds.join('-'),
     incline: step.inclinePercent === undefined ? '' : trimNumber(step.inclinePercent, 1),
@@ -251,6 +254,14 @@ function parseClock(text: string): number | null {
   return total > 0 ? total : null;
 }
 
+/** "3:15", "105:00" or "1:45:00" as seconds. Not bare numbers: "45" for 200 m would be meant as seconds. */
+function parseDuration(text: string): number | null {
+  const match = /^\s*(?:(\d{1,2}):([0-5]\d)|(\d{1,3})):([0-5]\d)\s*$/.exec(text);
+  if (!match) return null;
+  const total = Number(match[1] ?? 0) * 3600 + Number(match[2] ?? match[3]) * 60 + Number(match[4]);
+  return total > 0 ? total : null;
+}
+
 function parseNumber(text: string): number | null {
   const value = Number(text.trim().replace(',', '.'));
   return text.trim() && Number.isFinite(value) && value >= 0 ? value : null;
@@ -300,8 +311,21 @@ function fromRunStep(step: RunStepDraft, units: UnitPreference, treadmill: boole
       result.inclinePercent = incline;
     }
   } else if (step.target === 'pace') {
-    if (isUntouched('target', 'low', 'high')) {
+    const meters = result.distanceMeters;
+    // A duration says something else once the distance has changed.
+    if (isUntouched('goal', 'target', 'low', 'high') && (!meters || meters === source.distanceMeters)) {
       Object.assign(result, { minSpeedMps: source.minSpeedMps, maxSpeedMps: source.maxSpeedMps });
+    } else if (meters) {
+      const [fast, slow] = parseRange(
+        [step.low, step.high],
+        parseDuration,
+        'Enter how long the distance should take, such as 3:15.'
+      );
+      const { min, max } = TEMPLATE_LIMITS.speedMps;
+      if (meters / slow < min || meters / fast > max) {
+        throw new DraftError('A target duration is too short or too long for its distance.');
+      }
+      Object.assign(result, { minSpeedMps: meters / slow, maxSpeedMps: meters / fast });
     } else {
       const [fast, slow] = parseRange(
         [step.low, step.high],

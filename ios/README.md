@@ -8,7 +8,7 @@ A native SwiftUI app for iPhone, iPad and Apple Watch. On its own it stores ever
 
 A new install opens on **Workouts**, with no account and nothing to set up.
 
-- **Build a workout**: pick a type and a time or distance, and press **Start on Apple Watch**. Warm-ups, repeats, cooldowns, pace or heart rate targets, a treadmill's speed and incline, and a track are there if you want them. Strength workouts are a list of exercises and rests.
+- **Build a workout**: pick a type and a time or distance, and press **Start on Apple Watch**. Warm-ups, repeats, cooldowns, targets (a duration for a step that goes by distance, else a pace, or a heart rate), a treadmill's speed and incline, and a track are there if you want them. Strength workouts are a list of exercises and rests.
 - **Saved, recent and ideas**: starting doesn't need saving, since the last 10 workouts you started are kept under **Recent**. Save one to rename, edit, duplicate or delete it. **Ideas** has six to start from.
 - **On the watch alone**: the 20 workouts you last used are on the watch too, under **My Workouts** (or right on its start screen when nothing is planned).
 - **Share** sends a workout as a JSON file. It has only the workout: no dates, results or notes, and not the course it's on, whose GPS positions could show where you live. Open such a file from Messages, Mail or Files, or with the import button, and the app shows what's in it before you save it.

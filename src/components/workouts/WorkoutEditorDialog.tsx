@@ -77,6 +77,7 @@ function RunStepFields({
     />
   );
   const isPace = !treadmill && step.target === 'pace';
+  const isDuration = isPace && step.goal === 'distance';
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-2">
@@ -89,6 +90,8 @@ function RunStepFields({
                 goal,
                 ...(goal === 'time' && !step.time ? { time: '10:00' } : {}),
                 ...(goal === 'distance' && !step.distance ? { distance: '400', distanceUnit: 'm' as const } : {}),
+                // A pace isn't a duration, or the other way round.
+                ...(isPace && (goal === 'distance') !== isDuration ? { low: '', high: '' } : {}),
               });
             }}
             className={SELECT_CLASS}
@@ -136,17 +139,21 @@ function RunStepFields({
               className={SELECT_CLASS}
             >
               <option value="none">None</option>
-              <option value="pace">Pace</option>
+              <option value="pace">{step.goal === 'distance' ? 'Duration' : 'Pace'}</option>
               <option value="heartRate">Heart rate</option>
             </select>
           </Field>
         )}
         {(treadmill || step.target !== 'none') && (
-          <Field label={isPace ? `From, to (min/${units})` : 'Heart rate (bpm)'}>
+          <Field label={isDuration ? 'From, to (min:sec)' : isPace ? `From, to (min/${units})` : 'Heart rate (bpm)'}>
             <span className="flex items-center gap-1.5">
-              {text('low', isPace ? '8:00' : '140', isPace ? 'Fastest pace' : 'Lowest heart rate')}
+              {isDuration
+                ? text('low', '3:10', 'Shortest duration')
+                : text('low', isPace ? '8:00' : '140', isPace ? 'Fastest pace' : 'Lowest heart rate')}
               –
-              {text('high', isPace ? '8:15' : '150', isPace ? 'Slowest pace' : 'Highest heart rate')}
+              {isDuration
+                ? text('high', '3:15', 'Longest duration')
+                : text('high', isPace ? '8:15' : '150', isPace ? 'Slowest pace' : 'Highest heart rate')}
             </span>
           </Field>
         )}

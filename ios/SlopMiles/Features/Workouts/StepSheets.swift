@@ -8,6 +8,8 @@ struct StepGoalEditor: View {
     @Binding var step: WorkoutStep
     var isTreadmill: Bool
     var presets: Presets
+    /// Called when the athlete picks another kind of length, with whether it's a distance.
+    var onChoose: ((Bool) -> Void)?
 
     @Environment(\.units) private var units
     @State private var kind = Kind.time
@@ -88,6 +90,7 @@ struct StepGoalEditor: View {
 
     private func choose(_ next: Kind) {
         kind = next
+        onChoose?(next == .distance)
         switch next {
         case .time: apply(WorkoutStep(durationSeconds: presets == .run ? 1800 : 180))
         case .distance: apply(WorkoutStep(distanceMeters: presets == .run ? units.metersPerUnit * 5 : 400))
@@ -158,6 +161,7 @@ struct StepGoalEditor: View {
 
 /// One step of a run: how long, how hard, and what for.
 struct RunStepSheet: View {
+    /// `pace` is how fast to run: the total duration of a step that goes by distance, else a pace per mile or km.
     private enum Target: Hashable { case none, pace, heartRate }
 
     @State var step: WorkoutStep
@@ -169,6 +173,10 @@ struct RunStepSheet: View {
     @Environment(\.units) private var units
     @Environment(\.dismiss) private var dismiss
     @State private var target = Target.none
+    /// Also while the distance is empty, as it is halfway through typing another.
+    @State private var goesByDistance = false
+    /// The fields as loaded, and the step they came from, so its exact target stays when nobody touched it.
+    @State private var loaded: (low: String, high: String, step: WorkoutStep)?
     @State private var low = ""
     @State private var high = ""
     @State private var speed = ""
@@ -190,7 +198,11 @@ struct RunStepSheet: View {
                         .pickerStyle(.segmented)
                     }
                     FieldLabel(String(localized: "Length")) {
-                        StepGoalEditor(step: $step, isTreadmill: isTreadmill, presets: .step)
+                        StepGoalEditor(step: $step, isTreadmill: isTreadmill, presets: .step) { byDistance in
+                            // A pace isn't a duration, or the other way round.
+                            if target == .pace, byDistance != goesByDistance { (low, high) = ("", "") }
+                            goesByDistance = byDistance
+                        }
                     }
                     if isTreadmill { beltFields }
                     targetFields
@@ -237,7 +249,7 @@ struct RunStepSheet: View {
             if !isTreadmill {
                 Picker("Target", selection: $target) {
                     Text("None").tag(Target.none)
-                    Text("Pace").tag(Target.pace)
+                    Text(goesByDistance ? "Duration" : "Pace").tag(Target.pace)
                     Text("Heart Rate").tag(Target.heartRate)
                 }
                 .pickerStyle(.segmented)
@@ -245,11 +257,12 @@ struct RunStepSheet: View {
             }
             if isTreadmill || target != .none {
                 let isPace = target == .pace && !isTreadmill
+                let isDuration = isPace && goesByDistance
                 HStack(spacing: 8) {
-                    field(isPace ? "8:00" : "140", text: $low, .low)
+                    field(isDuration ? "3:10" : isPace ? "8:00" : "140", text: $low, .low)
                     Text("to").bodyFont(14).foregroundStyle(SlopTheme.muted)
-                    field(isPace ? "8:15" : "150", text: $high, .high)
-                    Text(isPace ? "/\(units.unitLabel)" : "bpm").bodyFont(14).foregroundStyle(SlopTheme.muted)
+                    field(isDuration ? "3:15" : isPace ? "8:15" : "150", text: $high, .high)
+                    Text(isDuration ? String(localized: "total") : isPace ? "/\(units.unitLabel)" : "bpm").bodyFont(14).foregroundStyle(SlopTheme.muted)
                 }
             }
         }
@@ -266,6 +279,7 @@ struct RunStepSheet: View {
 
     private func load() {
         cue = step.cue ?? ""
+        goesByDistance = step.distanceMeters != nil
         if isTreadmill, let slow = step.minSpeedMps, let fast = step.maxSpeedMps {
             let (from, to) = (String(format: "%.1f", slow / units.speedUnitMps), String(format: "%.1f", fast / units.speedUnitMps))
             speed = from == to ? from : "\(from)-\(to)"
@@ -274,7 +288,13 @@ struct RunStepSheet: View {
         if let from = step.minHeartrate, let to = step.maxHeartrate {
             (target, low, high) = (.heartRate, "\(Int(from))", "\(Int(to))")
         } else if !isTreadmill, let slow = step.minSpeedMps, let fast = step.maxSpeedMps {
-            (target, low, high) = (.pace, units.paceClock(speedMps: fast), units.paceClock(speedMps: slow))
+            target = .pace
+            (low, high) = if let meters = step.distanceMeters {
+                (UnitFormatter.duration(seconds: meters / fast), UnitFormatter.duration(seconds: meters / slow))
+            } else {
+                (units.paceClock(speedMps: fast), units.paceClock(speedMps: slow))
+            }
+            loaded = (low, high, step)
         }
     }
 
@@ -314,11 +334,21 @@ struct RunStepSheet: View {
                 }
             }
             if target == .pace, !isTreadmill {
-                let hint = String(localized: "Enter a pace as minutes and seconds, such as 8:15.")
-                // Left empty, the examples in the fields could pass for the target.
-                guard let paces = try range(Self.seconds, hint: hint) else { throw Unreadable(errorDescription: hint) }
-                result.minSpeedMps = units.metersPerUnit / paces.upperBound
-                result.maxSpeedMps = units.metersPerUnit / paces.lowerBound
+                if goesByDistance, step.distanceMeters == nil {
+                    throw Unreadable(errorDescription: String(localized: "Enter how far the step goes, such as 800."))
+                }
+                if let loaded, (loaded.low, loaded.high) == (low, high), loaded.step.distanceMeters == step.distanceMeters {
+                    (result.minSpeedMps, result.maxSpeedMps) = (loaded.step.minSpeedMps, loaded.step.maxSpeedMps)
+                } else {
+                    let hint = goesByDistance
+                        ? String(localized: "Enter how long the distance should take, such as 3:15.")
+                        : String(localized: "Enter a pace as minutes and seconds, such as 8:15.")
+                    // Left empty, the examples in the fields could pass for the target.
+                    guard let times = try range(Self.seconds, hint: hint) else { throw Unreadable(errorDescription: hint) }
+                    let meters = step.distanceMeters ?? units.metersPerUnit
+                    result.minSpeedMps = meters / times.upperBound
+                    result.maxSpeedMps = meters / times.lowerBound
+                }
             } else if target == .heartRate || isTreadmill {
                 let hint = String(localized: "Enter heart rates in beats per minute, such as 150.")
                 let beats = try range({ Double($0) }, hint: hint)
@@ -339,12 +369,11 @@ struct RunStepSheet: View {
         }
     }
 
-    /// "8:15" as seconds.
+    /// "8:15", "105:00" or "1:45:00" as seconds.
     private static func seconds(_ text: String) -> Double? {
-        guard let match = text.wholeMatch(of: /\s*(\d{1,2}):([0-5]\d)\s*/), let minutes = Double(match.1), let seconds = Double(match.2) else {
-            return nil
-        }
-        let total = minutes * 60 + seconds
+        guard let match = text.wholeMatch(of: /\s*(?:(\d{1,2}):([0-5]\d)|(\d{1,3})):([0-5]\d)\s*/),
+              let minutes = (match.2 ?? match.3).flatMap({ Double($0) }), let seconds = Double(match.4) else { return nil }
+        let total = (match.1.flatMap { Double($0) } ?? 0) * 3600 + minutes * 60 + seconds
         return total > 0 ? total : nil
     }
 }

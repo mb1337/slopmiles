@@ -38,6 +38,7 @@ export const TEMPLATE_LIMITS = {
   optionalRepeats: 5,
   seconds: 6 * 3600,
   meters: 200_000,
+  speedMps: { min: 0.4, max: 12 },
 } as const;
 
 /** How many workouts one athlete can save. */
@@ -88,7 +89,7 @@ function parseStep(raw: unknown, treadmill: boolean): WorkoutStep {
   }
   // The distance a watch measures on a treadmill is a guess.
   if (treadmill && distanceMeters !== undefined) return fail('Steps on a treadmill go by time.');
-  const speed = range(raw, 'minSpeedMps', 'maxSpeedMps', 0.4, 12);
+  const speed = range(raw, 'minSpeedMps', 'maxSpeedMps', TEMPLATE_LIMITS.speedMps.min, TEMPLATE_LIMITS.speedMps.max);
   const heartRate = range(raw, 'minHeartrate', 'maxHeartrate', 30, 250);
   if (!treadmill && speed && heartRate) return fail('A step targets pace or heart rate, not both.');
   const inclinePercent = treadmill ? number(raw, 'inclinePercent', 0, 40) : undefined;
