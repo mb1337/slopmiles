@@ -30,6 +30,24 @@ extension View {
     }
 }
 
+/// Keeps a workout's page, and a bar below it, to the same centered width: its steps, with room beside what the
+/// workout is.
+struct WorkoutPageWidth: ViewModifier {
+    static let aside: CGFloat = 300
+    static let columnSpacing: CGFloat = 32
+
+    var isSplit: Bool
+    /// How wide what's beside the steps is, which larger text makes wider.
+    var aside: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: isSplit ? aside + Self.columnSpacing + 640 : 640)
+            .padding(.horizontal, isSplit ? 32 : 16)
+            .frame(maxWidth: .infinity)
+    }
+}
+
 /// The athlete's own workouts: saved, started lately, and a few to begin with.
 struct WorkoutsView: View {
     @Binding var path: [WorkoutRoute]
@@ -38,37 +56,24 @@ struct WorkoutsView: View {
     @Environment(\.slop) private var theme
     @State private var isImporting = false
     @State private var error: ErrorMessage?
+    /// With room, the athlete's own workouts sit beside the ideas.
+    @State private var isSplit = UIDevice.current.userInterfaceIdiom == .pad
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                Button { path.append(.editor(.new(.easy), savedID: nil)) } label: {
-                    Label("Build a Workout", systemImage: "plus")
-                }
-                .buttonStyle(AccentButtonStyle())
-
-                if !library.saved.isEmpty {
-                    WorkoutListSection(String(localized: "Saved")) {
-                        ForEach(library.saved) { row($0.workout, .saved($0.id)) }
-                    }
-                }
-                if !library.recent.isEmpty {
-                    WorkoutListSection(String(localized: "Recent")) {
-                        ForEach(library.recent) { row($0.workout, .recent($0)) }
-                    }
-                }
-                WorkoutListSection(String(localized: "Ideas"), subtitle: String(localized: "Start one as it is, or make it your own.")) {
-                    ForEach(WorkoutTemplate.starters, id: \.self) { row($0, .starter($0)) }
-                }
-                if case .local = model.phase {
-                    Button("I have a SlopMiles server") { model.showsConnect = true }
-                        .buttonStyle(GhostButtonStyle(color: SlopTheme.muted))
-                        .frame(maxWidth: .infinity)
-                }
+            let columns = isSplit
+                ? AnyLayout(HStackLayout(alignment: .top, spacing: WorkoutPageWidth.columnSpacing))
+                : AnyLayout(VStackLayout(alignment: .leading, spacing: 28))
+            columns {
+                own.frame(maxWidth: .infinity, alignment: .leading)
+                ideas.frame(maxWidth: .infinity, alignment: .leading)
             }
-            .readableWidth(640)
-            .padding(16)
+            .readableWidth(isSplit ? 640 * 2 + WorkoutPageWidth.columnSpacing : .infinity)
+            // In line with the title above.
+            .padding(.horizontal, isSplit ? 20 : 16)
+            .padding(.vertical, 16)
         }
+        .measuresSplit($isSplit)
         .slopScreenBackground()
         .navigationTitle("Workouts")
         .toolbar {
@@ -86,6 +91,45 @@ struct WorkoutsView: View {
         .errorAlert($error)
         .alert("Workouts", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
         } message: { Text(library.problem ?? "") }
+    }
+
+    private var own: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            Button { path.append(.editor(.new(.easy), savedID: nil)) } label: {
+                Label("Build a Workout", systemImage: "plus")
+            }
+            .buttonStyle(AccentButtonStyle())
+
+            if !library.saved.isEmpty {
+                WorkoutListSection(String(localized: "Saved")) {
+                    ForEach(library.saved) { row($0.workout, .saved($0.id)) }
+                }
+            }
+            if !library.recent.isEmpty {
+                WorkoutListSection(String(localized: "Recent")) {
+                    ForEach(library.recent) { row($0.workout, .recent($0)) }
+                }
+            }
+            if isSplit, library.saved.isEmpty, library.recent.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    SectionHeading(title: String(localized: "Saved"))
+                    Text("Workouts you save show up here.").bodyFont(14).foregroundStyle(SlopTheme.muted)
+                }
+            }
+        }
+    }
+
+    private var ideas: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            WorkoutListSection(String(localized: "Ideas"), subtitle: String(localized: "Start one as it is, or make it your own.")) {
+                ForEach(WorkoutTemplate.starters, id: \.self) { row($0, .starter($0)) }
+            }
+            if case .local = model.phase {
+                Button("I have a SlopMiles server") { model.showsConnect = true }
+                    .buttonStyle(GhostButtonStyle(color: SlopTheme.muted))
+                    .frame(maxWidth: .infinity)
+            }
+        }
     }
 
     private func row(_ workout: WorkoutTemplate, _ source: WorkoutSource) -> some View {
@@ -188,6 +232,9 @@ struct WorkoutDetailView: View {
     @State private var isPlanning = false
     /// Saved from here, for the checkmark.
     @State private var hasSaved = false
+    /// With room, what the workout is sits beside its steps, as in the editor.
+    @State private var isSplit = UIDevice.current.userInterfaceIdiom == .pad
+    @ScaledMetric(relativeTo: .body) private var asideWidth = WorkoutPageWidth.aside
 
     private var savedID: String? { if case .saved(let id) = source { id } else { nil } }
     private var workout: WorkoutTemplate? {
@@ -202,21 +249,37 @@ struct WorkoutDetailView: View {
         // Nil for a moment while the screen closes after a delete, or when another device deleted it.
         if let workout {
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(workout.title).displayFont(26).accessibilityAddTraits(.isHeader)
-                        let facts = session.resolved(workout).facts(units: units, courseName: session?.courseName(of: workout))
-                        Text("\(Text(workout.workoutType.label).bold().foregroundStyle(workout.workoutType.hue.text)) \(facts.map { "· \($0)" }.joined(separator: " "))")
-                            .bodyFont(14).foregroundStyle(SlopTheme.muted)
+                let columns = isSplit
+                    ? AnyLayout(HStackLayout(alignment: .top, spacing: WorkoutPageWidth.columnSpacing))
+                    : AnyLayout(VStackLayout(alignment: .leading, spacing: 24))
+                columns {
+                    VStack(alignment: .leading, spacing: 24) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(workout.title).displayFont(26).accessibilityAddTraits(.isHeader)
+                            let facts = session.resolved(workout).facts(units: units, courseName: session?.courseName(of: workout))
+                            Text("\(Text(workout.workoutType.label).bold().foregroundStyle(workout.workoutType.hue.text)) \(facts.map { "· \($0)" }.joined(separator: " "))")
+                                .bodyFont(14).foregroundStyle(SlopTheme.muted)
+                        }
+                        if WatchLink.isSupported {
+                            StartWorkoutButton(workout: workout, savedID: savedID) { EmptyView() }
+                        } else if canPlan {
+                            addToDayButton.buttonStyle(AccentButtonStyle())
+                        }
+                        if isSplit { actions(workout) }
                     }
-                    if WatchLink.isSupported { StartWorkoutButton(workout: workout, savedID: savedID) { EmptyView() } }
-                    WorkoutSteps(workout: workout)
-                    actions(workout)
+                    .frame(width: isSplit ? asideWidth : nil, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 24) {
+                        WorkoutSteps(workout: workout)
+                        if !isSplit { actions(workout) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .readableWidth(640)
-                .padding(16)
+                .padding(.vertical, 16)
+                .modifier(WorkoutPageWidth(isSplit: isSplit, aside: asideWidth))
             }
+            .measuresSplit($isSplit)
             .slopScreenBackground()
+            .sheet(isPresented: $isPlanning) { AddToDaySheet(workout: workout, savedID: savedID) }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -228,12 +291,16 @@ struct WorkoutDetailView: View {
         }
     }
 
+    private var canPlan: Bool { session?.canEditPlan == true }
+
+    private var addToDayButton: some View {
+        Button("Add to a Day", systemImage: "calendar.badge.plus") { isPlanning = true }
+    }
+
     private func actions(_ workout: WorkoutTemplate) -> some View {
         FlowLayout(spacing: 8, lineSpacing: 8) {
-            if session?.canEditPlan == true {
-                Button("Add to a Day", systemImage: "calendar.badge.plus") { isPlanning = true }
-                    .sheet(isPresented: $isPlanning) { AddToDaySheet(workout: workout, savedID: savedID) }
-            }
+            // Without a watch to start it on, it's the main button above.
+            if canPlan, WatchLink.isSupported { addToDayButton }
             if let savedID {
                 Button("Edit", systemImage: "pencil") { path.append(.editor(workout, savedID: savedID)) }
                 Button("Duplicate", systemImage: "plus.square.on.square") {

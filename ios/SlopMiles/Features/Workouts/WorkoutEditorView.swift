@@ -31,8 +31,7 @@ struct WorkoutEditorView: View {
     @FocusState private var isNaming: Bool
     /// With room, what the workout is sits beside its steps.
     @State private var isSplit: Bool
-    @ScaledMetric(relativeTo: .body) private var setupWidth: CGFloat = 300
-    private static let columnSpacing: CGFloat = 32
+    @ScaledMetric(relativeTo: .body) private var setupWidth = WorkoutPageWidth.aside
     @Environment(\.slop) private var theme
     private let original: WorkoutTemplate
 
@@ -62,7 +61,7 @@ struct WorkoutEditorView: View {
     var body: some View {
         ScrollView {
             let columns = isSplit
-                ? AnyLayout(HStackLayout(alignment: .top, spacing: Self.columnSpacing))
+                ? AnyLayout(HStackLayout(alignment: .top, spacing: WorkoutPageWidth.columnSpacing))
                 : AnyLayout(VStackLayout(alignment: .leading, spacing: 24))
             columns {
                 VStack(alignment: .leading, spacing: 24) {
@@ -115,7 +114,7 @@ struct WorkoutEditorView: View {
         }
     }
 
-    private var pageWidth: PageWidth { PageWidth(isSplit: isSplit, maxWidth: isSplit ? setupWidth + Self.columnSpacing + 640 : 640) }
+    private var pageWidth: WorkoutPageWidth { WorkoutPageWidth(isSplit: isSplit, aside: setupWidth) }
 
     private var nameField: some View {
         FieldLabel(String(localized: "Name")) {
@@ -446,7 +445,7 @@ struct WorkoutEditorView: View {
     // MARK: Done
 
     private var buttons: some View {
-        HStack(spacing: Self.columnSpacing) {
+        HStack(spacing: WorkoutPageWidth.columnSpacing) {
             if isSplit { WorkoutHeadline(workout: named(draft.simplified)).frame(width: setupWidth, alignment: .leading) }
             finishButtons.frame(maxWidth: .infinity)
         }
@@ -520,19 +519,6 @@ enum StepPlace: Identifiable, Hashable {
         case .cooldown: String(localized: "Cooldown")
         case .step: String(localized: "Step")
         }
-    }
-}
-
-/// Keeps the page and the bar below it to the same centered column.
-private struct PageWidth: ViewModifier {
-    var isSplit: Bool
-    var maxWidth: CGFloat
-
-    func body(content: Content) -> some View {
-        content
-            .frame(maxWidth: maxWidth)
-            .padding(.horizontal, isSplit ? 32 : 16)
-            .frame(maxWidth: .infinity)
     }
 }
 

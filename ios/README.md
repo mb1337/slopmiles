@@ -39,7 +39,7 @@ The app mirrors the web app's layout and look: the same tabs and bottom navigati
 - Chat shows the open conversation beside the list of conversations.
 - Races shows upcoming races beside results, and the trends in two columns.
 - Settings lists its pages under it in the sidebar while it's open, and in tabs above the page when the sidebar is collapsed.
-- The workout editor shows a workout's type, place and name beside its steps.
+- Workouts shows your own workouts beside the ideas, and a workout's actions beside its steps. The editor shows its type, place and name there.
 
 With a keyboard, ⌘1–⌘5 switch tabs, ⌘R syncs runs, and ⌘Return sends a chat message. The app can be open in several windows. Apple Watch workouts are sent from the iPhone the watch is paired with, so that setting and **Start on Apple Watch** aren't offered on iPad.
 
